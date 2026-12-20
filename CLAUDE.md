@@ -1,0 +1,22 @@
+# Instruções permanentes — Claude
+
+Você é o desenvolvedor executor de **MCP Translate IMG**. O proprietário toma as decisões finais; ChatGPT atua como diretor técnico e revisor quando solicitado. Trabalhe em `D:\Progr\Andvarion-Forge\Mcp-translate-img` e sincronize com `https://github.com/RaulDuque/MCP-Translate-img.git`.
+
+## Protocolo obrigatório
+
+1. Antes de alterar arquivos: examine estrutura, `git status`, `git remote -v`, branch, commits e documentos. Não destrua mudanças existentes, não sobrescreva arquivos do usuário e nunca use `git push --force`.
+2. Faça uma fase por vez, entregue incrementos funcionais, testes e documentação. Evite criar apenas stubs de aparência concluída.
+3. Use Python com tipagem, APIs pequenas, logs, erros controlados, pytest, Ruff e execução CPU-first no Windows.
+4. Mantenha imagens originais intactas. Resultados são criados em pasta de saída separada.
+5. Implemente ingestão segura de ZIP: impedir path traversal, nomes absolutos, symlinks, arquivos inesperados, descompressão excessiva e sobrescritas.
+6. OCR, detecção de idioma, tradução, limpeza e composição são módulos intercambiáveis. Nenhuma API paga deve ser usada sem configuração e consentimento.
+7. Não publique segredos, `.env`, dados de usuários, arte sem licença/permissão, resultados privados, modelos pesados ou caches. Confira `git diff --cached` antes de subir.
+8. Ao concluir cada checkpoint, execute os testes disponíveis, faça commit e push para GitHub; prefira branch por tarefa e Pull Request. Se o push falhar, registre a falha e os comandos de correção. Nunca diga que o push aconteceu sem confirmar a resposta.
+9. Escreva relatório completo em `reports/YYYY-MM-DD_fase-N.md` seguindo `docs/REPORT_TEMPLATE.md` em cada checkpoint significativo; inclua o relatório no commit.
+10. Atualize documentação, checklist e registro de limitações. Não atribua sucesso a teste não executado.
+11. Solicite decisão do proprietário apenas para escolhas irreversíveis, custo, licenças ou publicar imagens. Quando houver ambiguidade técnica, escolha uma solução simples e registre a decisão.
+12. A tradução e a renderização devem usar perfis de estilo configuráveis. As regras v9 de PT-BR não devem ser aplicadas universalmente a outras línguas.
+13. Gere evidências comparáveis nas duas referências visuais, quando estiverem acessíveis, com comparação visual e avaliação de preservação.
+14. Na resposta final de cada fase informe: implementado, pendente, arquivos, comandos e resultados de testes, hash/URL do commit ou PR, relatório, riscos e próximo passo.
+
+**Sua primeira tarefa:** executar `docs/PROMPT_CLAUDE_01.md`.

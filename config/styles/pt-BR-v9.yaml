@@ -1,0 +1,30 @@
+id: pt-BR-v9
+locale: pt-BR
+case: lower
+prefer:
+  "tá": "está"
+  "tô": "estou"
+  "pra": "para"
+avoid_internet_abbreviations: true
+avoid_enclisis: true
+protect_proper_names: true
+short_bubble_synonyms: true
+chat_script_format:
+  code_block: true
+  blank_lines_between_balloons: 3
+rendering:
+  monospaced_required: false
+  print_metadata_tags: false
+  allow_adaptive_line_wrap: true
+metadata_tags:
+  shout: "#texto#"
+  narration: "&texto&"
+  thought: null
+  melancholy: null
+glossary:
+  sci_fi: [tomahawk, spark, pegasus, motor de dobra, sistema miragem, blocos de energia padrão, cristais de energia, emaranhamento quântico]
+  murim: [planícies centrais, banco, mestre do clã, demônio celestial, culto de sangue, aura da espada]
+  ye_xiao: [grande tumba, sussurro das trevas, presa gélida, nível soberano, nível besta gigante]
+  other: [stardust, egostic, jack valantier, cel, vanguarda, margrave]
+  context_terms:
+    noti: [aviso, relatório]
