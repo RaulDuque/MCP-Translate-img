@@ -261,7 +261,9 @@ class FontManager:
         key = "zh-Hant" if language in ("zh-Hant", "zh-TW") else base
         refs += [f"system:{n}" for n in SYSTEM_CJK.get(key, ())]
         if not any(r.startswith("system:") for r in chain):
-            # Último recurso: qualquer CJK do sistema para textos com ideogramas.
+            # Último recurso: fontes CJK do sistema (cobrem ideogramas e também símbolos
+            # como ♥ ♪ →). A fonte vale para o texto inteiro e fica registrada (origem
+            # "system"); sem nenhuma, a unidade fica com missing_glyphs.
             for names in SYSTEM_CJK.values():
                 refs += [f"system:{n}" for n in names]
         warnings: list[str] = []

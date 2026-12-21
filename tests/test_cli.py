@@ -108,14 +108,17 @@ def test_dry_run_text_in_subprocess(png: Path, out_dir: Path) -> None:
     assert "auto -> en" in result.stdout
 
 
-def test_without_dry_run_exits_3_and_writes_nothing(png: Path, out_dir: Path) -> None:
+def test_without_dry_run_runs_pipeline_and_fails_cleanly_without_models(
+    png: Path, out_dir: Path, tmp_path: Path
+) -> None:
+    """Sem modelos de OCR preparados: erro controlado, nada de imagem falsa."""
     before = (sha256_file(png), png.stat().st_mtime_ns)
-    result = run_cli(str(png), "--to", "pt-BR", "--output", str(out_dir))
-    assert result.returncode == 3
-    assert "não implementada" in result.stderr
+    env = {"MCP_TRANSLATE_IMG_MODELS_DIR": str(tmp_path / "sem-modelos")}
+    result = run_cli(str(png), "--to", "pt-BR", "--output", str(out_dir), env=env)
+    assert result.returncode not in (0, 3)
     assert "Traceback" not in result.stderr
     assert (sha256_file(png), png.stat().st_mtime_ns) == before
-    assert not out_dir.exists()
+    assert not list(out_dir.rglob("*.png")) if out_dir.exists() else True
 
 
 def test_incompatible_style_exits_2(png: Path, out_dir: Path) -> None:
@@ -213,13 +216,6 @@ def test_models_status_json(tmp_path: Path) -> None:
     assert result.returncode == 0
     data = json.loads(result.stdout)
     assert data["profiles"]["multi"]["ready"] is False
-
-
-def test_legacy_translate_points_to_project_and_phase_4(png: Path, out_dir: Path) -> None:
-    result = run_cli(str(png), "--to", "pt-BR", "--output", str(out_dir))
-    assert result.returncode == 3
-    assert "Fase 4" in result.stderr and "project run" in result.stderr
-    assert not out_dir.exists()
 
 
 def test_overwrite_with_missing_models_keeps_previous_result(tmp_path: Path) -> None:

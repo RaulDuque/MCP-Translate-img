@@ -1,4 +1,4 @@
-# Obras, capítulos e retomada (Fase 3)
+# Obras, capítulos e retomada (Fases 3 e 4)
 
 Um **projeto** é a pasta de saída de uma obra: OCR + tradução por página, com manifesto persistente, retomada e processamento incremental. **Os originais nunca são alterados.**
 
@@ -53,11 +53,48 @@ saida/
   exports/Cap-01/capitulo.txt       texto do capítulo
   exports/Cap-01/capitulo.script.txt roteiro no formato do manual v9 (só com pt-BR-v9)
   exports/review-report.md          unidades a revisar, motivos e correções órfãs
+  visual-review.json                correções visuais (Fase 4; opcional; versionado)
+  pages/Cap-01/001.png.render.json  diagnóstico da renderização (Fase 4)
+  chapters/Cap-01/001.png           imagem traduzida, PNG sem perdas (Fase 4)
+  layers/Cap-01/001.png.*.png       camadas opcionais: comparação, máscaras, limpa (Fase 4)
   .mcp-translate-img.lock           trava contra execução concorrente
   .mcp-translate-img-local.json     dica local do caminho da entrada (não exportada)
 ```
 
 A hierarquia da entrada é preservada. Nomes repetidos em capítulos diferentes (`Cap-01/1.png`, `Cap-02/1.png`) não colidem. Nomes Unicode são aceitos depois da validação de segurança da ingestão (Fase 2).
+
+## Renderização da obra (Fase 4)
+
+```powershell
+translate-img project render        SAIDA [--chapter C] [--page P] [--profile pt-BR-v9] [--layers compare]
+translate-img project render-status SAIDA [--verify]
+translate-img project export        SAIDA --format images|zip|cbz --to DESTINO
+```
+
+- **Entradas:** a renderização lê a tradução já gravada em `pages/` e o original (pela dica
+  local ou por `--input`), sempre conferindo o SHA-256 da página.
+- **Chave de cache:** a página só é refeita quando muda alguma destas entradas:
+  - a imagem;
+  - a tradução;
+  - o perfil visual;
+  - as fontes (SHA-256);
+  - as correções visuais da página;
+  - o motor de inpainting e as opções.
+
+  Uma saída alterada fora do programa (SHA-256 diferente do manifesto) é refeita e
+  registrada.
+- **Isolamento de falhas:** um erro numa página vira `failed` nessa página, e o restante
+  continua. Páginas sem tradução ficam `blocked`.
+- **Manifesto:** o `project.json` ganha os campos abaixo, ao lado dos dados de tradução,
+  que não são alterados.
+  - `pages{}.render`: `key`, `state`, `render_file`, `render_sha256`, `output`,
+    `output_sha256`, `units`, `seconds`, `errors`;
+  - `render_summary`: estados, perfil e última execução.
+- **Exportação:** contém só as imagens traduzidas, em `chapters/…`. Não inclui originais,
+  JSON interno nem caminhos absolutos. ZIP e CBZ são gravados em fluxo, com destino
+  atômico. Páginas `failed` ou `blocked` não são exportadas (aviso no resumo).
+
+Detalhes: `docs/RENDERING.md` e `docs/IMAGE_EXPORT.md`.
 
 ## Identificadores e ordem
 

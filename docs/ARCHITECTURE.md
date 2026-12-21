@@ -1,9 +1,9 @@
-# Arquitetura — v0.3 (Fase 3)
+# Arquitetura — v0.4 (Fase 4)
 
 ## Objetivos e interfaces
 
-- Biblioteca Python pip-installable. API pública: `analyze_*` (Fase 2); `translate_analysis`, `translate_project`, `resume_project`, `validate_translation` e `export_translation` (Fase 3); `translate_image` / `translate_batch` para as imagens traduzidas (Fase 4).
-- CLI: `analyze`, `models`, `mt-models`, `translate`, `project`, `review` e `memory`. A forma `translate-img INPUT --to pt-BR --output OUTPUT` fica reservada para as imagens traduzidas (Fase 4).
+- Biblioteca Python pip-installable. API pública: `analyze_*` (Fase 2); `translate_analysis`, `translate_project`, `resume_project`, `validate_translation` e `export_translation` (Fase 3); `translate_image` / `translate_batch` (OCR + tradução + imagens traduzidas) e `mcp_translate_img.render.api` / `render.project` para a renderização isolada (Fase 4).
+- CLI: `analyze`, `models`, `mt-models`, `translate`, `project` (inclusive `render`, `render-status` e `export --format`), `review`, `memory`, `render`, `visual` e `inpaint-models`. A forma `translate-img INPUT --to pt-BR --output OUTPUT` faz o pipeline completo (Fase 4).
 - Servidor MCP separado que expõe ferramentas para analisar imagem, traduzir imagem e traduzir lote, usando caminhos acessíveis ao servidor ou recursos autorizados.
 - UI gráfica/web somente após estabilidade do núcleo; não acoplar pipeline ao frontend.
 
@@ -18,12 +18,13 @@
 7. **Qualidade:** detectar estouro, contraste ruim, OCR duvidoso, texto restante, alteração fora da máscara, erros de tradução e falta de regiões; gerar JSON e imagem comparativa.
 8. **Exportação:** arquivos finais com nomes previsíveis e ZIP opcional; manifesto JSON contendo versões dos modelos, parâmetros, status e resultados por imagem.
 
-## Estrutura implementada (v0.3.0)
+## Estrutura implementada (v0.4.0)
 
 ```text
 src/mcp_translate_img/
   api.py            # plan_job, translate_analysis/project, resume_project, validate/export
-  bubbles.py        # contratos de detecção de balões (Fase 4) + associação geométrica
+  bubbles.py        # contrato BubbleDetector (Fase 3) + associação geométrica
+  cli_render.py     # render | visual | inpaint-models | project render/render-status/export
   cli_translate.py  # mt-models | translate | project | review | memory
   analysis.py       # analyze_image / analyze_batch -> analysis.json (esquema 1.0)
   cli.py            # translate-img [legado] | analyze | models {prepare,status}
@@ -56,12 +57,44 @@ src/mcp_translate_img/
     pipeline.py     # translate_analysis (transacional), validate, export ZIP
   language/detect.py  # scripts Unicode + py3langid, "und", agregação
   layout/grouping.py  # heuristic_proximity_v1, ordem ltr/rtl, join_lines
+  render/             # Fase 4 (extra [render]; IA opcional no extra [inpaint])
+    constants.py    # métodos de limpeza, camadas, marcas (importável sem OpenCV)
+    geometry.py     # validação geométrica, impressão digital com polígonos
+    raster.py       # leitura fiel (modos, ICC, EXIF), PNG sem perdas, máscaras
+    bubbles.py      # flood_v1 + FloodBubbleDetector (contrato da Fase 3)
+    masks.py        # máscaras autorizada / remoção / composição; tinta por cor
+    clean.py        # uniforme, degradê, Telea/NS, IA com portão de qualidade
+    inpaint.py      # InpaintingProvider (Protocol) + NoInpainting
+    inpaint_models.py # catálogo MI-GAN (MIT), prepare explícito, MiganProvider (ONNX CPU)
+    fonts.py        # FontManager: embutidas (OFL, SHA-256), usuário, sistema/CJK; cmap
+    profile.py      # perfis visuais (config/render/*.yaml): neutral, pt-BR-v9
+    typeset.py      # layout por métricas reais, contorno do balão, vertical, rotação
+    page.py         # render_page: pipeline por unidade, composição, estados
+    validate.py     # pixels fora das máscaras, alfa, releitura do PNG
+    review.py       # visual-review.json versionado, marcas, obsolescência
+    document.py     # render.json, chave de cache, gravação atômica
+    api.py          # render_image, validate_render, componentes
+    project.py      # render_project (retomada, isolamento), status, exportação
 scripts/benchmark_ocr.py, scripts/smoke_clean_install.py,
-scripts/convert_opus_mt.py (conversão local OPUS-MT -> CTranslate2), scripts/eval_phase3.py
+scripts/convert_opus_mt.py (conversão local OPUS-MT -> CTranslate2), scripts/eval_phase3.py,
+scripts/eval_phase4.py (OCR + tradução + renderização reais), scripts/eval_spanish.py
+assets/fonts/ (OFL), config/render/ (perfis visuais)
 tests/ (unitários com motor falso; integração com OCR real: marcador "ocr")
 ```
 
-Módulos planejados para as próximas fases: detecção de balões (implementações de `bubbles.BubbleDetector`), `rendering/`, `quality/` e `mcp_server/`.
+Módulos planejados para as próximas fases: `mcp_server/` (Fase 5) e a interface gráfica (Fase 6).
+
+## Fase 4: fluxo de renderização
+
+```text
+translation.json (+ analysis.json) ──► integridade (SHA-256 da imagem)
+  └─► validação geométrica ──► balões (flood_v1) ──► partição da área por unidade
+        └─► por unidade: marcas/correções visuais ─► texto (v9: marcadores, caixa)
+              ─► layout (métricas reais) ─► máscaras ─► limpeza ─► cores ─► desenho
+  └─► sobreposições ─► composição ─► check_page (0 px fora das máscaras) ─► PNG + render.json
+```
+
+Detalhes em `docs/RENDERING.md`.
 
 ## Fase 3: fluxo de tradução
 

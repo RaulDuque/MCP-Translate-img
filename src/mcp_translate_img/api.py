@@ -8,19 +8,20 @@ Tradução de texto (Fase 3): ``translate_analysis`` (um ``analysis.json``),
 retomada e processamento incremental), ``validate_translation`` e
 ``export_translation``.
 
-``translate_image`` e ``translate_batch`` produziriam **imagens traduzidas**
-(limpeza e composição, Fase 4): validam tudo e então falham com
-``NotImplementedStageError``; esta biblioteca não produz resultados falsos.
+Imagens traduzidas (Fase 4): ``translate_image`` e ``translate_batch`` fazem
+OCR + tradução + reconstrução visual numa pasta de projeto; a renderização
+isolada está em ``mcp_translate_img.render.api`` e ``render.project``.
 """
 
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from mcp_translate_img.config import AppConfig, load_style
-from mcp_translate_img.errors import InputValidationError, NotImplementedStageError
+from mcp_translate_img.errors import InputValidationError
 from mcp_translate_img.models import ImageJob, InputKind, normalize_language_tag
 from mcp_translate_img.translation.pipeline import (
     export_translation,
@@ -101,6 +102,47 @@ def plan_job(
     return job
 
 
+@dataclass
+class ImageTranslationReport:
+    """Resultado de ``translate_image``/``translate_batch``: tradução + renderização."""
+
+    translation: ProjectReport
+    render: Any  # render.project.RenderProjectReport
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"translation": self.translation.to_dict(), "render": self.render.to_dict()}
+
+
+def _translate_and_render(
+    source: str | Path,
+    *,
+    target_language: str,
+    output: str | Path,
+    style: str | None,
+    source_language: str | None,
+    config: AppConfig | None,
+    provider: str,
+    render_profile: str | None,
+    include_unreviewed: bool,
+    inpainting: Any,
+) -> ImageTranslationReport:
+    from mcp_translate_img.render.api import make_options
+    from mcp_translate_img.render.profile import profile_for
+    from mcp_translate_img.render.project import render_project
+
+    translation = translate_project(
+        source, output, target_language=target_language, source_language=source_language,
+        provider=provider, style=style, config=config,
+    )  # fmt: skip
+    options = make_options(
+        profile=render_profile or profile_for(target_language, style),
+        include_unreviewed=include_unreviewed,
+        inpainting=inpainting,
+    )
+    render = render_project(Path(output), options=options, config=config)
+    return ImageTranslationReport(translation, render)
+
+
 def translate_image(
     source: str | Path,
     *,
@@ -109,10 +151,16 @@ def translate_image(
     style: str | None = None,
     source_language: str | None = None,
     config: AppConfig | None = None,
-) -> None:
-    """Imagem traduzida (renderizada): Fase 4. Valida e levanta erro explícito.
+    provider: str = "argos",
+    render_profile: str | None = None,
+    include_unreviewed: bool = False,
+    inpainting: Any = None,
+) -> ImageTranslationReport:
+    """Imagem traduzida: OCR + tradução (projeto da Fase 3) + reconstrução visual.
 
-    Para o texto traduzido use ``translate_project`` (aceita uma imagem).
+    O resultado fica em ``output/chapters/<imagem>.png`` com ``render.json``.
+    Unidades pendentes de revisão não são desenhadas (``include_unreviewed``
+    as desenha, sinalizadas). O original nunca é alterado.
     """
     job = plan_job(
         source,
@@ -124,7 +172,12 @@ def translate_image(
     )
     if job.input_kind is not InputKind.IMAGE:
         raise InputValidationError("translate_image aceita uma imagem; use translate_batch")
-    raise NotImplementedStageError("imagem traduzida (renderização)", planned_phase=4)
+    return _translate_and_render(
+        source, target_language=target_language, output=output, style=style,
+        source_language=source_language, config=config, provider=provider,
+        render_profile=render_profile, include_unreviewed=include_unreviewed,
+        inpainting=inpainting,
+    )  # fmt: skip
 
 
 def translate_batch(
@@ -135,8 +188,12 @@ def translate_batch(
     style: str | None = None,
     source_language: str | None = None,
     config: AppConfig | None = None,
-) -> None:
-    """Pasta ou ZIP renderizados: Fase 4. Para o texto use ``translate_project``."""
+    provider: str = "argos",
+    render_profile: str | None = None,
+    include_unreviewed: bool = False,
+    inpainting: Any = None,
+) -> ImageTranslationReport:
+    """Pasta ou ZIP: OCR + tradução + renderização de todas as páginas (com retomada)."""
     plan_job(
         source,
         target_language=target_language,
@@ -145,7 +202,12 @@ def translate_batch(
         source_language=source_language,
         config=config,
     )
-    raise NotImplementedStageError("imagens traduzidas em lote (renderização)", planned_phase=4)
+    return _translate_and_render(
+        source, target_language=target_language, output=output, style=style,
+        source_language=source_language, config=config, provider=provider,
+        render_profile=render_profile, include_unreviewed=include_unreviewed,
+        inpainting=inpainting,
+    )  # fmt: skip
 
 
 def translate_project(

@@ -57,6 +57,7 @@ from mcp_translate_img.config import AppConfig, StyleProfile, load_style
 from mcp_translate_img.errors import (
     InputValidationError,
     OutputSafetyError,
+    TranslateImgError,
     TranslationInputError,
 )
 from mcp_translate_img.ingestion.ingest import IngestedImage, ingest, natural_key
@@ -113,7 +114,7 @@ PAGE_STATES = (
     "failed",
     "missing",  # página registrada que não existe mais na entrada (resultados preservados)
 )
-#: Reservados para a Fase 4 (não usados nesta versão).
+#: Mantidos por compatibilidade com o esquema 1.0; a Fase 4 usa ``pages{}.render.state``.
 FUTURE_PAGE_STATES = ("cleaning", "cleaned", "rendering", "rendered")
 _MANAGED_TOP = {
     "pages", "exports", PROJECT_FILE, REVIEW_FILE, MEMORY_FILE, LOCAL_FILE,
@@ -795,7 +796,10 @@ def _process(
                 _save_manifest(out_dir, manifest)
                 raise
             except Exception as exc:
-                logger.exception("falha na página %s", item.name)
+                if isinstance(exc, TranslateImgError):
+                    logger.error("falha na página %s: %s", item.name, exc)  # erro previsto
+                else:
+                    logger.exception("falha na página %s", item.name)
                 entry.update(state="failed", errors=[f"{type(exc).__name__}: {exc}"])
                 report.failed.append(item.name)
                 action = "failed"

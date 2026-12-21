@@ -11,6 +11,8 @@ Todos os formatos têm `schema` e versão. A leitura recusa esquema desconhecido
 | glossário | `mcp-translate-img/glossary` | 1 | usuário (veja `docs/GLOSSARIES.md`) |
 | exportação da memória | `mcp-translate-img/memory` | 1 | `memory export` (veja `docs/TRANSLATION_MEMORY.md`) |
 | `install.json` de pacote de tradução | `mcp-translate-img/mt-package` | 1 | `mt-models prepare` |
+| `render.json`, `pages/*.render.json` | `mcp-translate-img/render` | 1.0 | `render`, `project render` (Fase 4) |
+| `visual-review.json` | `mcp-translate-img/visual-review` | 1.0 | usuário / `visual` (veja `docs/VISUAL_REVIEW.md`) |
 
 ## `analysis.json` como entrada da tradução
 
@@ -90,4 +92,59 @@ Para conferir um arquivo, use `translate-img project validate ARQ` ou `validate_
 | `pages{}` | por id: `path` relativo, `chapter`, `sha256`, `state`, `analysis_key`, `translation_key`, `units`, `needs_review`, `orphans`, `errors`, `seconds` |
 | `summary` | páginas, estados, unidades, unidades a revisar |
 | `history[]` | cada execução: processadas, reaproveitadas, falhas, ausentes, interrompida, segundos (últimas 200) |
-| `future_states` | estados reservados para a Fase 4 |
+| `future_states` | estados reservados (mantido por compatibilidade) |
+| `pages{}.render`, `render_summary` | Fase 4: estado da renderização por página e resumo (veja `docs/PROJECTS.md`) |
+
+## `render.json` (Fase 4)
+
+Gravado ao lado de cada imagem renderizada (`pages/*.render.json` nos projetos). Não
+contém caminhos absolutos: `page.path` e `output.file` são relativos.
+
+| Campo | Conteúdo |
+|---|---|
+| `schema`, `schema_version` | `mcp-translate-img/render`, `1.0` |
+| `created_at` | data UTC |
+| `components` | versões: motor (`phase4-1`), detector de balões, OpenCV, numpy, Pillow |
+| `render_key` | chave de cache (SHA-256). Muda com: motor, imagem, unidades, análise, correções visuais, perfil, fontes, inpainting, método de limpeza, `include_unreviewed` e camadas |
+| `page` | `id`, `path`, `chapter`, `sha256`, `width`, `height`, `mode`, `conversions`, `exif_orientation`, `icc_profile` |
+| `inputs` | `translation_sha256`, `analysis_sha256` |
+| `settings` | `profile` (`id`, `sha256`), `clean_method`, `include_unreviewed`, `inpainting` (provedor, modelo, licença, SHA-256, `is_mock`), `layers` |
+| `state` | `rendered`, `review`, `preserved`, `blocked` ou `failed` |
+| `alerts` | alertas da página |
+| `summary` | contagem de unidades por estado e `needs_review` |
+| `check` | `ok`, `changed_pixels`, `changed_outside_authorized` (sempre 0 numa página gravada), `authorized_pixels`, `problems` |
+| `geometry_issues` | problemas da validação geométrica |
+| `bubbles[]` | `id`, `kind`, `shape`, `unit_ids`, `region_ids`, `bbox`, `polygon`, `usable_bbox`, `interior_pixels`, `usable_pixels`, `interior_sha256`, `background`, `background_std`, `background_share`, `colored`, `confidence`, `method`, `alerts` |
+| `units[]` | ver abaixo |
+| `output` | `file`, `sha256`, `bytes`, `format` (`png`), `mode` |
+| `layers` | camadas gravadas (nome → arquivo relativo e SHA-256) |
+| `metrics` | `seconds`, pixels alterados e autorizados, `output_bytes` |
+
+Cada item de `units[]` traz:
+
+- `unit_id`, `state`, `needs_review`, `bubble_id`, `kind`;
+- `reasons[]`, por exemplo `overflow`, `unsafe_background`, `no_bubble_found`,
+  `ai_inpainting`, `missing_glyphs`, `empty_mask` e `visual_lines_mismatch`;
+- `text`: exatamente o texto desenhado;
+- `masks`: pixels das máscaras autorizada, de remoção e de composição, além de
+  `ink_fraction`, `manual`, `method`, `ink_color` e `alerts`;
+- `clean`: `method`, `applied`, `reason`, `context_std` e `pixels`;
+- `layout`: `font`, `size`, `vertical`, `fits`, `line_height`, `stroke_width`, `lines`
+  e `reason`;
+- `colors`: `fill`, `stroke`, `background` e `contrast`;
+- `visual_review_version`: a versão da correção visual aplicada.
+
+`render --validate` confere o esquema e recalcula o SHA-256 da origem e da saída.
+
+## `visual-review.json` (Fase 4)
+
+Correções visuais por página e unidade:
+
+- fonte, tamanho, cor, contorno, rotação, deslocamento, linhas e espaçamentos;
+- método de limpeza e ajustes de máscara (`removal_add` / `removal_subtract`);
+- área e polígono do balão;
+- marca: `approved`, `pending`, `preserve_original`, `do_not_translate` ou `locked`.
+
+Cada alteração incrementa a `version` da unidade, acrescenta uma entrada a `history` e
+guarda `basis`, a impressão digital da geometria. Quando a geometria muda, a correção
+fica **obsoleta** e é listada em vez de aplicada. Detalhes em `docs/VISUAL_REVIEW.md`.

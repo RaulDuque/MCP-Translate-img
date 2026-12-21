@@ -3,7 +3,7 @@
 São ``typing.Protocol``: qualquer classe com os mesmos métodos serve, sem
 herança. Implementações existentes (v0.2): ``ocr.rapid.RapidOcrEngine``
 (``OcrEngine``) e ``language.LanguageDetector`` (``LanguageDetector``).
-Tradução chega na Fase 3; limpeza e renderização, na Fase 4.
+Tradução chegou na Fase 3; limpeza e renderização, na Fase 4 (``render``).
 
 Regra de privacidade: implementações que enviam dados para fora da máquina
 devem declarar ``is_remote = True``; o pipeline só as aceitará com

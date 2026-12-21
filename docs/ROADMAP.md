@@ -34,15 +34,28 @@
 - [ ] Decisão do proprietário sobre os pacotes Argos sem licença declarada (en_es, ja, ko).
 - [ ] Avaliação humana de qualidade em páginas reais (categoria B, local).
 
-## Fase 4 — Remoção, tipografia e renderização
-- [ ] Limpar texto sem apagar contornos do balão.
-- [ ] Inserir texto conforme área útil; controle de fonte/tamanho/alinhamento.
-- [ ] Sinalizar overflow e alterações fora da máscara; modo revisão.
-- [ ] Teste comparativo com as imagens de referência sem prometer resultado pixel-perfect.
+## Fase 4 — Reconstrução visual e renderização (v0.4.0)
+- [x] Detecção de balões convencional (`flood_v1`) no contrato da Fase 3; texto fora de balão sinalizado.
+- [x] Validação geométrica antes de qualquer alteração; unidades inválidas não modificam a imagem.
+- [x] Máscaras por pixel (autorizada, remoção, composição); contornos e retícula preservados.
+- [x] Limpeza convencional (uniforme, degradê, Telea/NS) e preservação em fundo inseguro.
+- [x] Inpainting por IA local opcional (MI-GAN, MIT), com portão de qualidade e revisão obrigatória.
+- [x] FontManager (embutidas OFL, usuário, sistema/CJK), perfis `neutral` e `pt-BR-v9`.
+- [x] Tipografia com métricas reais, contorno do balão, rotação e vertical; *overflow* sinalizado sem reescrever o texto.
+- [x] Verificação de pixels fora das máscaras em cada página; PNG sem perdas; alfa e ICC preservados.
+- [x] Revisão visual persistente e versionada; marcas `approved`, `pending`, `preserve_original`, `do_not_translate` e `locked`.
+- [x] Obras: `chapters/`, retomada, seleção, chave de cache completa, isolamento de falhas, saída adulterada detectada.
+- [x] Exportação de imagens: pasta, ZIP ou CBZ, sem originais nem dados internos.
+- [x] Espanhol: en↔es e es↔pt com licença verificada (OPUS-MT tc-big, conversão local).
+- [x] `translate_image`/`translate_batch` e a CLI principal: pipeline completo.
+- [ ] Comparação com as referências reais (ausentes nesta máquina; usado equivalente sintético; L29).
+- [ ] Avaliação humana em páginas reais (Conjunto B, local e privado).
+- [ ] Interface gráfica de revisão visual (Fase 6).
 
 ## Fase 5 — Lote, exportação e MCP
 - [x] Processar todas as imagens de pasta/ZIP com erros isolados por página (antecipado na Fase 3, para texto).
-- [x] Manifesto JSON e relatório por execução (Fase 3); ZIP de imagens traduzidas fica para depois da Fase 4.
+- [x] Manifesto JSON e relatório por execução (Fase 3); ZIP/CBZ de imagens traduzidas (Fase 4).
+- [ ] Paralelismo entre páginas na renderização (L36).
 - [ ] MCP com ferramentas documentadas e testes de integração.
 - [ ] Exemplo de instalação via `pip install git+https://github.com/RaulDuque/MCP-Translate-img.git` após pacote pronto.
 

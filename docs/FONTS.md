@@ -34,6 +34,9 @@ Para cada unidade, a cadeia de fontes do perfil (por tipo: fala, grito, pensamen
 narração, SFX, placa, sem balão) é percorrida. A escolhida é a primeira que cobre
 **todos** os caracteres do texto, verificado pela tabela `cmap` via fontTools. Para
 destinos CJK, as fontes do sistema listadas em `SYSTEM_CJK` entram no fim da cadeia.
+Como último recurso, para qualquer idioma, entram também as fontes CJK do sistema, que
+cobrem ideogramas e símbolos como ♥, ♪ e →. A fonte escolhida vale para o texto inteiro
+(não há mistura de fontes por glifo) e fica registrada com origem `system`.
 
 Se nenhuma fonte cobre o texto, a unidade fica `preserved` com
 `missing_glyphs: <caracteres>`. **Nunca** são desenhados quadrados de glifo ausente

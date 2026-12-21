@@ -5,8 +5,11 @@ Fase 2 (v0.2): ingestão segura (imagem, pasta, ZIP), OCR local
 agrupamento heurístico e análise em JSON (``analyze_image``/``analyze_batch``).
 Fase 3 (v0.3): tradução local offline (CTranslate2 + pacotes OPUS-MT/Argos,
 extra ``[translate]``), glossários, perfis de estilo, obras com manifesto,
-retomada, memória de tradução e revisão manual. Limpeza e renderização
-(imagens traduzidas) **ainda não estão implementadas** (Fase 4).
+retomada, memória de tradução e revisão manual.
+Fase 4 (v0.4): reconstrução visual (subpacote ``render``, extra ``[render]``):
+balões, máscaras por pixel, limpeza convencional, IA local opcional (extra
+``[inpaint]``), tipografia, verificação de pixels e exportação de imagens.
+``translate_image``/``translate_batch`` fazem o pipeline completo.
 
 Importar este pacote não carrega OCR nem modelos.
 """
@@ -46,7 +49,7 @@ from mcp_translate_img.models import (
     TranslationUnit,
 )
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 __all__ = [
     "AnalysisReport",

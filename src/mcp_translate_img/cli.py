@@ -1,7 +1,7 @@
 """CLI ``translate-img``.
 
 Formas de uso:
-  translate-img INPUT --to LANG --output DIR [...]   (imagem traduzida; Fase 4, indisponível)
+  translate-img INPUT --to LANG --output DIR [...]   (OCR + tradução + imagens traduzidas)
   translate-img analyze INPUT --output DIR [...]     (OCR + idioma → analysis.json)
   translate-img models {prepare,status}              (modelos OCR, fora do repositório)
   translate-img mt-models {list,prepare,status}      (pacotes de tradução, fora do repositório)
@@ -37,7 +37,6 @@ from mcp_translate_img.api import plan_job
 from mcp_translate_img.config import AppConfig, list_styles, load_style_file
 from mcp_translate_img.errors import (
     InputValidationError,
-    NotImplementedStageError,
     TranslateImgError,
 )
 from mcp_translate_img.models import InputKind
@@ -225,12 +224,25 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             _emit({"dry_run": True, "job": job.to_dict()}, args.json, text, sys.stdout)
             return EXIT_OK
-        logger.error(
-            "para o texto traduzido use: translate-img project run %s --to %s --output DIR",
-            args.input,
-            args.target,
-        )
-        raise NotImplementedStageError("imagem traduzida (renderização)", planned_phase=4)
+        from mcp_translate_img.api import translate_batch
+
+        result = translate_batch(
+            args.input, target_language=args.target, output=args.output, style=args.style,
+            source_language=args.source_language, config=config,
+        )  # fmt: skip
+        render = result.render
+        text = "\n".join([
+            f"projeto: {args.output}",
+            f"  tradução: {len(result.translation.processed)} processadas, "
+            f"{len(result.translation.reused)} reaproveitadas, "
+            f"{len(result.translation.failed)} com falha",
+            f"  imagens:  {dict(render.states)} em {args.output}/chapters",
+            "  revise as páginas em 'review': translate-img project render-status "
+            f"{args.output}",
+        ])  # fmt: skip
+        _emit(result.to_dict(), args.json, text, sys.stdout)
+        failed = result.translation.failed or render.failed or render.blocked
+        return EXIT_OK if not failed else EXIT_PARTIAL
     except TranslateImgError as exc:
         logger.error("%s", exc)
         return exc.exit_code

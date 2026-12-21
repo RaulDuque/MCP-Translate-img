@@ -254,10 +254,10 @@ def _opus_hf(src: str, revision: str, sha: str, size: int, note: str) -> MtPacka
 
 
 _TC_ATTRIBUTION = (
-    "OPUS-MT/Tatoeba-MT (Helsinki-NLP; Tiedemann et al., 'Democratizing neural machine "
-    "translation with OPUS-MT', Language Resources and Evaluation, 2023; Tiedemann, 'The "
-    "Tatoeba Translation Challenge', WMT 2020), CC-BY 4.0; convertido localmente para "
-    "CTranslate2 int8 por scripts/convert_opus_mt.py"
+    "OPUS-MT/Tatoeba-MT (Helsinki-NLP; Tiedemann e Thottingal, 'OPUS-MT — Building open "
+    "translation services for the World', EAMT 2020; Tiedemann, 'The Tatoeba Translation "
+    "Challenge', WMT 2020), CC-BY 4.0; convertido localmente para CTranslate2 int8 por "
+    "scripts/convert_opus_mt.py"
 )
 
 
