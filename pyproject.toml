@@ -33,6 +33,12 @@ ocr = [
     "onnxruntime>=1.20",
     "py3langid>=0.4,<0.5",
 ]
+# Tradução local e offline (CPU). Versões verificadas na Fase 3: ctranslate2 4.9.4,
+# sentencepiece 0.2.3. Os pacotes de tradução são preparados à parte (mt-models prepare).
+translate = [
+    "ctranslate2>=4.5,<5",
+    "sentencepiece>=0.2,<0.3",
+]
 dev = [
     "build>=1.2",
     "psutil>=5.9",
@@ -62,6 +68,7 @@ testpaths = ["tests"]
 addopts = "-ra --strict-markers"
 markers = [
     "ocr: integração com OCR real (requer extra [ocr] e modelos preparados)",
+    "translation: tradução real offline (requer extra [translate] e pacotes preparados)",
 ]
 
 [tool.ruff]
@@ -82,5 +89,5 @@ strict = true
 files = ["src"]
 
 [[tool.mypy.overrides]]
-module = ["py3langid.*", "rapidocr.*"]
+module = ["py3langid.*", "rapidocr.*", "ctranslate2.*", "sentencepiece.*"]
 ignore_missing_imports = true

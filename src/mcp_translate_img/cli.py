@@ -4,6 +4,7 @@ Formas de uso:
   translate-img INPUT --to LANG --output DIR [...]   (tradução; Fase 3, ainda indisponível)
   translate-img analyze INPUT --output DIR [...]     (OCR + idioma → analysis.json)
   translate-img models {prepare,status}              (modelos OCR, fora do repositório)
+  translate-img mt-models {list,prepare,status}      (pacotes de tradução, fora do repositório)
 
 Códigos de saída:
   0  sucesso
@@ -45,7 +46,7 @@ EXIT_USAGE = 2
 EXIT_NOT_IMPLEMENTED = 3
 EXIT_PARTIAL = 4
 EXIT_OCR_UNAVAILABLE = 5
-SUBCOMMANDS = ("analyze", "models")
+SUBCOMMANDS = ("analyze", "models", "mt-models")
 
 _DESCRIPTION = """\
 Traduz imagens de mangás, manhwas e HQs preservando a arte.
@@ -319,7 +320,15 @@ def build_models_parser() -> argparse.ArgumentParser:
 
 def _main_subcommand(argv: list[str]) -> int:
     command, rest = argv[0], argv[1:]
-    parser = build_analyze_parser() if command == "analyze" else build_models_parser()
+    from mcp_translate_img import cli_translate
+
+    builders: dict[str, Any] = {
+        "analyze": (build_analyze_parser, _run_analyze),
+        "models": (build_models_parser, _run_models),
+        "mt-models": (cli_translate.build_mt_models_parser, cli_translate.run_mt_models),
+    }
+    build, run = builders[command]
+    parser = build()
     args = parser.parse_args(rest)
     try:
         config = AppConfig.from_env()
@@ -333,9 +342,7 @@ def _main_subcommand(argv: list[str]) -> int:
     if getattr(args, "models_dir", None) is not None:
         config = replace(config, models_dir=args.models_dir)
     try:
-        if command == "analyze":
-            return _run_analyze(args, config)
-        return _run_models(args, config)
+        return int(run(args, config))
     except TranslateImgError as exc:
         logger.error("%s", exc)
         return exc.exit_code
