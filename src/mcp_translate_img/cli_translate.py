@@ -238,7 +238,7 @@ def _project_selection(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--no-memory", action="store_true", help="desativar memória de tradução")
     parser.add_argument("--memory", type=Path, metavar="ARQ", help="memória compartilhada (SQLite)")
     parser.add_argument("--no-retry-failed", action="store_true", help="não refazer falhas")
-    parser.add_argument("--ocr-profile", choices=["multi", "korean"])
+    parser.add_argument("--ocr-profile", choices=["auto", "multi", "korean"], help="padrão: auto")
     parser.add_argument("--reading-order", choices=["ltr", "rtl"])
 
 

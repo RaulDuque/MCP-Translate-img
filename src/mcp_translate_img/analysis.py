@@ -298,7 +298,7 @@ def analyze_batch(
     reading_direction: str | None = None,
     diagnostics: bool = False,
     overwrite: bool = False,
-    ocr_profile: str = "multi",
+    ocr_profile: str = "auto",
     config: AppConfig | None = None,
     engine: _Engine | None = None,
     detector: _Detector | None = None,
@@ -340,11 +340,12 @@ def analyze_batch(
 
     # 2. Motores: falha cedo (modelos ausentes) e nada é gravado.
     if engine is None:
-        from mcp_translate_img.ocr.models import resolve_models
-        from mcp_translate_img.ocr.rapid import RapidOcrEngine
+        from mcp_translate_img.ocr.auto import build_engine
 
-        engine = RapidOcrEngine(
-            resolve_models(ocr_profile, config.models_dir),
+        engine = build_engine(
+            ocr_profile,
+            source_language=source_language,
+            models_dir=config.models_dir,
             min_score=config.ocr_min_score,
             threads=config.ocr_threads or None,
         )
@@ -524,7 +525,7 @@ def analyze_image(
     reading_direction: str | None = None,
     diagnostics: bool = False,
     overwrite: bool = False,
-    ocr_profile: str = "multi",
+    ocr_profile: str = "auto",
     config: AppConfig | None = None,
     engine: _Engine | None = None,
     detector: _Detector | None = None,

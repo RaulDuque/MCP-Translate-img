@@ -274,7 +274,8 @@ def build_analyze_parser() -> argparse.ArgumentParser:
         "--profile",
         default=None,
         metavar="NAME",
-        help="perfil de modelos OCR: multi (padrão) ou korean",
+        help="perfil OCR: auto (padrão: escolhe por evidência; --from ko usa korean), "
+        "multi ou korean",
     )
     parser.add_argument(
         "--diagnostics", action="store_true", help="gerar cópias com caixas numeradas"
@@ -400,7 +401,7 @@ def _run_analyze(args: argparse.Namespace, config: AppConfig) -> int:
         return EXIT_OK
 
     from mcp_translate_img.analysis import analyze_batch
-    from mcp_translate_img.ocr.models import DEFAULT_PROFILE
+    from mcp_translate_img.ocr.auto import DEFAULT_ANALYSIS_PROFILE
 
     report = analyze_batch(
         args.input,
@@ -409,7 +410,7 @@ def _run_analyze(args: argparse.Namespace, config: AppConfig) -> int:
         reading_direction=args.reading_order,
         diagnostics=args.diagnostics,
         overwrite=args.overwrite,
-        ocr_profile=args.profile or DEFAULT_PROFILE,
+        ocr_profile=args.profile or DEFAULT_ANALYSIS_PROFILE,
         config=config,
         progress=lambda msg: logger.info("%s", msg),
     )

@@ -136,7 +136,7 @@ class ProjectOptions:
     style_id: str | None = None
     global_glossary: Path | None = None
     work_glossary: Path | None = None
-    ocr_profile: str = "multi"
+    ocr_profile: str = "auto"
     reading_direction: str | None = None
     chapter_depth: int | None = None
     chapters: tuple[str, ...] = ()  # padrões fnmatch de capítulos
@@ -537,11 +537,12 @@ def run_project(
     def make_ocr() -> tuple[Any, Any]:
         ocr_engine, ocr_detector = engine, detector
         if ocr_engine is None:
-            from mcp_translate_img.ocr.models import resolve_models
-            from mcp_translate_img.ocr.rapid import RapidOcrEngine
+            from mcp_translate_img.ocr.auto import build_engine
 
-            ocr_engine = RapidOcrEngine(
-                resolve_models(options.ocr_profile, config.models_dir),
+            ocr_engine = build_engine(
+                options.ocr_profile,
+                source_language=options.source_language,
+                models_dir=config.models_dir,
                 min_score=config.ocr_min_score,
                 threads=config.ocr_threads or None,
             )
@@ -842,7 +843,7 @@ def options_from_manifest(manifest: dict[str, Any], **overrides: Any) -> Project
         "source_language": s.get("source_language"),
         "provider": s.get("provider", "argos"),
         "style_id": s.get("style_id"),
-        "ocr_profile": s.get("ocr_profile", "multi"),
+        "ocr_profile": s.get("ocr_profile", "auto"),
         "reading_direction": s.get("reading_direction"),
         "chapter_depth": s.get("chapter_depth"),
         "chapters": tuple(s.get("chapters") or ()),
