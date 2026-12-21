@@ -1,0 +1,38 @@
+# EXEMPLO de glossário global en → pt-BR montado a partir do "Glossário protegido" do
+# manual v9 (docs/STYLE_GUIDE_PTBR.md). As formas em inglês da coluna "source" são
+# suposições do desenvolvedor para demonstrar o formato e PRECISAM ser revisadas pelo
+# proprietário antes de uso em obra real. Os termos em português vêm do manual.
+schema: mcp-translate-img/glossary
+version: 1
+id: exemplo-en-ptbr-v9
+source_language: en
+target_language: pt-BR
+entries:
+  # sci-fi
+  - {source: warp drive, target: motor de dobra, category: science, gender: m}
+  - {source: mirage system, target: sistema miragem, category: science, gender: m}
+  - {source: standard energy blocks, target: blocos de energia padrão, category: science}
+  - {source: energy crystals, target: cristais de energia, category: science}
+  - {source: quantum entanglement, target: emaranhamento quântico, category: science, gender: m}
+  - {source: Tomahawk, keep: true, category: term}
+  - {source: Spark, keep: true, category: term}
+  - {source: Pegasus, keep: true, category: term}
+  # murim
+  - {source: Central Plains, target: planícies centrais, category: place, gender: f}
+  - {source: clan master, target: mestre do clã, category: term, gender: m}
+  - {source: Heavenly Demon, target: demônio celestial, category: character, gender: m}
+  - {source: Blood Cult, target: culto de sangue, category: organization, gender: m}
+  - {source: sword aura, target: aura da espada, category: technique, gender: f}
+  # Ye Xiao
+  - {source: Great Tomb, target: grande tumba, category: place, gender: f}
+  - {source: Whisper of Darkness, target: sussurro das trevas, category: technique, gender: m}
+  - {source: Frost Fang, target: presa gélida, category: technique, gender: f}
+  - {source: Sovereign level, target: nível soberano, category: fantasy, gender: m}
+  - {source: Giant Beast level, target: nível besta gigante, category: fantasy, gender: m}
+  # outros (manual: stardust (f); egostic (m))
+  - {source: Stardust, keep: true, category: character, gender: f}
+  - {source: Egostic, keep: true, category: character, gender: m}
+  - {source: Jack Valantier, keep: true, category: character}
+  - {source: Cel, keep: true, category: character, gender: f}
+  - {source: Vanguard, target: vanguarda, category: organization, gender: f}
+  - {source: Margrave, target: margrave, category: term, gender: m}

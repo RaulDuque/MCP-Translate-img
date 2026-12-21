@@ -28,3 +28,23 @@ glossary:
   other: [stardust, egostic, jack valantier, cel, vanguarda, margrave]
   context_terms:
     noti: [aviso, relatório]
+# --- Fase 3: chaves que codificam linhas do manual (docs/STYLE_GUIDE_PTBR.md) para
+# o motor de estilo. Não introduzem decisões novas; a origem de cada uma está ao lado.
+stutter_style: hyphen              # "hesitação/gagueira como 'o-o que foi?'"
+question_mark_from_source: true    # "usar '?' quando o contexto for pergunta"
+internet_abbreviations:            # "escrever 'você', 'porque', 'também' por extenso"
+  vc: você
+  vcs: vocês
+  pq: porque
+  tb: também
+  tbm: também
+onomatopoeia:                      # "adaptar onomatopeias (vrummm, clanc, argh, urgh, hum?)"
+  huh: hum
+  hmm: hum
+  vroom: vrummm
+  vrooom: vrummm
+  clank: clanc
+  argh: argh
+  ugh: urgh
+short_bubble_synonyms_map:         # "em balão redondo ... 'agora' em vez de 'imediatamente'"
+  imediatamente: agora
