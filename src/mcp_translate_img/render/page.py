@@ -67,8 +67,10 @@ class RenderOptions:
     clean_method: str = "auto"
     inpainting: InpaintingProvider | None = None
     layers: frozenset[str] = frozenset()
-    #: Perfil carregado com sobreposições do usuário (não reverificável na exportação).
+    #: Perfil carregado com sobreposições do usuário.
     profile_overridden: bool = False
+    #: Valores sobrepostos, gravados na chave para a exportação reverificar (004-B §6.3).
+    profile_overrides: tuple[tuple[str, Any], ...] = ()
 
 
 @dataclass

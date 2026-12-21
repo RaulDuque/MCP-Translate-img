@@ -183,6 +183,16 @@ def load_profile(
     return profile
 
 
+def read_overrides(path: Path) -> dict[str, Any]:
+    """Sobreposições de perfil (YAML), validadas pelos mesmos campos do perfil."""
+    data = _read_yaml(path)
+    if not isinstance(data, Mapping):
+        raise RenderProfileError(f"{path.name}: mapeamento esperado")
+    _parse_fields(data, f"overrides em {path.name}")
+    loaded: dict[str, Any] = json.loads(json.dumps(dict(data), ensure_ascii=False, default=list))
+    return loaded
+
+
 def profile_for(target_language: str | None, style_id: str | None) -> str:
     """Perfil visual padrão: o de mesmo id do estilo de tradução, se existir; senão neutro."""
     if style_id and style_id != "neutral":

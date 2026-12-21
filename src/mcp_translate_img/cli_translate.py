@@ -542,7 +542,12 @@ def run_review(args: argparse.Namespace, config: AppConfig) -> int:
     import copy
 
     from mcp_translate_img.safe_output import OutputLock, require_real_dir
-    from mcp_translate_img.translation.review import stamp_unit
+    from mcp_translate_img.translation.review import (
+        approve_current,
+        effective_source,
+        record_translation,
+        stamp_unit,
+    )
 
     require_real_dir(project, "projeto")
     # Leitura e gravação do review.json sob a trava: nenhuma atualização concorrente se perde.
@@ -575,46 +580,38 @@ def run_review(args: argparse.Namespace, config: AppConfig) -> int:
                     args.unit, {"expected_source": unit["source_text"]}
                 )
                 if args.action == "set":
+                    if current.get("final_translation") and args.source_text is not None:
+                        current.setdefault("translation_source", effective_source(current, unit))
                     for field_name, value in (
                         ("source_text", args.source_text),
                         ("source_language", args.language),
-                        ("final_translation", args.translation),
                         ("note", args.note),
                     ):
                         if value is not None:
                             current[field_name] = value
-                    if args.approve:
-                        current["approved"] = True
+                    if args.translation is not None:
+                        # Mesmas regras do editor: a tradução fica vinculada à origem atual.
+                        record_translation(current, unit, args.translation, approve=args.approve)
+                    elif args.approve:
+                        approve_current(current, unit, args.unit)
                 elif args.action == "approve":
-                    text = (
-                        current.get("final_translation")
-                        or unit.get("final_translation")
-                        or unit.get("styled_translation")
-                    )
-                    if not text:
-                        from mcp_translate_img.errors import TranslationInputError
-
-                        raise TranslationInputError("não há tradução para aprovar")
-                    current.update(final_translation=text, approved=True)
-                    current.pop("retranslate", None)
+                    approve_current(current, unit, args.unit)
                 elif args.action == "flag":
                     current["needs_review"] = True
                 elif args.action == "retranslate":
                     current.update(retranslate=True, approved=False)
-                if current.get("approved") and not current.get("final_translation"):
-                    from mcp_translate_img.errors import TranslationInputError
-
-                    raise TranslationInputError("--approve exige --translation")
+                    current.pop("approved_basis", None)
                 message = f"{args.unit}: {args.action} registrado"
-            if args.action in ("set", "approve") and snapshot is not None:
+            if args.action == "set" and snapshot is not None and not args.approve:
                 # Conteúdo mudou sem nova aprovação explícita: a aprovação anterior cai.
                 cur = review.units[args.unit]
                 changed = any(
                     cur.get(k) != snapshot.get(k)
                     for k in ("source_text", "final_translation", "source_language")
                 )
-                if args.action == "set" and changed and not args.approve:
+                if changed:
                     cur.pop("approved", None)
+                    cur.pop("approved_basis", None)
             stamp_unit(review, args.unit, snapshot, args.action)
         save_review(project / REVIEW_FILE, load_review_from(review))
     emit({"ok": True, "message": message}, args.json, message + " (aplique com 'project resume')")

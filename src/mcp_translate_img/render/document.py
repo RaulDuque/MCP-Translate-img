@@ -135,7 +135,11 @@ def render_key_components(
         "units": _digest(list(units)),
         "analysis": analysis_digest,
         "visual_review": _digest(visual_review or {}),
-        "profile": {**options.profile.to_dict(), "overridden": options.profile_overridden},
+        "profile": {
+            **options.profile.to_dict(),
+            "overridden": options.profile_overridden,
+            "overrides": dict(options.profile_overrides),
+        },
         "fonts": font_identity(options, fonts, override_fonts),
         "inpainting": options.inpainting.describe() if options.inpainting else None,
         "clean_method": options.clean_method,

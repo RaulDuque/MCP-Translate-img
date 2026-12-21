@@ -11,7 +11,9 @@ Formato (``mcp-translate-img/review`` v1)::
           "source_text": "texto corrigido do OCR",          (opcional)
           "source_language": "ko",                         (opcional)
           "final_translation": "tradução revisada",        (opcional)
+          "translation_source": "origem para a qual a tradução revisada foi escrita",
           "approved": true,                                (exige final_translation)
+          "approved_basis": "<16 hex>",                    (origem + tradução aprovadas)
           "needs_review": true,                            (marcar para revisão)
           "retranslate": true,                             (pedir nova tradução automática)
           "note": "...",
@@ -69,6 +71,8 @@ _UNIT_FIELDS = {
     "source_language",
     "final_translation",
     "approved",
+    "approved_basis",
+    "translation_source",
     "needs_review",
     "retranslate",
     "note",
@@ -115,13 +119,17 @@ def _check_unit(key: str, raw: Any) -> dict[str, Any]:
     unknown = set(raw) - _UNIT_FIELDS
     if unknown:
         raise TranslationInputError(f"{where}: campos desconhecidos {sorted(unknown)}")
-    for name in ("expected_source", "source_text", "final_translation", "note"):
+    for name in ("expected_source", "source_text", "final_translation", "note",
+                 "translation_source"):  # fmt: skip
         value = raw.get(name)
         if value is not None and (not isinstance(value, str) or len(value) > 4000):
             raise TranslationInputError(f"{where}.{name}: texto de até 4000 caracteres")
     for name in ("approved", "needs_review", "retranslate"):
         if name in raw and not isinstance(raw[name], bool):
             raise TranslationInputError(f"{where}.{name}: true/false")
+    basis = raw.get("approved_basis")
+    if basis is not None and not (isinstance(basis, str) and re.fullmatch(r"[0-9a-f]{16}", basis)):
+        raise TranslationInputError(f"{where}.approved_basis: 16 dígitos hexadecimais")
     revision = raw.get("revision", 0)
     if not isinstance(revision, int) or isinstance(revision, bool) or revision < 0:
         raise TranslationInputError(f"{where}.revision: inteiro >= 0")
@@ -504,14 +512,24 @@ def overrides_for(units: Sequence[SourceUnit], review: ReviewFile) -> AppliedRev
         if raw.get("retranslate"):
             retranslate.append(key)
         final = raw.get("final_translation")
+        approved = bool(raw.get("approved")) and not raw.get("retranslate")
+        stale = ""
+        view = {"source_text": unit.text}
+        if final and translation_state(raw, view) == "obsolete":
+            stale = "tradução revisada corresponde a uma origem anterior (obsoleta)"
+            approved = False
+        elif approved and approval_state(raw, view) == "invalidated":
+            stale = "aprovação invalidada: o conteúdo mudou depois da aprovação"
+            approved = False
         overrides[key] = UnitOverride(
             source_text=raw.get("source_text"),
             source_language=raw.get("source_language"),
             final_translation=None if raw.get("retranslate") else final,
-            approved=bool(raw.get("approved")) and not raw.get("retranslate"),
+            approved=approved,
             needs_review=bool(raw.get("needs_review")),
             note=str(raw.get("note") or ""),
             retranslate=bool(raw.get("retranslate")),
+            stale=stale,
         )
     return AppliedReview(overrides, tuple(sorted(orphans)), tuple(sorted(retranslate)))
 
@@ -597,3 +615,97 @@ def stamp_unit(
         review.units[unit_id] = current
     current.update(revision=revision + 1, updated_at=now, history=history[-MAX_HISTORY:])
     return current
+
+
+# ------------------------------------------- vínculo da tradução e da aprovação (004-B §6.1)
+#
+# Uma tradução revisada guarda ``translation_source``: a origem para a qual foi
+# escrita. Uma aprovação guarda ``approved_basis``: a impressão digital de origem
+# e tradução aprovadas. Se a origem mudar (correção do OCR) ou o texto aprovado
+# mudar, a tradução fica **obsoleta** e a aprovação **invalidada**. Nenhuma das
+# duas é aplicada às cegas: a unidade volta para revisão. Correções antigas, sem
+# esses campos, continuam valendo como antes (compatibilidade).
+
+TRANSLATION_STATES = ("current", "obsolete", "pending_refresh", "none")
+APPROVAL_STATES = ("valid", "invalidated", "legacy", "none")
+
+
+def approval_basis(source: str, translation: str) -> str:
+    payload = json.dumps([source.strip(), translation.strip()], ensure_ascii=False)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
+def applied_source(unit: Mapping[str, Any]) -> str:
+    """Origem usada na última tradução da unidade (``translation.json``)."""
+    return str(unit.get("source_text_corrected") or unit.get("source_text") or "")
+
+
+def effective_source(raw: Mapping[str, Any] | None, unit: Mapping[str, Any]) -> str:
+    """Origem que vale agora: a corrigida em ``review.json`` ou o OCR."""
+    return str((raw or {}).get("source_text") or unit.get("source_text") or "")
+
+
+def translation_state(raw: Mapping[str, Any] | None, unit: Mapping[str, Any]) -> str:
+    """``current``, ``obsolete`` (feita para outra origem), ``pending_refresh``
+    (correção ainda não aplicada pelo motor) ou ``none``."""
+    raw = raw or {}
+    now = effective_source(raw, unit).strip()
+    final = raw.get("final_translation")
+    if final:
+        basis = raw.get("translation_source")
+        return "current" if basis is None or basis.strip() == now else "obsolete"
+    if raw.get("retranslate"):
+        return "pending_refresh"
+    machine = unit.get("final_translation") or unit.get("styled_translation")
+    if not machine:
+        return "none"
+    return "current" if applied_source(unit).strip() == now else "obsolete"
+
+
+def approval_state(raw: Mapping[str, Any] | None, unit: Mapping[str, Any]) -> str:
+    raw = raw or {}
+    if not raw.get("approved"):
+        return "none"
+    basis = raw.get("approved_basis")
+    if basis is None:
+        return "legacy"  # aprovação anterior ao 004-B: vale como antes
+    final = str(raw.get("final_translation") or "")
+    current = approval_basis(effective_source(raw, unit), final)
+    return (
+        "valid"
+        if basis == current and translation_state(raw, unit) == "current"
+        else ("invalidated")
+    )
+
+
+def record_translation(
+    cur: dict[str, Any], unit: Mapping[str, Any], text: str, *, approve: bool
+) -> None:
+    """Grava uma tradução escrita por uma pessoa para a origem atual."""
+    source = effective_source(cur, unit)
+    cur["final_translation"] = text
+    cur["translation_source"] = source
+    cur.pop("retranslate", None)
+    cur.pop("needs_review", None)
+    if approve:
+        cur.update(approved=True, approved_basis=approval_basis(source, text))
+    else:
+        cur.pop("approved", None)
+        cur.pop("approved_basis", None)
+
+
+def approve_current(cur: dict[str, Any], unit: Mapping[str, Any], where: str) -> None:
+    """Aprova a tradução atual. Recusa tradução obsoleta (feita para outra origem)."""
+    if cur.get("final_translation"):
+        text = str(cur["final_translation"])
+    else:
+        text = str(unit.get("final_translation") or unit.get("styled_translation") or "")
+    if not text:
+        raise TranslationInputError(f"{where}: não há tradução para aprovar")
+    if translation_state(cur, unit) != "current":
+        raise TranslationInputError(
+            f"{where}: a tradução corresponde a uma origem anterior (obsoleta). Escreva "
+            "a nova tradução (edit_translation / review set --translation) ou execute "
+            "refresh/resume antes de aprovar"
+        )
+    record_translation(cur, unit, text, approve=True)

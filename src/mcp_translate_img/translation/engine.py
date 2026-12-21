@@ -57,6 +57,8 @@ class UnitOverride:
     needs_review: bool = False
     note: str = ""
     retranslate: bool = False  # nova tradução automática pedida: memória só como sugestão
+    #: Tradução revisada obsoleta ou aprovação invalidada (004-B §6.1): motivo de revisão.
+    stale: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -263,6 +265,8 @@ def _initial(
     )
     if override and override.needs_review:
         reasons.append("marcada para revisão manualmente")
+    if override and override.stale:
+        reasons.append(override.stale)
     if corrected is None:  # texto corrigido por uma pessoa dispensa os sinais do OCR
         alerts = source_alerts(unit.text, unit.regions, unit.page_width, language)
         result = replace(result, source_alerts=tuple(alerts))

@@ -9,8 +9,10 @@ decisão do proprietário no complemento 004-A.1.
 - ``assisted``: renderiza da mesma forma. Exportar traduções não revisadas exige
   confirmação explícita (``confirm_unreviewed``).
 - ``professional``: renderiza da mesma forma. Só exporta páginas finalizadas: toda
-  unidade tem aprovação linguística **e** visual, ou uma marca manual (preservar ou
-  não traduzir).
+  unidade está **desenhada** na renderização atual com aprovação linguística **e**
+  visual, ou tem uma decisão humana explícita de preservar o original. Uma unidade
+  que não foi desenhada por falha técnica nunca conta como finalizada, mesmo
+  aprovada (004-B §6.2).
 
 Em nenhum modo as proteções de integridade e de preservação da arte são
 desativadas:
@@ -57,6 +59,15 @@ def project_mode(manifest: Mapping[str, Any]) -> str:
     return mode if isinstance(mode, str) and mode in WORK_MODES else default_mode()
 
 
+#: Situação visual de uma unidade, separada da aprovação (004-B §6.2).
+DISPOSITIONS = (
+    "drawn",  # desenhada na renderização atual (final ou prévia)
+    "kept_by_human",  # preservação intencional: decisão humana explícita
+    "preserved_by_failure",  # preservada porque não havia método seguro
+    "blocked",  # bloqueio técnico (falha, estado desconhecido)
+)
+
+
 @dataclass(frozen=True)
 class UnitStanding:
     """Situação de uma unidade renderizada para a exportação."""
@@ -66,25 +77,38 @@ class UnitStanding:
     linguistic_approved: bool
     visual_approved: bool
     kept_by_human: bool  # marca manual de manter o original
+    disposition: str = "blocked"
 
     @property
     def finalized(self) -> bool:
+        """Aprovação sozinha não finaliza: a unidade precisa estar desenhada, ou
+        preservada por decisão humana."""
         if self.kept_by_human:
             return True
-        return self.linguistic_approved and self.visual_approved
+        return self.drawn and self.linguistic_approved and self.visual_approved
 
 
 def unit_standing(unit: Mapping[str, Any]) -> UnitStanding:
-    reasons = unit.get("reasons") or []
-    drawn = unit.get("state") in ("rendered", "review")
+    reasons = [str(r).split(":")[0] for r in unit.get("reasons") or []]
+    state = unit.get("state")
+    drawn = state in ("rendered", "review")
     status = unit.get("translation_status")
+    kept = state == "preserved" and any(r in HUMAN_KEEP_MARKS for r in reasons)
+    if drawn:
+        disposition = "drawn"
+    elif kept:
+        disposition = "kept_by_human"
+    elif state == "preserved":
+        disposition = "preserved_by_failure"
+    else:
+        disposition = "blocked"
     return UnitStanding(
         drawn=drawn,
         human_reviewed=status in ("reviewed", "approved"),
         linguistic_approved=status == "approved",
         visual_approved=bool(unit.get("visual_approved")),
-        kept_by_human=unit.get("state") == "preserved"
-        and any(r in HUMAN_KEEP_MARKS for r in reasons),
+        kept_by_human=kept,
+        disposition=disposition,
     )
 
 
@@ -96,6 +120,7 @@ class PageStanding:
     not_finalized: int = 0
     missing_linguistic: int = 0
     missing_visual: int = 0
+    not_drawn: int = 0  # aprovadas ou não, sem desenho nem decisão de preservar
 
     @property
     def finalized(self) -> bool:
@@ -114,6 +139,7 @@ def page_standing(units: Sequence[Mapping[str, Any]]) -> PageStanding:
             out.not_finalized += 1
             out.missing_linguistic += not st.linguistic_approved
             out.missing_visual += not st.visual_approved
+            out.not_drawn += not st.drawn
     return out
 
 

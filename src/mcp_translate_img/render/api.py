@@ -189,13 +189,18 @@ def make_options(
     unknown = set(layers) - set(LAYER_NAMES)
     if unknown:
         raise InputValidationError(f"camadas desconhecidas: {', '.join(sorted(unknown))}")
+    from mcp_translate_img.render.profile import read_overrides
+
+    data = read_overrides(profile_overrides) if profile_overrides is not None else {}
+    loaded = load_profile(profile)
     return RenderOptions(
-        profile=load_profile(profile, overrides=profile_overrides),
+        profile=loaded.merged(data) if data else loaded,
         include_unreviewed=include_unreviewed,
         clean_method=clean_method,
         inpainting=inpainting,
         layers=frozenset(layers),
         profile_overridden=profile_overrides is not None,
+        profile_overrides=tuple(sorted(data.items())),
     )
 
 

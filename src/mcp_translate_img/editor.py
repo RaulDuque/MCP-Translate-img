@@ -39,7 +39,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from mcp_translate_img.errors import InputValidationError
+from mcp_translate_img.errors import InputValidationError, TranslationInputError
 from mcp_translate_img.ingestion.ingest import natural_key
 from mcp_translate_img.safe_output import OutputLock, require_real_dir
 from mcp_translate_img.translation import project as pj
@@ -48,14 +48,19 @@ from mcp_translate_img.translation.review import (
     REVIEW_FILE,
     ReviewFile,
     _check_unit,
+    approval_state,
+    approve_current,
     content_of,
+    effective_source,
     load_review,
+    record_translation,
     save_review,
     stamp_unit,
+    translation_state,
     unit_revision,
 )
 
-EDITOR_API_VERSION = "1"
+EDITOR_API_VERSION = "2"
 
 
 class EditConflictError(InputValidationError):
@@ -144,6 +149,9 @@ def _unit_view(
         "linguistic_checks": list(unit.get("linguistic_checks") or []),
         "source_suspect": bool(unit.get("source_suspect")),
         "linguistic_approved": unit.get("status") == "approved",
+        # 004-B §6.1: a tradução corresponde à origem atual? A aprovação ainda vale?
+        "translation_state": translation_state(raw, unit),
+        "approval_state": approval_state(raw, unit),
         "retranslate_requested": bool(raw.get("retranslate")),
         "visual": {
             "version": vis.get("version"),
@@ -157,7 +165,44 @@ def _unit_view(
     }
 
 
+#: Arquivos de estado compartilhados entre motor e editor.
+_STATE_FILES = ("project.json", REVIEW_FILE, "visual-review.json")
+SNAPSHOT_ATTEMPTS = 5
+
+
+def _fingerprint(project: Path) -> tuple[tuple[int, int] | None, ...]:
+    out: list[tuple[int, int] | None] = []
+    for name in _STATE_FILES:
+        try:
+            st = (project / name).stat()
+            out.append((st.st_mtime_ns, st.st_size))
+        except OSError:
+            out.append(None)
+    return tuple(out)
+
+
+def _consistent(project: Path, read: Callable[[], Any]) -> Any:
+    """Leitura sem trava, mas consistente (004-B §6.4).
+
+    Os arquivos são gravados por substituição atômica; se algum deles mudar
+    durante a leitura, ela é refeita. Uma edição concorrente nunca produz uma
+    visão que mistura manifesto, tradução e revisões de momentos diferentes.
+    """
+    for _ in range(SNAPSHOT_ATTEMPTS):
+        before = _fingerprint(project)
+        result = read()
+        if _fingerprint(project) == before:
+            return result
+    raise EditConflictError(
+        f"{project}: o projeto mudou durante {SNAPSHOT_ATTEMPTS} leituras seguidas; tente de novo"
+    )
+
+
 def list_pages(project: Path) -> list[dict[str, Any]]:
+    return list(_consistent(project, lambda: _list_pages(project)))
+
+
+def _list_pages(project: Path) -> list[dict[str, Any]]:
     manifest = _manifest(project)
     review = load_review(project / REVIEW_FILE)
     rows = []
@@ -176,6 +221,10 @@ def list_pages(project: Path) -> list[dict[str, Any]]:
 def list_units(project: Path, page_id: str, *, pending_only: bool = False) -> list[dict[str, Any]]:
     """Unidades da página com todas as camadas de texto. ``pending_only``: só as que
     ainda exigem ação humana (em revisão ou sem aprovação linguística)."""
+    return list(_consistent(project, lambda: _list_units(project, page_id, pending_only)))
+
+
+def _list_units(project: Path, page_id: str, pending_only: bool) -> list[dict[str, Any]]:
     manifest = _manifest(project)
     data = _translation(project, manifest, page_id)
     review = load_review(project / REVIEW_FILE)
@@ -192,12 +241,14 @@ def list_units(project: Path, page_id: str, *, pending_only: bool = False) -> li
 
 
 def get_unit(project: Path, unit_id: str) -> dict[str, Any]:
-    page_id = unit_id.split("/")[0]
-    for view in list_units(project, page_id):
-        if view["id"] == unit_id:
-            view["history"] = history(project, unit_id)
-            return view
-    raise InputValidationError(f"unidade {unit_id!r} não encontrada")
+    def read() -> dict[str, Any]:
+        for view in _list_units(project, unit_id.split("/")[0], False):
+            if view["id"] == unit_id:
+                view["history"] = history(project, unit_id)
+                return view
+        raise InputValidationError(f"unidade {unit_id!r} não encontrada")
+
+    return dict(_consistent(project, read))
 
 
 def history(project: Path, unit_id: str) -> list[dict[str, Any]]:
@@ -280,6 +331,10 @@ def edit_source(
     """
 
     def change(cur: dict[str, Any], unit: Mapping[str, Any]) -> None:
+        previous = effective_source(cur, unit)
+        if cur.get("final_translation"):
+            # A tradução revisada foi escrita para a origem anterior.
+            cur.setdefault("translation_source", previous)
         if text.strip() == str(unit.get("source_text") or "").strip():
             cur.pop("source_text", None)  # voltou ao OCR: sem correção
         else:
@@ -287,8 +342,10 @@ def edit_source(
         if language is not None:
             cur["source_language"] = language
         cur.pop("approved", None)
+        cur.pop("approved_basis", None)
         cur.pop("retranslate", None)
         if cur.get("final_translation"):
+            # Fica obsoleta (translation_source != origem nova) até ser reescrita.
             cur["needs_review"] = True
 
     return _edit(project, unit_id, expected_revision, "edit_source", change)
@@ -301,14 +358,8 @@ def edit_translation(
     if not text.strip():
         raise InputValidationError("tradução vazia: use clear_translation ou marque a unidade")
 
-    def change(cur: dict[str, Any], _unit: Mapping[str, Any]) -> None:
-        cur["final_translation"] = text
-        cur.pop("retranslate", None)
-        cur.pop("needs_review", None)
-        if approve:
-            cur["approved"] = True
-        else:
-            cur.pop("approved", None)
+    def change(cur: dict[str, Any], unit: Mapping[str, Any]) -> None:
+        record_translation(cur, unit, text, approve=approve)
 
     return _edit(project, unit_id, expected_revision, "edit_translation", change)
 
@@ -317,8 +368,8 @@ def clear_translation(project: Path, unit_id: str, *, expected_revision: int) ->
     """Remove a tradução revisada: volta a valer a automática (em revisão)."""
 
     def change(cur: dict[str, Any], _unit: Mapping[str, Any]) -> None:
-        cur.pop("final_translation", None)
-        cur.pop("approved", None)
+        for key in ("final_translation", "translation_source", "approved", "approved_basis"):
+            cur.pop(key, None)
 
     return _edit(project, unit_id, expected_revision, "clear_translation", change)
 
@@ -335,13 +386,10 @@ def approve(project: Path, unit_id: str, *, expected_revision: int) -> dict[str,
                 f"{unit_id}: origem suspeita (provável arte lida pelo OCR); corrija o "
                 "texto de origem ou marque a unidade para preservar o original"
             )
-        text = (cur.get("final_translation") or unit.get("final_translation")
-                or unit.get("styled_translation"))  # fmt: skip
-        if not text:
-            raise InputValidationError(f"{unit_id}: não há tradução para aprovar")
-        cur.update(final_translation=text, approved=True)
-        cur.pop("retranslate", None)
-        cur.pop("needs_review", None)
+        try:
+            approve_current(cur, unit, unit_id)
+        except TranslationInputError as exc:
+            raise InputValidationError(str(exc)) from exc
 
     return _edit(project, unit_id, expected_revision, "approve", change)
 
@@ -349,6 +397,7 @@ def approve(project: Path, unit_id: str, *, expected_revision: int) -> dict[str,
 def unapprove(project: Path, unit_id: str, *, expected_revision: int) -> dict[str, Any]:
     def change(cur: dict[str, Any], _unit: Mapping[str, Any]) -> None:
         cur.pop("approved", None)
+        cur.pop("approved_basis", None)
 
     return _edit(project, unit_id, expected_revision, "unapprove", change)
 
@@ -358,8 +407,8 @@ def request_retranslation(project: Path, unit_id: str, *, expected_revision: int
 
     def change(cur: dict[str, Any], _unit: Mapping[str, Any]) -> None:
         cur.update(retranslate=True)
-        cur.pop("approved", None)
-        cur.pop("final_translation", None)
+        for key in ("approved", "approved_basis", "final_translation", "translation_source"):
+            cur.pop(key, None)
 
     return _edit(project, unit_id, expected_revision, "retranslate", change)
 
@@ -381,37 +430,52 @@ def restore(
 
 
 def _bulk(
-    project: Path, unit_ids: Iterable[str], action: Callable[..., dict[str, Any]]
+    project: Path, targets: Iterable[tuple[str, int]], action: Callable[..., dict[str, Any]]
 ) -> dict[str, Any]:
-    done, skipped = [], []
-    review = load_review(project / REVIEW_FILE)
-    for uid in unit_ids:
+    """Aplica ``action`` unidade a unidade, cada uma com a revisão que foi lida.
+
+    Nunca aborta no meio sem relatório: o resultado lista o que foi feito
+    (``done``), o que foi pulado e por quê (``skipped``) e as unidades que outra
+    edição alterou antes (``conflicts``, nada gravado nelas). ``partial`` indica
+    que nem todas as unidades pedidas foram alteradas (004-B §6.4).
+    """
+    done: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    conflicts: list[dict[str, Any]] = []
+    total = 0
+    for uid, revision in targets:
+        total += 1
         try:
-            done.append(action(project, uid, expected_revision=unit_revision(review, uid)))
-        except EditConflictError:
-            raise
+            done.append(action(project, uid, expected_revision=revision))
+        except EditConflictError as exc:
+            conflicts.append({"id": uid, "reason": str(exc)})
         except InputValidationError as exc:
             skipped.append({"id": uid, "reason": str(exc)})
-    return {"done": done, "skipped": skipped}
+    return {"done": done, "skipped": skipped, "conflicts": conflicts,
+            "requested": total, "partial": len(done) != total}  # fmt: skip
 
 
 def approve_page(project: Path, page_id: str) -> dict[str, Any]:
     """Aprovação coletiva: aprova cada unidade traduzível da página como está.
 
-    Unidades sem tradução ou com origem suspeita são puladas, com o motivo.
+    Cada unidade é aprovada na revisão em que foi lida; se outra edição chegar
+    antes, a unidade entra em ``conflicts`` e não é aprovada. Unidades sem
+    tradução, com tradução obsoleta ou com origem suspeita são puladas, com o motivo.
     """
-    ids = [v["id"] for v in list_units(project, page_id)
-           if v["status"] not in ("skipped",) and not v["linguistic_approved"]]  # fmt: skip
-    return _bulk(project, ids, approve)
+    targets = [(v["id"], v["revision"]) for v in list_units(project, page_id)
+               if v["status"] not in ("skipped",) and not v["linguistic_approved"]]  # fmt: skip
+    return _bulk(project, targets, approve)
 
 
 def approve_chapter(project: Path, chapter: str) -> dict[str, Any]:
-    result: dict[str, Any] = {"done": [], "skipped": []}
+    result: dict[str, Any] = {"done": [], "skipped": [], "conflicts": [], "requested": 0}
     for page in list_pages(project):
         if fnmatch.fnmatchcase(str(page["chapter"]), chapter):
             part = approve_page(project, page["page_id"])
-            result["done"] += part["done"]
-            result["skipped"] += part["skipped"]
+            for key in ("done", "skipped", "conflicts"):
+                result[key] += part[key]
+            result["requested"] += part["requested"]
+    result["partial"] = len(result["done"]) != result["requested"]
     return result
 
 

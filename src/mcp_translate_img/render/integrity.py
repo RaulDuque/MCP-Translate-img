@@ -161,6 +161,9 @@ def check_page(
         out.reasons.append("renderização sem componentes verificáveis (versão anterior do motor)")
         return out
     reasons = _currency(project, page_id, entry, comps, review, visual_review, fonts, out)
+    if out.unverifiable:
+        # 004-B §6.3: o que não pode ser verificado não é considerado atual.
+        reasons += [f"componente não verificável: {item}" for item in out.unverifiable]
     if reasons:
         out.reasons += reasons
         return out
@@ -211,14 +214,18 @@ def _currency(
         if now != sha:
             reasons.append(f"fonte {ref} mudou ou não está mais disponível")
     profile = comps.get("profile") or {}
-    if profile.get("overridden"):
-        out.unverifiable.append("perfil com sobreposições do usuário")
+    overrides = profile.get("overrides")
+    if profile.get("overridden") and not isinstance(overrides, dict):
+        out.unverifiable.append("perfil com sobreposições do usuário não registradas")
     else:
         try:
-            if load_profile(str(profile.get("id"))).digest() != profile.get("sha256"):
+            loaded = load_profile(str(profile.get("id")))
+            if overrides:
+                loaded = loaded.merged(overrides)
+            if loaded.digest() != profile.get("sha256"):
                 reasons.append("perfil visual alterado")
-        except RenderProfileError:
-            reasons.append("perfil visual indisponível")
+        except (RenderProfileError, TypeError, ValueError):
+            reasons.append("perfil visual indisponível ou sobreposições inválidas")
     inpainting = comps.get("inpainting")
     if isinstance(inpainting, dict) and not inpainting.get("is_mock"):
         from mcp_translate_img.render.inpaint_models import catalog_describe
