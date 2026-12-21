@@ -30,6 +30,19 @@ retraduzida sem proteção e marcada para revisão.
 
 A busca respeita limites de palavra (``car`` não casa com ``scar``); em
 textos sem espaços (japonês, chinês) a busca é literal.
+
+Idiomas: cada entrada guarda o par de idiomas da sua camada. Com detecção
+automática de idioma, ``for_pair(origem, destino)`` seleciona só as entradas
+daquele par: um glossário en→pt-BR nunca é aplicado a uma fala coreana.
+
+Entradas **não verificadas** (``verified: false``, por entrada ou no arquivo
+inteiro) são apenas sugestões: não são protegidas nem impostas, e a ausência
+delas na tradução gera só um aviso.
+
+Termos repetidos: a validação conta as ocorrências na origem e as formas
+esperadas no destino. Nenhuma ocorrência = violação (revisão). Menos
+ocorrências que na origem = aviso, porque o destino pode legitimamente usar
+pronome ou elipse ("Mira... Mira!" → "Mira... ela!").
 """
 
 from __future__ import annotations
@@ -38,7 +51,7 @@ import hashlib
 import json
 import re
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -89,6 +102,11 @@ class GlossaryEntry:
     case_sensitive: bool = False
     notes: str = ""
     layer: str = "work"
+    #: ``False``: sugestão não verificada pelo responsável da obra (nunca imposta).
+    verified: bool = True
+    source_language: str | None = None
+    target_language: str | None = None
+    rank: int = 0  # precedência da camada (maior vence)
 
     @property
     def key(self) -> str:
@@ -99,7 +117,13 @@ class GlossaryEntry:
         return matched if self.keep or self.target is None else self.target
 
     def expected_forms(self, matched: str) -> list[str]:
-        return [self.rendered(matched), *self.accepted]
+        forms = [self.rendered(matched), *self.accepted]
+        if self.keep:
+            forms.append(self.source)
+        return list(dict.fromkeys(forms))
+
+    def matches_pair(self, source: str, target: str) -> bool:
+        return _lang_ok(self.source_language, source) and _lang_ok(self.target_language, target)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -113,7 +137,15 @@ class GlossaryEntry:
             "case_sensitive": self.case_sensitive,
             "notes": self.notes,
             "layer": self.layer,
+            "verified": self.verified,
+            "source_language": self.source_language,
+            "target_language": self.target_language,
         }
+
+
+def _lang_ok(rule: str | None, actual: str) -> bool:
+    """``None`` = qualquer idioma; ``pt`` aceita ``pt-BR``; ``pt-BR`` exige ``pt-BR``."""
+    return rule is None or rule == actual or actual.split("-")[0] == rule
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,10 +166,24 @@ class Protected:
 class Violation:
     term: str
     expected: tuple[str, ...]
-    kind: str  # missing | placeholder_lost
+    kind: str  # missing | fewer_occurrences | unverified_missing
+    source_count: int = 1
+    target_count: int = 0
+
+    @property
+    def blocking(self) -> bool:
+        """Só a ausência total de um termo verificado exige revisão."""
+        return self.kind == "missing"
 
     def to_dict(self) -> dict[str, Any]:
-        return {"term": self.term, "expected": list(self.expected), "kind": self.kind}
+        return {
+            "term": self.term,
+            "expected": list(self.expected),
+            "kind": self.kind,
+            "source_count": self.source_count,
+            "target_count": self.target_count,
+            "blocking": self.blocking,
+        }
 
 
 def _boundary_pattern(term: str, case_sensitive: bool) -> re.Pattern[str]:
@@ -179,7 +225,25 @@ class Glossary:
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
     def applies_to(self, source: str, target: str) -> bool:
-        return (self.source_language in (None, source)) and (self.target_language in (None, target))
+        return bool(self.for_pair(source, target).entries)
+
+    def for_pair(self, source: str, target: str) -> Glossary:
+        """Entradas válidas para ``source→target`` (a de maior precedência por termo)."""
+        if not (_lang_ok(self.source_language, source) and _lang_ok(self.target_language, target)):
+            return Glossary()
+        cache: dict[tuple[str, str], Glossary] = self.__dict__.setdefault("_pair_cache", {})
+        if (source, target) not in cache:
+            chosen: dict[str, GlossaryEntry] = {}
+            for entry in sorted(self.entries, key=lambda e: e.rank):
+                if entry.matches_pair(source, target):
+                    chosen[entry.key] = entry
+            cache[(source, target)] = Glossary(
+                entries=tuple(chosen.values()),
+                ids=self.ids,
+                source_language=source,
+                target_language=target,
+            )
+        return cache[(source, target)]
 
     def find(self, text: str) -> list[Match]:
         """Ocorrências sem sobreposição, priorizando os termos mais longos."""
@@ -194,7 +258,8 @@ class Glossary:
         return sorted(found, key=lambda m: m.start)
 
     def protect(self, text: str) -> Protected:
-        matches = self.find(text)
+        """Troca por marcadores só os termos **verificados** (sugestões não são impostas)."""
+        matches = [m for m in self.find(text) if m.entry.verified]
         if _PLACEHOLDER_RE.search(text):
             return Protected(text, ())  # texto já contém o padrão: não arriscar
         pieces: list[str] = []
@@ -226,13 +291,24 @@ class Glossary:
         return result, lost
 
     def validate(self, source_text: str, translation: str) -> list[Violation]:
-        """Cada termo encontrado na origem precisa aparecer no destino (forma esperada)."""
+        """Confere, por entrada, as ocorrências na origem contra as formas no destino."""
         violations: list[Violation] = []
         haystack = translation.casefold()
+        grouped: dict[int, list[Match]] = {}
         for match in self.find(source_text):
-            forms = match.entry.expected_forms(match.text)
-            if not any(_boundary_pattern(form.casefold(), True).search(haystack) for form in forms):
-                violations.append(Violation(match.text, tuple(forms), "missing"))
+            grouped.setdefault(id(match.entry), []).append(match)
+        for matches in grouped.values():
+            entry = matches[0].entry
+            forms = list(dict.fromkeys(f for m in matches for f in entry.expected_forms(m.text)))
+            found = _count_forms(haystack, forms)
+            term = matches[0].text
+            if found == 0:
+                kind = "missing" if entry.verified else "unverified_missing"
+            elif found < len(matches) and entry.verified:
+                kind = "fewer_occurrences"
+            else:
+                continue
+            violations.append(Violation(term, tuple(forms), kind, len(matches), found))
         return violations
 
     def to_dict(self) -> dict[str, Any]:
@@ -243,6 +319,18 @@ class Glossary:
             "target_language": self.target_language,
             "entries": len(self.entries),
         }
+
+
+def _count_forms(haystack: str, forms: Sequence[str]) -> int:
+    """Ocorrências sem sobreposição de qualquer das formas (mais longas primeiro)."""
+    patterns = [
+        _boundary_pattern(f.casefold(), True).pattern
+        for f in sorted(forms, key=len, reverse=True)
+        if f
+    ]
+    if not patterns:
+        return 0
+    return len(re.findall("|".join(f"(?:{p})" for p in patterns), haystack))
 
 
 def _agree_article(text: str, token: str, gender: str) -> str:
@@ -272,12 +360,14 @@ def _as_list(value: Any, where: str) -> tuple[str, ...]:
     return tuple(v.strip() for v in value)
 
 
-def parse_entry(raw: Any, where: str, layer: str) -> GlossaryEntry:
+def parse_entry(
+    raw: Any, where: str, layer: str, *, default_verified: bool = True
+) -> GlossaryEntry:
     if not isinstance(raw, dict):
         raise TranslationInputError(f"{where}: objeto esperado")
     unknown = set(raw) - {
         "source", "target", "keep", "category", "gender", "variants", "accepted",
-        "case_sensitive", "notes",
+        "case_sensitive", "notes", "verified",
     }  # fmt: skip
     if unknown:
         raise TranslationInputError(f"{where}: campos desconhecidos {sorted(unknown)}")
@@ -303,17 +393,26 @@ def parse_entry(raw: Any, where: str, layer: str) -> GlossaryEntry:
     notes = raw.get("notes", "")
     if not isinstance(notes, str):
         raise TranslationInputError(f"{where}.notes: texto esperado")
+    verified = raw.get("verified", default_verified)
+    if not isinstance(verified, bool):
+        raise TranslationInputError(f"{where}.verified: true/false")
+    variants = _as_list(raw.get("variants"), f"{where}.variants")
+    accepted = _as_list(raw.get("accepted"), f"{where}.accepted")
+    for value in (target or "", *variants, *accepted):
+        if _PLACEHOLDER_RE.search(value):
+            raise TranslationInputError(f"{where}: o padrão ZXQn é reservado aos marcadores")
     return GlossaryEntry(
         source=source.strip(),
         target=target.strip() if isinstance(target, str) else None,
         keep=keep,
         category=category,
         gender=gender,
-        variants=_as_list(raw.get("variants"), f"{where}.variants"),
-        accepted=_as_list(raw.get("accepted"), f"{where}.accepted"),
+        variants=variants,
+        accepted=accepted,
         case_sensitive=bool(raw.get("case_sensitive", False)),
         notes=notes,
         layer=layer,
+        verified=verified,
     )
 
 
@@ -343,7 +442,17 @@ def parse_glossary(data: Any, where: str, layer: str) -> GlossaryLayer:
     raw_entries = data.get("entries")
     if not isinstance(raw_entries, list) or len(raw_entries) > MAX_ENTRIES:
         raise TranslationInputError(f"{where}.entries: lista de até {MAX_ENTRIES} itens")
-    entries = [parse_entry(e, f"{where}.entries[{i}]", layer) for i, e in enumerate(raw_entries)]
+    verified = data.get("verified", True)
+    if not isinstance(verified, bool):
+        raise TranslationInputError(f"{where}.verified: true/false")
+    entries = [
+        replace(
+            parse_entry(e, f"{where}.entries[{i}]", layer, default_verified=verified),
+            source_language=langs[0],
+            target_language=langs[1],
+        )
+        for i, e in enumerate(raw_entries)
+    ]
     keys = [e.key for e in entries]
     duplicated = sorted({k for k in keys if keys.count(k) > 1})
     if duplicated:
@@ -374,16 +483,22 @@ def merge_layers(
 
     Camadas restritas a outro par de idiomas são ignoradas.
     """
-    merged: dict[str, GlossaryEntry] = {}
+    merged: dict[tuple[str, str | None, str | None], GlossaryEntry] = {}
     ids: list[str] = []
-    for layer in layers:
-        if source_language and layer.source_language not in (None, source_language):
+    for rank, layer in enumerate(layers):
+        if source_language and not _lang_ok(layer.source_language, source_language):
             continue
-        if target_language and layer.target_language not in (None, target_language):
+        if target_language and not _lang_ok(layer.target_language, target_language):
             continue
         ids.append(layer.id)
         for entry in layer.entries:
-            merged[entry.key] = entry
+            tagged = replace(
+                entry,
+                rank=rank,
+                source_language=entry.source_language or layer.source_language,
+                target_language=entry.target_language or layer.target_language,
+            )
+            merged[(entry.key, tagged.source_language, tagged.target_language)] = tagged
     return Glossary(
         entries=tuple(merged.values()),
         ids=tuple(ids),

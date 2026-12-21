@@ -52,6 +52,7 @@ def translate_analysis(
     glossaries: tuple[Path, ...] = (),
     overwrite: bool = False,
     config: AppConfig | None = None,
+    accept_unverified_license: bool = False,
 ) -> dict[str, Any]:
     """Traduz todas as páginas de um ``analysis.json`` e grava ``translation.json``.
 
@@ -70,7 +71,11 @@ def translate_analysis(
     if isinstance(provider, str):
         from mcp_translate_img.translation import make_provider
 
-        provider = make_provider(provider, models_dir=config.models_dir)
+        provider = make_provider(
+            provider,
+            models_dir=config.models_dir,
+            accept_unverified_license=accept_unverified_license,
+        )
 
     out_dir = Path(output)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -229,14 +234,23 @@ def export_translation(project_dir: str | Path, zip_path: str | Path) -> dict[st
     Inclui ``project.json``, ``pages/*.translation.json``, ``exports/`` e
     ``review.json``. Não inclui imagens, memória de tradução nem arquivos locais.
     """
+    from mcp_translate_img.translation.project import LOCK_WAIT_SECONDS
+
     root = Path(project_dir)
     target = Path(zip_path)
+    safe_output.require_real_dir(root, "projeto")
     if safe_output.path_kind(root / "project.json") != "file":
         raise TranslationInputError(f"{root} não contém um projeto")
     if safe_output.path_kind(target) != "missing":
         raise TranslationInputError(f"{target} já existe; nada foi alterado")
     if path_inside(target.resolve(), root.resolve()):
         raise TranslationInputError("o ZIP não pode ser gravado dentro do projeto")
+    # Sob a trava: nenhuma execução altera o projeto durante a leitura (instantâneo coerente).
+    with safe_output.OutputLock(root, timeout=LOCK_WAIT_SECONDS):
+        return _export_locked(root, target)
+
+
+def _export_locked(root: Path, target: Path) -> dict[str, Any]:
     names: list[str] = []
     for top in ("project.json", "review.json"):
         if safe_output.path_kind(root / top) == "file":

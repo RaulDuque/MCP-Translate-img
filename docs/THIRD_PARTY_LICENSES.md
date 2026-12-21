@@ -66,16 +66,36 @@ Os modelos são conversões ONNX, feitas pelo projeto RapidOCR (RapidAI), dos mo
 
 Os modelos de tradução **não ficam no GitHub**. São preparados com `translate-img mt-models prepare` na pasta do usuário (`models/translation`), com URL, tamanho e SHA-256 fixados no catálogo (`translation/packages.py`).
 
-| Pacote | Par | Origem | Licença | Situação |
-|---|---|---|---|---|
-| `en_pb` | en → pt-BR | Argos Translate (pacote do modelo OPUS-MT) | **CC-BY-4.0** | verificada; usado no CI |
-| `pb_en` | pt-BR → en | Argos (OPUS-MT) | CC-BY-4.0 | verificada |
-| `zh_en`, `en_zh` | zh ↔ en | Argos (OPUS-MT) | CC-BY-4.0 | verificada |
-| `es_en` | es → en | Argos (OPUS-MT) | CC-BY-4.0 | verificada; tokenizador BPE **não suportado** |
-| `opus_ko_en`, `opus_ja_en` | ko/ja → en | Helsinki-NLP OPUS-MT (Hugging Face, revisão fixada) convertido localmente para CTranslate2 | **Apache-2.0** | verificada; conversão por `scripts/convert_opus_mt.py` |
-| `en_es`, `ja_en`, `en_ja`, `ko_en`, `en_ko` | vários | treinados pelo Argos Translate | **não declarada** | exige `--accept-unverified-license`; **decisão do proprietário pendente** |
+Verificação **por modelo**, feita em 21/12/2026 (auditoria 003-C), lendo só `README.md`, `LICENSE` e `metadata.json` (sem baixar pesos). Nenhuma licença foi presumida por pertencer à mesma organização.
 
-**Atribuição exigida pela CC-BY-4.0** (modelos OPUS-MT): *OPUS-MT — Jörg Tiedemann and Santhosh Thottingal, "OPUS-MT — Building open translation services for the World", EAMT 2020; Language Technology Research Group, University of Helsinki. Empacotado por Argos Translate (argosopentech).* Quem redistribuir traduções ou modelos deve manter essa atribuição. Este repositório não redistribui modelos. O `mt-models list --json` traz a licença e a atribuição de cada pacote.
+| Pacote | Par | Origem | Licença adotada | Fontes consultadas | Situação |
+|---|---|---|---|---|---|
+| `en_pb`, `pb_en`, `zh_en`, `en_zh` (Argos 1.9) | en↔pt-BR, zh↔en | modelo OPUS-MT reempacotado pelo Argos | **CC-BY-4.0** | `README.md` de cada pacote (`https://argos-net.com/v1/translate-<par>-1_9.argosmodel`): *"The original OPUS model from which this packaged model is derived is licensed CC-BY 4.0"*; https://github.com/Helsinki-NLP/OPUS-MT-train (README: modelos sob CC-BY 4.0) | verificada; o pacote não identifica a versão exata do modelo OPUS de origem e o reempacotamento Argos não declara licença própria |
+| `es_en` (Argos 1.9) | es → en | OPUS-MT (mesmo texto no README) | CC-BY-4.0 | `README.md` do pacote | **não suportado** (tokenizador BPE); o README traz título "version 1.0" e 285 MB, inconsistente com os demais |
+| `opus_ko_en` | ko → en | Helsinki-NLP/opus-mt-ko-en, revisão `e42d1f41b661`; Tatoeba-Challenge `kor-eng` opus-2020-06-17 | **CC-BY-4.0** (a mais restritiva) | cartão: https://huggingface.co/Helsinki-NLP/opus-mt-ko-en/raw/e42d1f41b66194e6d10512f8a27bebc1f4f5097e/README.md (**apache-2.0**); `LICENSE` dentro de https://object.pouta.csc.fi/Tatoeba-MT-models/kor-eng/opus-2020-06-17.zip (**CC-BY 4.0**) | verificada, **com divergência** entre fontes; conversão local |
+| `opus_ja_en` | ja → en | Helsinki-NLP/opus-mt-ja-en, revisão `0770961a39ba`; OPUS-MT-train `ja-en` opus-2019-12-18 | **CC-BY-4.0** (a mais restritiva) | cartão: https://huggingface.co/Helsinki-NLP/opus-mt-ja-en/raw/0770961a39ba6bd66305b149c3f4110bcafca2e6/README.md (**apache-2.0**); `LICENSE` dentro de https://object.pouta.csc.fi/OPUS-MT-models/ja-en/opus-2019-12-18.zip (**CC-BY 4.0**) | verificada, **com divergência**; conversão local |
+| `en_es` 1.0, `ja_en` 1.1, `en_ja` 1.1, `ko_en` 1.1, `en_ko` 1.1 (Argos) | vários | treinados pelo Argos Translate (dados compilados pelo OPUS, Stanza) | **não declarada** | `README.md` de cada pacote e o índice https://raw.githubusercontent.com/argosopentech/argospm-index/main/index.json (sem campo de licença) | **bloqueados por padrão** (instalação e uso); fora da distribuição oficial; **decisão do proprietário pendente** |
+
+Observações:
+
+- A licença MIT/CC0 do Argos Translate e do índice `argospm` cobre o código e os metadados, **não** os modelos.
+- O repositório Tatoeba-Challenge tem LICENSE CC BY-NC-SA 4.0, que cobre os **dados** de treino, não os modelos. A licença dos modelos vem do README do OPUS-MT-train e do `LICENSE` de cada zip.
+- `--accept-unverified-license` **não** é prova de autorização jurídica: só registra a decisão do proprietário para aquela execução.
+
+**Atribuição exigida pela CC-BY-4.0** (todos os modelos OPUS-MT acima): *OPUS-MT — Jörg Tiedemann and Santhosh Thottingal, "OPUS-MT — Building open translation services for the World", EAMT 2020; Language Technology Research Group, University of Helsinki.* Para `opus_ko_en` (Tatoeba-Challenge), cite também *Jörg Tiedemann, "The Tatoeba Translation Challenge — Realistic Data Sets for Low Resource and Multilingual MT", WMT 2020*. Nos pacotes Argos, acrescente *empacotado por Argos Translate (argosopentech)*. Quem redistribuir traduções ou modelos deve manter essa atribuição. Este repositório não redistribui modelos. O `mt-models list --json` traz licença, fontes e notas de cada pacote.
+
+### Alternativas para espanhol (identificadas, ainda não integradas)
+
+Não há en→es com licença declarada no catálogo atual. Candidatos com licença verificável, para decisão do proprietário (exigem generalizar `scripts/convert_opus_mt.py`, hoje só `src→en`):
+
+| Modelo (Hugging Face) | Licença no cartão | Origem | Revisão `main` (21/12/2026) | `pytorch_model.bin` | Observação |
+|---|---|---|---|---|---|
+| `Helsinki-NLP/opus-mt-tc-big-en-es` | **cc-by-4.0** | Tatoeba eng-spa opusTCv20210807+bt (2022-03-13) | `8f4d4924189681076e9c642b2fd85278d793fd4d` | 465 606 597 B, SHA-256 `7e9663220a2835f22013d5fdc65cbc10e7449f91331839f630fa81b38fe3af1e` | licença consistente entre cartão e origem; **melhor candidato en→es** |
+| `Helsinki-NLP/opus-mt-en-es` | apache-2.0 | Tatoeba eng-spa opus-2020-08-18 | `5bc4493d463cf000c1f0b50f8d56886a392ed4ab` | 312 087 523 B, `befce0f620e8e63f83bbb7f0818eb51d541cba28057a7cc14b00466d85c4994c` | o zip original (licença dos pesos) não está mais disponível (HTTP 404): **licença dos pesos não confirmada**; assumir CC-BY 4.0 |
+| `Helsinki-NLP/opus-mt-es-en` | apache-2.0 | Tatoeba spa-eng opus-2020-08-18 | `c96e2c5399ebfae4fc43d9669556b9afa74bb69d` | 312 087 523 B, `586a4e69e0804459ac7c176a5dc76852652100d9af1ee0db796de719899a5deb` | idem; SentencePiece (suportável, ao contrário do `es_en` BPE do Argos) |
+| `Helsinki-NLP/opus-mt-tc-big-cat_oci_spa-en` | cc-by-4.0 | Tatoeba, multiorigem | `bf61da0ad53492bb780ec0b2c52981b9c95332e9` | 577 085 891 B, `cbd1e70a9eb5ec95aaf1407319e91acfbe0e1b0d5f7855b3e4f3cfd2422ba7e3` | es→en; não existe `opus-mt-tc-big-es-en` |
+
+Fontes: API do Hugging Face (`https://huggingface.co/api/models/<id>/tree/main`) e os cartões de cada modelo, consultados em 21/12/2026.
 
 O script de conversão usa `huggingface_hub`, `torch`, `transformers` e `safetensors` num ambiente separado. Eles **não** são dependências do projeto.
 

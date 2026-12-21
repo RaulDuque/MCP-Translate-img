@@ -119,6 +119,32 @@ class UnitResult:
     warnings: tuple[str, ...] = ()
     review_reasons: tuple[str, ...] = ()
     note: str = ""
+    #: Problemas de geometria (correção estrutural inválida, retângulo fora da página).
+    geometry_issues: tuple[str, ...] = ()
+
+    @property
+    def geometry_valid(self) -> bool:
+        return not self.geometry_issues
+
+    @property
+    def render_ready(self) -> bool:
+        """Pronta para a Fase 4: texto final, sem pendências e com geometria válida."""
+        return (
+            self.geometry_valid
+            and not self.needs_review
+            and self.status in ("translated", "reviewed", "approved")
+            and bool(self.text)
+        )
+
+    def with_review(self, *reasons: str, geometry: Sequence[str] = ()) -> UnitResult:
+        """Acrescenta motivos de revisão (e problemas de geometria) a um resultado pronto."""
+        status = "needs_review" if self.status == "translated" else self.status
+        return replace(
+            self,
+            status=status,
+            review_reasons=tuple(dict.fromkeys((*self.review_reasons, *reasons))),
+            geometry_issues=tuple(dict.fromkeys((*self.geometry_issues, *geometry))),
+        )
 
     @property
     def needs_review(self) -> bool:
@@ -137,7 +163,9 @@ class UnitResult:
             "chapter_id": u.chapter_id,
             "group_id": u.group_id,
             "region_ids": list(u.region_ids),
+            "source_group_ids": list(u.source_group_ids or (u.group_id,)),
             "bbox": dict(u.bbox),
+            "regions": [r.to_dict() for r in u.regions],
             "reading_order": u.reading_order,
             "orientation": u.orientation,
             "region_type": _single(u.region_types, "unknown"),
@@ -163,6 +191,9 @@ class UnitResult:
             "memory": self.memory,
             "warnings": list(self.warnings),
             "note": self.note,
+            "geometry_valid": self.geometry_valid,
+            "geometry_issues": list(self.geometry_issues),
+            "render_ready": self.render_ready,
         }
 
 
@@ -312,8 +343,8 @@ def translate_units(
                 )
                 work.result = replace(work.result, memory=memo)
 
-        glossary = settings.glossary
-        if glossary.applies_to(source, settings.target_language):
+        glossary = settings.glossary.for_pair(source, settings.target_language)
+        if glossary.entries:
             work.protected = glossary.protect(text)
         pending.setdefault((source, settings.target_language), []).append(work)
 
@@ -393,16 +424,26 @@ def _post_process(
     styled = apply_style(raw, source_text, settings.style)
     terms: list[dict[str, str]] = []
     violations: list[dict[str, Any]] = []
-    glossary = settings.glossary
-    if glossary.applies_to(work.result.source_language, settings.target_language):
+    glossary = settings.glossary.for_pair(work.result.source_language, settings.target_language)
+    if glossary.entries:
         for match in glossary.find(source_text):
-            terms.append({"term": match.text, "rendered": match.entry.rendered(match.text)})
-        violations = [v.to_dict() for v in glossary.validate(source_text, styled.text)]
-        if violations:
-            work.reasons.append(
-                "termos do glossário ausentes ou alterados: "
-                + ", ".join(v["term"] for v in violations)
-            )
+            term = {"term": match.text, "rendered": match.entry.rendered(match.text)}
+            if not match.entry.verified:
+                term["status"] = "sugestão não verificada"
+            terms.append(term)
+        found = glossary.validate(source_text, styled.text)
+        violations = [v.to_dict() for v in found]
+        blocking = [v.term for v in found if v.blocking]
+        if blocking:
+            work.reasons.append("termos do glossário ausentes ou alterados: " + ", ".join(blocking))
+        for v in found:
+            if v.kind == "fewer_occurrences":
+                work.warnings.append(
+                    f"termo {v.term!r}: {v.source_count} ocorrência(s) na origem e "
+                    f"{v.target_count} no destino (confira se a omissão é legítima)"
+                )
+            elif v.kind == "unverified_missing":
+                work.warnings.append(f"sugestão não verificada do glossário não usada: {v.term!r}")
     if provider.is_mock:
         work.reasons.append("provedor simulado (mock): não é tradução real")
     if not styled.text.strip():

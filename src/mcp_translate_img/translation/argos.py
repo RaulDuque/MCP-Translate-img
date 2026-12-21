@@ -110,9 +110,17 @@ class ArgosTranslationProvider:
     is_remote = False
     is_mock = False
 
-    def __init__(self, models_dir: Path | None = None, *, threads: int = 4) -> None:
+    def __init__(
+        self,
+        models_dir: Path | None = None,
+        *,
+        threads: int = 4,
+        accept_unverified_license: bool = False,
+    ) -> None:
         self.models_dir = models_dir
         self.threads = threads
+        #: Pacotes sem licença declarada ficam fora das rotas, salvo consentimento explícito.
+        self.accept_unverified_license = accept_unverified_license
         self._loaded: dict[str, _LoadedPackage] = {}
         self._lock = threading.Lock()
 
@@ -121,6 +129,7 @@ class ArgosTranslationProvider:
             canonical_tag(normalize_language_tag(source)),
             canonical_tag(normalize_language_tag(target)),
             installed=lambda p: check_package(p, self.models_dir).ok,
+            allow_unverified=self.accept_unverified_license,
         )
 
     def route(self, source: str, target: str) -> list[str]:
@@ -166,6 +175,7 @@ class ArgosTranslationProvider:
             "runtime": {"ctranslate2": version("ctranslate2"),
                         "sentencepiece": version("sentencepiece")},
             "decoding": {"beam_size": 4, "length_penalty": 0.2, "segmentation": "punctuation_v1"},
+            "accept_unverified_license": self.accept_unverified_license,
         }  # fmt: skip
 
     def describe_route(self, source: str, target: str) -> list[dict[str, Any]]:

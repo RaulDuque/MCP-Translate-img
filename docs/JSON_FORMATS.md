@@ -30,7 +30,12 @@ A validação (`translation/analysis_input.py`) confere:
 | Campo | Conteúdo |
 |---|---|
 | `id`, `page_id`, `chapter_id`, `group_id`, `region_ids` | identificação |
-| `bbox`, `reading_order`, `orientation`, `region_type`, `emotion` | posição e metadados (sem evidência: `unknown`/`none`) |
+| `bbox`, `reading_order`, `orientation`, `region_type`, `emotion` | posição e metadados (sem evidência: `unknown`/`none`); `bbox` é a união dos retângulos das regiões |
+| `regions` | geometria original de cada região OCR: `id`, `bbox`, `polygon`, `text` (preservada para a Fase 4, também após união ou divisão) |
+| `source_group_ids` | grupos da análise que formaram a unidade (vários após `review merge`) |
+| `geometry_valid`, `geometry_issues` | geometria coerente com a página e com as regiões |
+| `render_ready` | `true` só com texto final, sem pendências (`needs_review` falso) e geometria válida |
+| `preserved_from_previous` | presente quando a nova tradução falhou e o resultado anterior íntegro foi mantido |
 | `source_language`, `language_confidence`, `language_source` | idioma; `language_source` é `group` (detecção do grupo) ou `page` (herdado da página por frase curta). Com `--from`, o idioma informado prevalece |
 | `target_language` | destino |
 | `source_text` | texto do OCR |

@@ -10,8 +10,15 @@ Regras (iguais às dos modelos OCR):
 * Nada é baixado ao importar o pacote nem ao traduzir. Só
   ``translate-img mt-models prepare`` (ou ``prepare_packages``) obtém pacotes.
 * Cada pacote tem SHA-256 e tamanho fixados no catálogo; divergência = recusa.
-* Pacotes sem licença declarada só são instalados com aceite explícito
-  (``accept_unverified_license=True`` / ``--accept-unverified-license``).
+* Pacotes sem licença declarada ficam **bloqueados por padrão**: não são
+  instalados nem entram nas rotas de tradução sem aceite explícito
+  (``accept_unverified_license=True`` / ``--accept-unverified-license``). O aceite
+  registra uma decisão do proprietário; **não** é prova de autorização jurídica,
+  e esses pacotes não fazem parte de nenhuma distribuição oficial.
+* A licença é registrada **por modelo**, com as fontes consultadas
+  (``license_sources``); nunca se presume a mesma licença para todos os modelos
+  de uma organização. Divergências entre fontes ficam em ``license_note`` e a
+  regra mais restritiva é a adotada.
 * A extração é restrita: só os arquivos esperados, sem caminhos absolutos,
   ``..``, links ou tamanho excessivo, numa pasta temporária exclusiva que só
   assume o nome final depois de validada. Pacotes já instalados nunca são
@@ -111,6 +118,8 @@ class MtPackage:
     quality_note: str
     kind: str = "argos"  # argos (.argosmodel) | opus-ct2 (convertido localmente)
     rank: int = 50  # preferência entre pacotes do mesmo par (menor = preferido)
+    license_sources: tuple[str, ...] = ()  # fontes oficiais consultadas (2026-12-21)
+    license_note: str = ""
 
     @property
     def allowed(self) -> re.Pattern[str]:
@@ -138,22 +147,29 @@ class MtPackage:
             "quality_note": self.quality_note,
             "kind": self.kind,
             "rank": self.rank,
+            "license_sources": list(self.license_sources),
+            "license_note": self.license_note,
         }
 
 
 _BASE = "https://argos-net.com/v1"
 
 
+_ARGOS_INDEX = "https://raw.githubusercontent.com/argosopentech/argospm-index/main/index.json"
+_OPUS_TRAIN = "https://github.com/Helsinki-NLP/OPUS-MT-train/blob/master/README.md"
+
+
 def _opus(
     key: str, version: str, sha: str, size: int, note: str, tok: str = "sentencepiece"
 ) -> MtPackage:
     src, tgt = key.split("_")
+    url = f"{_BASE}/translate-{key}-{version.replace('.', '_')}.argosmodel"
     return MtPackage(
         key=key,
         source=ARGOS_TO_TAG[src],
         target=ARGOS_TO_TAG[tgt],
         version=version,
-        url=f"{_BASE}/translate-{key}-{version.replace('.', '_')}.argosmodel",
+        url=url,
         sha256=sha,
         size=size,
         license=OPUS_LICENSE,
@@ -162,15 +178,38 @@ def _opus(
         tokenizer=tok,
         quality_note=note,
         rank=20,
+        license_sources=(f"{url} (README.md do pacote)", _OPUS_TRAIN, _ARGOS_INDEX),
+        license_note=(
+            "o README do pacote declara: 'The original OPUS model from which this packaged "
+            "model is derived is licensed CC-BY 4.0'; o pacote não identifica a versão exata "
+            "do modelo OPUS de origem e o reempacotamento Argos não declara licença própria; "
+            "o índice argospm não traz campo de licença"
+        ),
     )
 
 
 _HF = "https://huggingface.co/Helsinki-NLP"
-OPUS_HF_LICENSE = "Apache-2.0"
+#: O cartão do Hugging Face diz apache-2.0, mas o LICENSE dos pesos originais (zip
+#: publicado pelo OPUS-MT/Tatoeba) diz CC-BY 4.0: adota-se o mais restritivo.
+OPUS_HF_LICENSE = "CC-BY-4.0"
 OPUS_HF_ATTRIBUTION = (
-    "OPUS-MT (Helsinki-NLP; Tiedemann e Thottingal, EAMT 2020), Apache-2.0; convertido "
-    "localmente para CTranslate2 int8 por scripts/convert_opus_mt.py"
+    "OPUS-MT (Helsinki-NLP; Tiedemann e Thottingal, 'OPUS-MT — Building open translation "
+    "services for the World', EAMT 2020), CC-BY 4.0; convertido localmente para "
+    "CTranslate2 int8 por scripts/convert_opus_mt.py"
 )
+_OPUS_HF_UPSTREAM = {
+    "ko": (
+        "https://object.pouta.csc.fi/Tatoeba-MT-models/kor-eng/opus-2020-06-17.zip "
+        "(LICENSE dentro do zip: CC-BY 4.0)",
+        "Tatoeba-Challenge kor-eng opus-2020-06-17; cite também Tiedemann, 'The Tatoeba "
+        "Translation Challenge', WMT 2020",
+    ),
+    "ja": (
+        "https://object.pouta.csc.fi/OPUS-MT-models/ja-en/opus-2019-12-18.zip "
+        "(LICENSE dentro do zip: CC-BY 4.0)",
+        "OPUS-MT-train ja-en opus-2019-12-18",
+    ),
+}
 
 
 def _opus_hf(src: str, revision: str, sha: str, size: int, note: str) -> MtPackage:
@@ -190,6 +229,16 @@ def _opus_hf(src: str, revision: str, sha: str, size: int, note: str) -> MtPacka
         quality_note=note,
         kind="opus-ct2",
         rank=10,
+        license_sources=(
+            f"{_HF}/opus-mt-{src}-en/raw/{revision}/README.md (cartão: apache-2.0)",
+            _OPUS_HF_UPSTREAM[src][0],
+            _OPUS_TRAIN,
+        ),
+        license_note=(
+            f"{_OPUS_HF_UPSTREAM[src][1]}. Divergência: o cartão do Hugging Face declara "
+            "apache-2.0 e o LICENSE dos pesos originais declara CC-BY 4.0; adotada a CC-BY 4.0 "
+            "(atribuição obrigatória)"
+        ),
     )
 
 
@@ -209,6 +258,14 @@ def _argos(key: str, version: str, sha: str, size: int, note: str) -> MtPackage:
         tokenizer="sentencepiece",
         quality_note=note,
         rank=90,
+        license_sources=(
+            f"{_BASE}/translate-{key}-{version.replace('.', '_')}.argosmodel (README.md)",
+            _ARGOS_INDEX,
+        ),
+        license_note=(
+            "treinado pelo Argos Translate; nem o README do pacote nem o índice argospm "
+            "declaram licença do modelo. Bloqueado por padrão; fora da distribuição oficial"
+        ),
     )
 
 
@@ -319,12 +376,17 @@ def get_package(key: str) -> MtPackage:
 
 
 def packages_for_pair(
-    source: str, target: str, installed: Callable[[MtPackage], bool] | None = None
+    source: str,
+    target: str,
+    installed: Callable[[MtPackage], bool] | None = None,
+    *,
+    allow_unverified: bool = False,
 ) -> list[MtPackage]:
     """Pacotes do catálogo para ``source→target``: direto, senão via inglês.
 
     Entre pacotes do mesmo par, escolhe o instalado de menor ``rank`` (se
-    ``installed`` for dado); sem nenhum instalado, o de menor ``rank``.
+    ``installed`` for dado); sem nenhum instalado, o de menor ``rank``. Pacotes
+    sem licença verificada só entram com ``allow_unverified=True``.
 
     Raises:
         LanguagePairUnavailableError: sem rota no catálogo.
@@ -332,7 +394,7 @@ def packages_for_pair(
     src, tgt = canonical_tag(source), canonical_tag(target)
     by_pair: dict[tuple[str, str], list[MtPackage]] = {}
     for package in sorted(CATALOG.values(), key=lambda p: p.rank):
-        if package.supported:
+        if package.supported and (package.license_verified or allow_unverified):
             by_pair.setdefault((package.source, package.target), []).append(package)
 
     def best(pair: tuple[str, str]) -> MtPackage:
@@ -350,7 +412,8 @@ def packages_for_pair(
     if (src, "en") in by_pair and ("en", tgt) in by_pair:
         return [best((src, "en")), best(("en", tgt))]
     raise LanguagePairUnavailableError(
-        f"nenhum pacote de tradução para {src}→{tgt} (nem via inglês). "
+        f"nenhum pacote de tradução para {src}→{tgt} (nem via inglês)"
+        f"{'' if allow_unverified else ' com licença verificada'}. "
         f"Pares disponíveis: {', '.join(sorted(f'{a}→{b}' for a, b in by_pair))}"
     )
 

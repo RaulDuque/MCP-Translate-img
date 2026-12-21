@@ -1,12 +1,20 @@
 # EXEMPLO de glossário global en → pt-BR montado a partir do "Glossário protegido" do
-# manual v9 (docs/STYLE_GUIDE_PTBR.md). As formas em inglês da coluna "source" são
-# suposições do desenvolvedor para demonstrar o formato e PRECISAM ser revisadas pelo
-# proprietário antes de uso em obra real. Os termos em português vêm do manual.
+# manual v9 (docs/STYLE_GUIDE_PTBR.md). NÃO é uma tradução oficial aprovada pelo
+# proprietário.
+#
+# - Os termos em português vêm do manual v9.
+# - As formas em INGLÊS da coluna "source" foram DEDUZIDAS pelo desenvolvedor: são
+#   sugestões NÃO VERIFICADAS. Por isso o arquivo inteiro está com `verified: false`:
+#   as entradas não são protegidas nem impostas na tradução; só geram sugestões e
+#   avisos. Depois de conferir uma forma com a obra, o responsável pode marcar a
+#   entrada com `verified: true` numa cópia própria do glossário da obra.
+# - O glossário é opcional e configurável por obra (--glossary / --work-glossary).
 schema: mcp-translate-img/glossary
 version: 1
 id: exemplo-en-ptbr-v9
 source_language: en
 target_language: pt-BR
+verified: false  # formas inglesas deduzidas: sugestões não verificadas
 entries:
   # sci-fi
   - {source: warp drive, target: motor de dobra, category: science, gender: m}

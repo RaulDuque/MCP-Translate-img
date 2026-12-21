@@ -25,7 +25,7 @@ Para um novo motor local (por exemplo, NLLB), basta implementar esse contrato.
 |---|---|---|
 | `argostranslate` 1.11 (biblioteca completa) | A instalação ocupa ~1,1 GB (torch, stanza, spacy). O stanza 1.x **não carrega** com o torch 2.16 (`weights_only`); contornar exigiria liberar *pickle* inseguro. O modo MINISBD funciona. | **Não usada** |
 | Pacotes `.argosmodel` executados com **CTranslate2 4.9.4 (MIT) + sentencepiece 0.2.3 (Apache-2.0)** | ~70 MB de dependências. Há wheels para Windows e Linux, Python 3.11 e 3.13. Mesma saída do Argos para os pares testados. | **Adotada** (extra `[translate]`) |
-| Modelos Helsinki-NLP OPUS-MT `ko-en` / `ja-en` (Apache-2.0) convertidos para CTranslate2 int8 | 8/8 frases curtas corretas em ko e em ja, contra 3–4/8 dos pacotes Argos ko/ja (ex.: "괜찮아?" → "Sobre nós") | **Adotada** para ko→en e ja→en (tipo `opus-ct2`) |
+| Modelos Helsinki-NLP OPUS-MT `ko-en` / `ja-en` (cartão apache-2.0; pesos originais CC-BY 4.0, adotada a CC-BY 4.0) convertidos para CTranslate2 int8 | 8/8 frases curtas corretas em ko e em ja, contra 3–4/8 dos pacotes Argos ko/ja (ex.: "괜찮아?" → "Sobre nós") | **Adotada** para ko→en e ja→en (tipo `opus-ct2`) |
 
 Parâmetros de decodificação: feixe 4, `length_penalty` 0,2, `replace_unknowns`, até 256 tokens. O texto é dividido em frases por pontuação, preservando interjeições curtas ("Huh?"). Frases com mais de 400 caracteres são cortadas.
 
@@ -35,7 +35,7 @@ Parâmetros de decodificação: feixe 4, `length_penalty` 0,2, `replace_unknowns
 
 | rank | tipo | exemplo |
 |---|---|---|
-| 10 | `opus-ct2` (Helsinki-NLP, Apache-2.0) | `opus_ko_en`, `opus_ja_en` |
+| 10 | `opus-ct2` (Helsinki-NLP, CC-BY-4.0) | `opus_ko_en`, `opus_ja_en` |
 | 20 | OPUS-MT empacotado pelo Argos (CC-BY-4.0) | `en_pb`, `pb_en`, `zh_en`, `en_zh` |
 | 90 | treinado pelo Argos, **licença não declarada** | `en_es`, `ja_en`, `en_ja`, `ko_en`, `en_ko` |
 
@@ -61,7 +61,8 @@ translate-img mt-models status --verify          # confere tamanhos e SHA-256
   - grava `install.json` e só então renomeia a pasta.
 
   Uma instalação inválida existente é preservada ("Nada foi alterado").
-- **Licença não declarada:** a instalação exige `--accept-unverified-license`. **Decisão pendente do proprietário**; veja os riscos no relatório da Fase 3.
+- **Licença não declarada:** bloqueada por padrão na instalação **e no uso**: esses pacotes ficam fora das rotas, mesmo se instalados. `--accept-unverified-license` (em `mt-models prepare`, `translate`, `project run/resume`) registra uma decisão do proprietário para aquela execução; **não é prova de autorização jurídica** e não é gravado no manifesto. Esses pacotes não fazem parte de nenhuma distribuição oficial. **Decisão pendente do proprietário.**
+- **Licença por modelo:** cada pacote do catálogo traz `license`, `license_sources` (fontes oficiais consultadas) e `license_note` (divergências). Detalhes em `docs/THIRD_PARTY_LICENSES.md`.
 - **`opus-ct2`:** não há pacote pronto. O proprietário converte localmente:
 
   ```powershell

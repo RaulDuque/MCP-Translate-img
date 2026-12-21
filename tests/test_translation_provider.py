@@ -276,7 +276,9 @@ def make_converted(path: Path, package: pk.MtPackage, **extra: bytes) -> Path:
 
 def test_converted_opus_model_install(tmp_path: Path, no_network: None) -> None:
     package = pk.CATALOG["opus_ko_en"]
-    assert package.license == "Apache-2.0" and package.kind == "opus-ct2"
+    # Cartão HF diz apache-2.0, LICENSE dos pesos originais diz CC-BY 4.0: vale o mais restritivo.
+    assert package.license == "CC-BY-4.0" and package.kind == "opus-ct2"
+    assert "apache-2.0" in package.license_note and package.license_sources
     models = tmp_path / "models"
     with pytest.raises(TranslationUnavailableError, match="convert_opus_mt"):
         pk.install_package(package, models)
@@ -305,7 +307,14 @@ def test_route_prefers_installed_opus_over_argos(tmp_path: Path) -> None:
     only_argos = [
         p.key for p in pk.packages_for_pair("ko", "pt-BR", installed=lambda p: p.key == "ko_en")
     ]
-    assert only_argos == ["ko_en", "en_pb"]
+    assert only_argos == ["opus_ko_en", "en_pb"], "licença não declarada: bloqueado por padrão"
+    accepted = [
+        p.key
+        for p in pk.packages_for_pair(
+            "ko", "pt-BR", installed=lambda p: p.key == "ko_en", allow_unverified=True
+        )
+    ]
+    assert accepted == ["ko_en", "en_pb"]
 
 
 def test_conversion_script_matches_catalog() -> None:

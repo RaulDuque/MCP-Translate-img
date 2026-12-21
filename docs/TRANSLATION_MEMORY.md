@@ -36,4 +36,11 @@ Formato JSONL: a primeira linha é `{"schema": "mcp-translate-img/memory", "vers
 - `context_prev`, `context_next`
 - `work_id`, `unit_id`, `updated_at`
 
-Uma importação maior que 256 MiB é recusada.
+## Segurança e limites
+
+- **Links e hard links:** o banco e os arquivos auxiliares do SQLite (`-journal`, `-wal`, `-shm`) precisam ser arquivos comuns com um único nome, ou não existir. Symlink, junction, reparse point, pasta e hard link são recusados, porque o SQLite gravaria no alvo. Dentro do projeto, nenhum componente entre a pasta do projeto e o banco pode ser link; numa memória externa (`--memory`), a pasta que contém o arquivo precisa ser comum.
+- **Identidade:** dispositivo e inode (índice de arquivo no Windows) são conferidos antes e depois da abertura.
+- **Conteúdo:** um arquivo existente precisa ter o cabeçalho `SQLite format 3`, no máximo 2 GiB e só o esquema esperado. Gatilhos, visões e tabelas estranhas são recusados. `trusted_schema=OFF`, `journal_mode=DELETE` (nunca WAL/SHM), `quick_check` na abertura e limite de páginas.
+- **Concorrência:** gravações em `BEGIN IMMEDIATE` com espera de até 30 s; vários processos podem gravar na mesma memória sem perder entradas (teste com 4 processos).
+- **Importação:** tudo ou nada, numa transação. Cada linha é validada: JSON objeto, campos de texto, status conhecido, tags de idioma válidas, até 4000 caracteres por campo e 64 KiB por linha, até 1 000 000 de entradas e 256 MiB por arquivo. Qualquer erro cancela a importação inteira ("nada foi importado").
+- **Limites residuais:** `docs/LIMITATIONS.md` (L27). Entradas `approved` importadas passam a ser reutilizadas: importe só memórias de origem confiável.

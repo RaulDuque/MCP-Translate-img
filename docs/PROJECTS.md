@@ -87,7 +87,13 @@ Numa nova execução, a página:
 | página com falha | é tentada de novo (exceto com `--no-retry-failed`) |
 | página removida da entrada | estado `missing`; os resultados são **preservados** |
 
-Nunca se reutiliza tradução obsoleta em silêncio: qualquer diferença na chave refaz a página.
+Nunca se reutiliza tradução obsoleta em silêncio: qualquer diferença na chave refaz a página. A `translation_key` também inclui o limiar de confiança de idioma (`language_min_confidence`).
+
+**Integridade antes de reutilizar:** a existência do arquivo não basta. A análise é refeita se o JSON estiver ilegível, fora do esquema, de outra imagem/caminho ou com digest diferente do manifesto. A tradução é refeita se o SHA-256 do arquivo (`translation_sha256`) não conferir, se o esquema, o identificador ou o caminho da página divergirem, ou se ela vier de uma análise anterior (`translation_analysis_sha256`). As exportações só incluem traduções que passam nessa verificação.
+
+**Manifesto validado:** identificador de página = hash do caminho; caminho relativo seguro (sem `..`, absoluto ou link); estado conhecido; hashes hexadecimais de 64 dígitos. Um `project.json` ilegível ou inválido interrompe a execução **sem sobrescrever nada** (antes, um manifesto corrompido era tratado como projeto novo).
+
+**Falha não destrói resultado anterior:** se a nova tradução de uma unidade falhar, a tradução anterior íntegra é mantida (`preserved_from_previous`, em revisão); se a página inteira falhar, os arquivos anteriores ficam intactos. As aprovações do `review.json` nunca são tocadas.
 
 **Interrupção:** o manifesto é regravado (troca atômica) depois de **cada página**. Ctrl+C perde no máximo a página em andamento, que volta a `pending`. O histórico (`history`) registra cada execução, inclusive as interrompidas.
 
@@ -97,7 +103,7 @@ Estados de página: `pending`, `analyzing`, `analyzed`, `translating`, `translat
 
 ## Segurança
 
-- **Trava** (`OutputLock`): duas execuções na mesma saída são recusadas. A CLI `review` também usa a trava.
+- **Trava** (`OutputLock`): duas execuções na mesma saída são recusadas. O manifesto, o `review.json` e a memória só são lidos **depois** da trava, e a pasta é revalidada com ela; uma mudança feita por outro processo antes da trava nunca se perde. A CLI `review` e `project export` usam a mesma trava, esperando até 30 s. O `--dry-run` não cria, trava nem grava nada.
 - **Separação:** a saída precisa estar separada da entrada (fora dela, sem contê-la).
 - **Pasta alheia:** uma pasta não vazia que não seja um projeto é **recusada**, sem nada alterado; o programa nunca mistura resultados com arquivos do usuário.
 - **Gravação:** cada arquivo é gravado por troca atômica (`atomic_replace_file`). Subpastas são criadas uma a uma, e **links ou arquivos no caminho são recusados**, para que nada seja gravado fora da saída.

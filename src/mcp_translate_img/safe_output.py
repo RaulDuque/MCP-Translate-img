@@ -299,29 +299,41 @@ def _ensure_dirs(root: Path, rel: str) -> None:
 class OutputLock:
     """Trava exclusiva da pasta de saída (liberada se o processo morrer)."""
 
-    def __init__(self, out_dir: Path) -> None:
+    def __init__(self, out_dir: Path, *, timeout: float = 0.0) -> None:
+        """``timeout``: segundos para esperar a trava (0 = falhar imediatamente)."""
         self.path = out_dir / LOCK_NAME
+        self.timeout = timeout
         self._fd: int | None = None
+
+    @staticmethod
+    def _try_lock(fd: int) -> bool:
+        try:
+            if sys.platform == "win32":
+                import msvcrt
+
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return False
+        return True
 
     def __enter__(self) -> OutputLock:
         if path_kind(self.path) not in ("missing", "file"):
             raise OutputSafetyError(f"{self.path} não é um arquivo comum")
         flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
         fd = os.open(self.path, flags, 0o600)
-        try:
-            if sys.platform == "win32":
-                import msvcrt
-
-                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as exc:
-            os.close(fd)
-            raise OutputLockedError(
-                f"outra execução está usando {self.path.parent}; aguarde terminar"
-            ) from exc
+        deadline = time.monotonic() + max(self.timeout, 0.0)
+        while not self._try_lock(fd):
+            if time.monotonic() >= deadline:
+                os.close(fd)
+                raise OutputLockedError(
+                    f"outra execução está usando {self.path.parent}; aguarde terminar"
+                )
+            time.sleep(0.05)
         self._fd = fd
         return self
 

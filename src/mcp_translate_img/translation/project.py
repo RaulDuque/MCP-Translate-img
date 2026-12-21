@@ -21,9 +21,21 @@ chaves de validade:
   de estilo (conteúdo) + glossário (conteúdo) + correções manuais da página.
 
 Na retomada, uma página só é reaproveitada se a chave atual for igual à
-gravada; caso contrário é refeita. Nada obsoleto é reutilizado em silêncio.
+gravada **e** os arquivos passarem na verificação de integridade: esquema,
+identificador e caminho da página, SHA-256 da imagem, digest da análise e
+SHA-256 do ``translation.json`` gravado no manifesto. Arquivo ausente,
+corrompido, adulterado ou incompatível é refeito; a existência do arquivo não
+basta. Nada obsoleto é reutilizado em silêncio.
+
+Concorrência: o manifesto, o ``review.json`` e a memória só são lidos **depois**
+de adquirir a trava da pasta (``OutputLock``) e a pasta é revalidada com a
+trava; toda escrita (execução, revisão, exportação) ocorre com a trava.
+O ``dry_run`` não grava nem cria nada.
+
 O manifesto é regravado (troca atômica) após cada página: uma interrupção
-perde no máximo a página em andamento.
+perde no máximo a página em andamento. Se uma nova tradução falhar, os
+resultados anteriores íntegros são preservados (e as aprovações do
+``review.json`` nunca são tocadas).
 """
 
 from __future__ import annotations
@@ -33,6 +45,7 @@ import fnmatch
 import hashlib
 import json
 import logging
+import re
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
@@ -47,6 +60,7 @@ from mcp_translate_img.errors import (
     TranslationInputError,
 )
 from mcp_translate_img.ingestion.ingest import IngestedImage, ingest, natural_key
+from mcp_translate_img.ingestion.paths import validate_relative_name
 from mcp_translate_img.layout import GROUPING_METHOD
 from mcp_translate_img.models import normalize_language_tag
 from mcp_translate_img.safe_output import (
@@ -55,6 +69,8 @@ from mcp_translate_img.safe_output import (
     path_kind,
     raise_if_blocked,
     recover,
+    require_real_dir,
+    sha256_of,
 )
 from mcp_translate_img.translation import export as exporter
 from mcp_translate_img.translation.analysis_input import parse_analysis
@@ -70,6 +86,7 @@ from mcp_translate_img.translation.memory import TranslationMemory
 from mcp_translate_img.translation.review import (
     REVIEW_FILE,
     ReviewFile,
+    StructureResult,
     apply_structure,
     load_review,
     overrides_for,
@@ -82,7 +99,7 @@ PROJECT_SCHEMA = "mcp-translate-img/project"
 PROJECT_VERSION = "1.0"
 TRANSLATION_SCHEMA = "mcp-translate-img/translation"
 TRANSLATION_VERSION = "1.0"
-ENGINE_VERSION = "phase3-2"  # muda quando a lógica de tradução muda (invalida o cache)
+ENGINE_VERSION = "phase3-3"  # muda quando a lógica de tradução muda (invalida o cache)
 PROJECT_FILE = "project.json"
 LOCAL_FILE = ".mcp-translate-img-local.json"
 MEMORY_FILE = "translation-memory.sqlite"
@@ -99,6 +116,13 @@ PAGE_STATES = (
 #: Reservados para a Fase 4 (não usados nesta versão).
 FUTURE_PAGE_STATES = ("cleaning", "cleaned", "rendering", "rendered")
 _MANAGED_TOP = {"pages", "exports", PROJECT_FILE, REVIEW_FILE, MEMORY_FILE, LOCAL_FILE}
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_HASH_FIELDS = (
+    "sha256", "analysis_key", "analysis_sha256", "translation_key", "translation_sha256",
+    "translation_analysis_sha256",
+)  # fmt: skip
+#: Segundos que comandos de revisão/exportação esperam por outra execução na mesma pasta.
+LOCK_WAIT_SECONDS = 30.0
 
 
 def _now() -> str:
@@ -146,6 +170,8 @@ class ProjectOptions:
     retry_failed: bool = True
     force: tuple[str, ...] = ()  # padrões de páginas a refazer mesmo válidas
     work_id: str | None = None
+    #: Consentimento explícito, por execução (não é gravado no manifesto).
+    accept_unverified_license: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "target_language", normalize_language_tag(self.target_language))
@@ -220,11 +246,12 @@ def _safe_dir(root: Path, rel: PurePosixPath) -> Path:
     return current
 
 
-def _write_json(root: Path, rel: str, data: Any) -> None:
-    _write_text(root, rel, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+def _write_json(root: Path, rel: str, data: Any) -> str:
+    """Grava JSON de forma atômica e devolve o SHA-256 dos bytes gravados."""
+    return _write_text(root, rel, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
 
 
-def _write_text(root: Path, rel: str, text: str) -> None:
+def _write_text(root: Path, rel: str, text: str) -> str:
     rel_path = PurePosixPath(rel)
     folder = _safe_dir(root, rel_path.parent)
     target = folder / rel_path.name
@@ -236,6 +263,7 @@ def _write_text(root: Path, rel: str, text: str) -> None:
         out.write(payload)
 
     atomic_replace_file(target, write)
+    return hashlib.sha256(payload).hexdigest()
 
 
 def _read_json(path: Path) -> dict[str, Any] | None:
@@ -248,16 +276,78 @@ def _read_json(path: Path) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
-def load_manifest(out_dir: Path) -> dict[str, Any] | None:
-    data = _read_json(out_dir / PROJECT_FILE)
-    if data is None:
+def safe_page_path(path: Any) -> str | None:
+    """Caminho relativo de página, validado; ``None`` se for inseguro ou inválido."""
+    if not isinstance(path, str) or not path or len(path) > 1024:
         return None
+    try:
+        return validate_relative_name(path).as_posix()
+    except InputValidationError:
+        return None
+
+
+def page_file(out_dir: Path, entry: dict[str, Any], suffix: str) -> Path | None:
+    """``pages/<caminho><suffix>`` de uma entrada do manifesto (nunca fora do projeto)."""
+    rel = safe_page_path(entry.get("path"))
+    return (
+        None
+        if rel is None
+        else out_dir.joinpath("pages", *rel.split("/")).with_name(PurePosixPath(rel).name + suffix)
+    )
+
+
+def validate_manifest(data: dict[str, Any], where: str) -> dict[str, Any]:
+    """Confere identificadores, caminhos, estados e hashes de cada página do manifesto."""
+
+    def fail(message: str) -> TranslationInputError:
+        return TranslationInputError(f"{where}: manifesto inválido: {message}")
+
+    pages = data.get("pages")
+    if not isinstance(pages, dict):
+        raise fail("'pages' deve ser objeto")
+    for pid, entry in pages.items():
+        if not isinstance(entry, dict):
+            raise fail(f"página {pid!r}: objeto esperado")
+        path = entry.get("path")
+        if not isinstance(path, str) or not path or len(path) > 1024 or "\x00" in path:
+            raise fail(f"página {pid!r}: caminho ausente ou inválido")
+        if pid != page_id_for(path):
+            raise fail(f"página {pid!r}: identificador não corresponde ao caminho {path!r}")
+        state = entry.get("state")
+        if state not in PAGE_STATES:
+            raise fail(f"página {pid!r}: estado desconhecido {state!r}")
+        if safe_page_path(path) is None and state != "failed":
+            raise fail(f"página {pid!r}: caminho inseguro {path!r}")
+        for name in _HASH_FIELDS:
+            value = entry.get(name)
+            if value is not None and (not isinstance(value, str) or not _SHA256.match(value)):
+                raise fail(f"página {pid!r}: {name} inválido")
+    for name in ("history", "chapters"):
+        if name in data and not isinstance(data[name], list):
+            raise fail(f"'{name}' deve ser lista")
+    return data
+
+
+def load_manifest(out_dir: Path) -> dict[str, Any] | None:
+    """Manifesto validado; ``None`` se não existir. Arquivo ilegível **não** é ignorado."""
+    path = out_dir / PROJECT_FILE
+    kind = path_kind(path)
+    if kind == "missing":
+        return None
+    if kind != "file":
+        raise OutputSafetyError(f"{path} não é arquivo comum (links recusados)")
+    data = _read_json(path)
+    if data is None:
+        raise TranslationInputError(
+            f"{path} está corrompido ou ilegível; nada foi alterado. Restaure uma cópia "
+            "ou mova o arquivo para recomeçar o projeto"
+        )
     if (
         data.get("schema") != PROJECT_SCHEMA
         or str(data.get("schema_version", "")).split(".")[0] != PROJECT_VERSION.split(".")[0]
     ):
-        raise TranslationInputError(f"{out_dir / PROJECT_FILE} não é um manifesto compatível")
-    return data
+        raise TranslationInputError(f"{path} não é um manifesto compatível")
+    return validate_manifest(data, str(path))
 
 
 def _check_output_dir(out_dir: Path) -> None:
@@ -367,6 +457,7 @@ def translation_key(ctx: _Context, analysis_sha: str, page_id: str, languages: s
             "glossary": ctx.glossary.sha256,
             "review": ctx.review.page_digest(page_id),
             "chapter_depth": ctx.options.chapter_depth,
+            "min_language_confidence": ctx.config.language_min_confidence,
         }
     )
 
@@ -412,7 +503,13 @@ def _analyze_page(ctx: _Context, item: IngestedImage) -> dict[str, Any]:
 
 
 def _translate_page(
-    ctx: _Context, analysis: dict[str, Any], page_id: str, path: str, chapter: str
+    ctx: _Context,
+    analysis: dict[str, Any],
+    page_id: str,
+    path: str,
+    chapter: str,
+    *,
+    previous: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     parsed = parse_analysis(analysis, chapter_override={path: chapter})
     page = parsed.pages[0]
@@ -420,7 +517,10 @@ def _translate_page(
         replace(u, id=f"{page_id}/{u.group_id}", page_id=page_id, chapter_id=chapter)
         for u in page.units
     ]
-    units = apply_structure(units, ctx.review.pages.get(page_id, {}))
+    structure: StructureResult = apply_structure(
+        units, ctx.review.pages.get(page_id, {}), page_size=(page.width, page.height)
+    )
+    units = structure.units
     applied = overrides_for(units, ctx.review)
     settings = TranslationSettings(
         target_language=ctx.options.target_language,
@@ -433,9 +533,22 @@ def _translate_page(
     results = translate_units(
         units, ctx.provider, settings, overrides=applied.overrides, memory=ctx.memory
     )
+    results = [
+        r.with_review(
+            *structure.flags.get(r.unit.group_id, ()),
+            geometry=[
+                reason
+                for reason in structure.flags.get(r.unit.group_id, ())
+                if r.unit.group_id in structure.invalid_geometry
+            ],
+        )
+        if r.unit.group_id in structure.flags
+        else r
+        for r in results
+    ]
     if ctx.memory is not None:
         _sync_memory(ctx, results)
-    unit_dicts = [r.to_dict() for r in results]
+    unit_dicts = _preserve_previous([r.to_dict() for r in results], previous)
     return {
         "schema": TRANSLATION_SCHEMA,
         "schema_version": TRANSLATION_VERSION,
@@ -453,8 +566,44 @@ def _translate_page(
         "provider": ctx.provider.describe(),
         "units": unit_dicts,
         "orphans": list(applied.orphans),
-        "summary": _unit_summary(unit_dicts),
+        "structure_issues": [i.to_dict() for i in structure.issues],
+        "summary": _unit_summary(unit_dicts, len(structure.issues)),
     }
+
+
+_PRESERVED_FIELDS = ("raw_translation", "styled_translation", "final_translation", "origin")
+
+
+def _preserve_previous(
+    units: list[dict[str, Any]], previous: dict[str, Any] | None
+) -> list[dict[str, Any]]:
+    """Unidade cuja nova tradução falhou mantém o resultado anterior íntegro (em revisão)."""
+    if previous is None:
+        return units
+    old = {u.get("id"): u for u in previous.get("units", []) if isinstance(u, dict)}
+    kept: list[dict[str, Any]] = []
+    for unit in units:
+        before = old.get(unit["id"])
+        if (
+            unit["status"] == "failed"
+            and before is not None
+            and before.get("status") not in ("failed", "skipped", None)
+            and before.get("source_text") == unit["source_text"]
+            and (before.get("final_translation") or before.get("styled_translation"))
+        ):
+            reasons = [*unit["review_reasons"],
+                       "nova tradução falhou; resultado anterior preservado"]  # fmt: skip
+            unit = {
+                **unit,
+                **{k: before.get(k) for k in _PRESERVED_FIELDS},
+                "status": "needs_review",
+                "needs_review": True,
+                "review_reasons": list(dict.fromkeys(reasons)),
+                "render_ready": False,
+                "preserved_from_previous": True,
+            }
+        kept.append(unit)
+    return kept
 
 
 def _sync_memory(ctx: _Context, results: Sequence[Any]) -> None:
@@ -485,16 +634,20 @@ def _sync_memory(ctx: _Context, results: Sequence[Any]) -> None:
         )
 
 
-def _unit_summary(units: Sequence[dict[str, Any]]) -> dict[str, int]:
-    summary = {"units": len(units), "needs_review": 0}
+def _unit_summary(units: Sequence[dict[str, Any]], structure_issues: int = 0) -> dict[str, int]:
+    summary = {"units": len(units), "needs_review": 0, "render_ready": 0,
+               "structure_issues": structure_issues}  # fmt: skip
     for unit in units:
         summary[unit["status"]] = summary.get(unit["status"], 0) + 1
         summary["needs_review"] += int(bool(unit["needs_review"]))
+        summary["render_ready"] += int(bool(unit.get("render_ready")))
     return summary
 
 
 def _page_state(summary: dict[str, int]) -> str:
-    return "needs_review" if summary.get("needs_review") else "translated"
+    if summary.get("needs_review") or summary.get("structure_issues"):
+        return "needs_review"
+    return "translated"
 
 
 # --------------------------------------------------------------------- API
@@ -524,15 +677,17 @@ def run_project(
     out_dir = validate_output(info, output)
     _check_output_dir(out_dir)
     report = ProjectReport(output=out_dir, dry_run=dry_run)
-    previous = load_manifest(out_dir) if path_kind(out_dir) == "dir" else None
     style, style_digest = _style(options, config)
     glossary, glossary_files = _load_glossary(options)
-    review = load_review(out_dir / REVIEW_FILE) if path_kind(out_dir) == "dir" else ReviewFile()
 
     def make_provider() -> TranslationProvider:
         from mcp_translate_img.translation import make_provider as factory
 
-        return provider or factory(options.provider, models_dir=config.models_dir)
+        return provider or factory(
+            options.provider,
+            models_dir=config.models_dir,
+            accept_unverified_license=options.accept_unverified_license,
+        )
 
     def make_ocr() -> tuple[Any, Any]:
         ocr_engine, ocr_detector = engine, detector
@@ -564,8 +719,12 @@ def run_project(
 
     out_dir.mkdir(parents=True, exist_ok=True)
     with OutputLock(out_dir):
+        # Estado persistente lido SÓ depois da trava; a pasta é revalidada com a trava.
+        require_real_dir(out_dir, "pasta de saída")
+        _check_output_dir(out_dir)
         raise_if_blocked(recover(out_dir, lambda _rel: False))
-        manifest = previous or {
+        review = load_review(out_dir / REVIEW_FILE)
+        manifest = load_manifest(out_dir) or {
             "schema": PROJECT_SCHEMA,
             "schema_version": PROJECT_VERSION,
             "created_at": _now(),
@@ -574,7 +733,10 @@ def run_project(
         }
         memory = None
         if options.use_memory:
-            memory = TranslationMemory(options.memory_path or out_dir / MEMORY_FILE)
+            if options.memory_path is None:
+                memory = TranslationMemory(out_dir / MEMORY_FILE, root=out_dir)
+            else:
+                memory = TranslationMemory(options.memory_path)
         ctx = _Context(
             options, config, style, style_digest, glossary, glossary_files, review,
             None, None, None, memory, make_provider, make_ocr,
@@ -650,6 +812,54 @@ def _process(
             report.missing.append(str(entry.get("path")))
 
 
+def _verified_analysis(
+    path: Path, entry: dict[str, Any], item: IngestedImage
+) -> dict[str, Any] | None:
+    """Análise gravada, só se íntegra: esquema válido, mesma imagem e digest do manifesto."""
+    data = _read_json(path)
+    if data is None:
+        return None
+    try:
+        parsed = parse_analysis(data)
+    except TranslationInputError as exc:
+        logger.warning("análise de %s inválida; será refeita: %s", item.name, exc)
+        return None
+    page = parsed.pages[0] if len(parsed.pages) == 1 else None
+    if (
+        page is None
+        or page.path != item.name
+        or page.sha256 != item.sha256
+        or entry.get("analysis_sha256") != _digest(data["images"])
+    ):
+        logger.warning("análise de %s não confere com o manifesto; será refeita", item.name)
+        return None
+    return data
+
+
+def _verified_translation(
+    path: Path, entry: dict[str, Any], pid: str, name: str
+) -> dict[str, Any] | None:
+    """Tradução gravada, só se o SHA-256 e a identidade conferirem com o manifesto."""
+    expected = entry.get("translation_sha256")
+    if not expected or path_kind(path) != "file":
+        return None
+    if sha256_of(path) != expected:
+        logger.warning("tradução de %s alterada ou corrompida; será refeita", name)
+        return None
+    data = _read_json(path)
+    page = (data or {}).get("page") or {}
+    if (
+        data is None
+        or data.get("schema") != TRANSLATION_SCHEMA
+        or str(data.get("schema_version", "")).split(".")[0] != TRANSLATION_VERSION.split(".")[0]
+        or page.get("id") != pid
+        or page.get("path") != name
+        or not isinstance(data.get("units"), list)
+    ):
+        return None
+    return data
+
+
 def _matches_force(path: str, options: ProjectOptions) -> bool:
     return any(fnmatch.fnmatchcase(path, p) for p in options.force)
 
@@ -665,6 +875,7 @@ def _process_page(
     rel = f"pages/{item.name}"
     analysis_path = out_dir / f"{rel}.analysis.json"
     translation_path = out_dir / f"{rel}.translation.json"
+    previous_translation = _verified_translation(translation_path, entry, pid, item.name)
     forced = _matches_force(item.name, ctx.options)
     if entry.get("state") == "failed" and not ctx.options.retry_failed and not forced:
         return "failed"
@@ -673,12 +884,11 @@ def _process_page(
         ctx.engine, ctx.detector = ctx.make_ocr()
 
     # 1. Análise (OCR) — refeita se imagem, motor ou configuração mudaram.
-    analysis = _read_json(analysis_path)
     a_key = analysis_key(ctx, item.sha256)
+    analysis = _verified_analysis(analysis_path, entry, item)
     if (
         forced
         or analysis is None
-        or analysis.get("schema") != ANALYSIS_SCHEMA
         or entry.get("sha256") != item.sha256
         or entry.get("analysis_key") != a_key
     ):
@@ -702,16 +912,22 @@ def _process_page(
         not redo_translation
         and not forced
         and entry.get("translation_key") == t_key
-        and _read_json(translation_path) is not None
+        and previous_translation is not None
+        and entry.get("translation_analysis_sha256") == entry["analysis_sha256"]
         and entry.get("state") in ("translated", "needs_review")
     ):
         return "reused"
     entry["state"] = "translating"
-    translation = _translate_page(ctx, analysis, pid, item.name, chapter)
-    _write_json(out_dir, f"{rel}.translation.json", translation)
+    translation = _translate_page(
+        ctx, analysis, pid, item.name, chapter, previous=previous_translation
+    )
+    digest = _write_json(out_dir, f"{rel}.translation.json", translation)
     summary = translation["summary"]
     entry.update(
         translation_key=t_key,
+        translation_sha256=digest,
+        translation_analysis_sha256=entry["analysis_sha256"],
+        structure_issues=len(translation["structure_issues"]),
         state=_page_state(summary),
         units=summary["units"],
         needs_review=summary["needs_review"],
@@ -792,9 +1008,15 @@ def _write_exports(ctx: _Context, out_dir: Path, manifest: dict[str, Any]) -> No
         chapter_script: list[str] = []
         for pid in chapter["pages"]:
             entry = manifest["pages"][pid]
-            data = _read_json(out_dir / f"pages/{entry['path']}.translation.json")
-            if data is None:
+            if safe_page_path(entry.get("path")) is None:
                 continue
+            data = _verified_translation(
+                out_dir / f"pages/{entry['path']}.translation.json", entry, pid, entry["path"]
+            )
+            if data is None or entry.get("translation_analysis_sha256") != entry.get(
+                "analysis_sha256"
+            ):
+                continue  # ausente, adulterada ou de uma análise anterior: não exportar
             pages_data.append({"path": entry["path"], "units": data["units"],
                                "orphans": data.get("orphans", [])})  # fmt: skip
             plain = exporter.plain_text(data["units"])

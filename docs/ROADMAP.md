@@ -28,6 +28,9 @@
 - [x] Memória de tradução local; revisão manual que preserva aprovadas; exportações e ZIP textual.
 - [x] Seleção do OCR coreano (perfil `auto`).
 - [x] Contratos de detecção de balões para a Fase 4. Os grupos continuam heurísticos e são corrigíveis na revisão.
+- [x] Auditoria 003-C: estado lido após a trava, concorrência entre processos, memória SQLite endurecida, divisão de grupos com geometria própria e `render_ready`, integridade na retomada, glossários por par de idiomas e termos repetidos, licenças por modelo e bloqueio de licenças não declaradas no uso.
+- [ ] Decisão do proprietário sobre alternativas en↔es com licença verificável (`docs/THIRD_PARTY_LICENSES.md`).
+- [ ] Revisão do proprietário das formas inglesas do glossário de exemplo (hoje `verified: false`).
 - [ ] Decisão do proprietário sobre os pacotes Argos sem licença declarada (en_es, ja, ko).
 - [ ] Avaliação humana de qualidade em páginas reais (categoria B, local).
 

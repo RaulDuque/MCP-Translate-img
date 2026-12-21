@@ -23,9 +23,12 @@ translate-img project resume saida
 
 - **Aprovada nunca é sobrescrita:** uma tradução aprovada é usada como final (`status: approved`, `origin: manual`). Nem nova execução, nem troca de provedor, de modelo, de glossário ou de estilo a substituem. Só `review retranslate` (autorização explícita) ou `review clear` fazem isso.
 - **Correção órfã:** cada correção guarda `expected_source`, o texto OCR no momento da correção. Se uma nova análise mudar esse texto, a correção **não** é aplicada: ela é preservada no `review.json`, listada como órfã no `review-report.md`, e a unidade vai para revisão.
-- **Divisão:** cada parte começa sem texto (`status: skipped`) até receber `--source-text`. O programa não inventa como dividir o texto.
-- **Estrutura antiga:** referências a grupos ou regiões que não existem mais são ignoradas, e a página deve ser revista.
-- **Concorrência:** a CLI usa a trava do projeto. Não é possível editar a revisão durante um `project run` na mesma pasta.
+- **Divisão:** cada parte recebe o retângulo, os polígonos e o texto OCR **das suas próprias regiões** (não mais o retângulo do grupo original). O texto pode ser corrigido com `--source-text`.
+- **União:** o retângulo é a união das regiões; `source_group_ids` guarda os grupos originais e `regions[]` mantém cada polígono para a Fase 4.
+- **Validação na CLI:** `merge`, `split` e `order` são recusados (nada é gravado) se citarem grupos ou regiões inexistentes, repetirem grupos ou regiões, tiverem partes vazias ou uma divisão que não cubra todas as regiões do grupo.
+- **Correção inválida ou obsoleta:** nunca é ignorada em silêncio. A CLI grava em `basis` a impressão digital (regiões, retângulos, texto OCR) dos grupos citados. Se uma reanálise mudar o grupo, ou se a correção for inválida (por exemplo, editada à mão), ela **não é aplicada nem apagada**: aparece em `structure_issues` da página e no `review-report.md`, as unidades afetadas ficam em revisão e a página fica `needs_review`.
+- **Geometria inválida:** unidade com retângulo fora da página, vazio ou incoerente com suas regiões recebe `geometry_valid: false` e nunca fica `render_ready`.
+- **Concorrência:** a CLI lê e grava o `review.json` sob a trava do projeto e espera até 30 s se outra execução estiver em andamento. Processos simultâneos de revisão não perdem atualizações (teste com 4 processos).
 
 ## Formato de `review.json`
 
@@ -53,7 +56,7 @@ translate-img project resume saida
 - `final_translation`, `approved`, `needs_review`
 - `retranslate`, `note`
 
-**Campos de página:** `merge`, `split`, `order`.
+**Campos de página:** `merge`, `split`, `order`, `basis` (grupo → impressão digital de 16 hexadecimais, gravada pela CLI).
 
 **Regras:**
 - outros campos são recusados;

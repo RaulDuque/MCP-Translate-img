@@ -24,5 +24,6 @@ def make_provider(name: str, **kwargs: object) -> TranslationProvider:
         return ArgosTranslationProvider(
             models_dir if isinstance(models_dir, Path) else None,
             threads=threads if isinstance(threads, int) else 4,
+            accept_unverified_license=kwargs.get("accept_unverified_license") is True,
         )
     raise ConfigError(f"provedor de tradução desconhecido: {name!r} (use argos ou mock)")

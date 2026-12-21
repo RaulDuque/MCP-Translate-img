@@ -18,7 +18,7 @@ from mcp_translate_img.analysis import analyze_image
 from mcp_translate_img.errors import AnalysisOutputExistsError, TranslationInputError
 from mcp_translate_img.translation import MockTranslationProvider
 from mcp_translate_img.translation import project as pj
-from mcp_translate_img.translation.analysis_input import SourceUnit
+from mcp_translate_img.translation.analysis_input import RegionRef, SourceUnit, union_bbox
 from mcp_translate_img.translation.memory import TranslationMemory
 from mcp_translate_img.translation.pipeline import (
     export_translation,
@@ -125,11 +125,18 @@ def test_validate_translation_detects_problems(tmp_path: Path) -> None:
 
 
 def src_unit(gid: str, regions: tuple[str, ...], text: str, x: int, order: int) -> SourceUnit:
+    """Unidade com uma região por linha (retângulos empilhados de 20 px)."""
+    refs = tuple(
+        RegionRef(rid, {"x": x, "y": 10 + 20 * i, "width": 50, "height": 20},
+                  ((x, 10 + 20 * i), (x + 50, 10 + 20 * i), (x + 50, 30 + 20 * i)), word)
+        for i, (rid, word) in enumerate(zip(regions, text.split(), strict=False))
+    )  # fmt: skip
     return SourceUnit(
         id=f"p1/{gid}", page_id="p1", chapter_id=".", group_id=gid, region_ids=regions,
-        bbox={"x": x, "y": 10, "width": 50, "height": 20}, reading_order=order, text=text,
+        bbox=union_bbox([r.bbox for r in refs]), reading_order=order, text=text,
         language="en", language_confidence=0.9, orientation="horizontal",
-        region_types=("unknown",), emotions=("neutral",),
+        region_types=("unknown",), emotions=("neutral",), regions=refs,
+        source_group_ids=(gid,),
     )  # fmt: skip
 
 
@@ -138,14 +145,24 @@ def test_apply_structure_merge_split_order() -> None:
               src_unit("g003", ("r3", "r4"), "A B", 120, 2)]  # fmt: skip
     page = {"merge": [["g001", "g002"]], "split": {"g003": [["r3"], ["r4"]]},
             "order": ["g003.2"]}  # fmt: skip
-    result = apply_structure(units_, page)
+    applied = apply_structure(units_, page, page_size=(400, 300))
+    result = applied.units
+    assert not applied.issues and not applied.flags
     assert [u.group_id for u in result] == ["g003.2", "g001+g002", "g003.1"]
     merged = result[1]
     assert merged.text == "Hello there" and merged.region_ids == ("r1", "r2")
     assert merged.bbox == {"x": 0, "y": 10, "width": 110, "height": 20}
+    assert merged.source_group_ids == ("g001", "g002")
+    # Cada parte da divisão tem a geometria e o texto das SUAS regiões.
+    part1, part2 = result[2], result[0]
+    assert part1.bbox == {"x": 120, "y": 10, "width": 50, "height": 20} and part1.text == "A"
+    assert part2.bbox == {"x": 120, "y": 30, "width": 50, "height": 20} and part2.text == "B"
+    assert part2.regions[0].polygon == ((120, 30), (170, 30), (170, 50))
     assert [u.reading_order for u in result] == [0, 1, 2]
-    # Referências inválidas são ignoradas (estrutura antiga após reanálise).
-    assert apply_structure(units_, {"merge": [["g001", "g999"]]}) == apply_structure(units_, {})
+    # Referência inválida: não aplicada, mas registrada e sinalizada (nunca silenciosa).
+    bad = apply_structure(units_, {"merge": [["g001", "g999"]]})
+    assert [u.group_id for u in bad.units] == ["g001", "g002", "g003"]
+    assert bad.issues[0].kind == "unknown_group" and "g001" in bad.flags
 
 
 def test_review_validation(tmp_path: Path) -> None:
@@ -213,20 +230,28 @@ def test_review_cli_split_requires_text(project: tuple[Path, Path]) -> None:
     work, out = project
     uid = units(out)[0]["id"]
     page_id = uid.split("/")[0]
+    original = {u["group_id"]: u for u in units(out)}
     # Une os dois grupos e depois divide o grupo unido de volta por regiões.
     assert run_cli("review", "merge", str(out), page_id, "g001", "g002").returncode == 0
+    rerun(work, out)
+    merged = units(out)[0]
+    assert merged["group_id"] == "g001+g002" and merged["source_group_ids"] == ["g001", "g002"]
     result = run_cli("review", "split", str(out), page_id, "g001+g002",
                      "--part", "r001", "--part", "r002")  # fmt: skip
     assert result.returncode == 0, result.stderr
     rerun(work, out)
-    assert sorted(u["group_id"] for u in units(out)) == ["g001+g002.1", "g001+g002.2"]
-    part = next(u for u in units(out) if u["group_id"] == "g001+g002.1")
-    assert part["status"] == "skipped", "parte sem texto: aguarda o texto da revisão"
-    assert run_cli("review", "set", str(out), part["id"], "--source-text",
-                   "Hello there.").returncode == 0  # fmt: skip
-    rerun(work, out)
-    part = next(u for u in units(out) if u["group_id"] == "g001+g002.1")
-    assert part["source_text_corrected"] == "Hello there." and part["raw_translation"]
+    parts = {u["group_id"]: u for u in units(out)}
+    assert sorted(parts) == ["g001+g002.1", "g001+g002.2"]
+    # Coordenadas distintas: cada parte volta a ter o retângulo da sua região.
+    assert parts["g001+g002.1"]["bbox"] == original["g001"]["bbox"]
+    assert parts["g001+g002.2"]["bbox"] == original["g002"]["bbox"]
+    assert parts["g001+g002.1"]["regions"] == original["g001"]["regions"]
+    assert parts["g001+g002.1"]["source_text"] == "Hello there."
+    assert parts["g001+g002.1"]["geometry_valid"] and parts["g001+g002.1"]["raw_translation"]
+    # Divisão inválida é recusada pela CLI (região inexistente).
+    bad = run_cli("review", "split", str(out), page_id, "g001+g002.1",
+                  "--part", "r001", "--part", "r999")  # fmt: skip
+    assert bad.returncode == 2 and "região" in bad.stderr
 
 
 # ------------------------------------------------------------------------- memória

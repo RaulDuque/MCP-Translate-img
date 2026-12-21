@@ -56,7 +56,10 @@ def build_mt_models_parser() -> argparse.ArgumentParser:
     prep.add_argument(
         "--accept-unverified-license",
         action="store_true",
-        help="permitir pacotes cuja licença não está declarada (decisão do proprietário)",
+        help=(
+            "permitir pacotes cuja licença não está declarada (decisão do proprietário; "
+            "não é prova de autorização jurídica)"
+        ),
     )
     _common(prep)
     status = actions.add_parser("status", help="pacotes instalados e integridade")
@@ -91,7 +94,12 @@ def run_mt_models(args: argparse.Namespace, config: AppConfig) -> int:
     keys: list[str] = list(args.package or [])
     for pair in args.pair or []:
         source, _, target = pair.partition(":")
-        keys.extend(p.key for p in pk.packages_for_pair(source, target))
+        keys.extend(
+            p.key
+            for p in pk.packages_for_pair(
+                source, target, allow_unverified=args.accept_unverified_license
+            )
+        )
     if not keys:
         keys = ["en_pb"]
     keys = list(dict.fromkeys(keys))
@@ -143,6 +151,7 @@ def build_translate_parser() -> argparse.ArgumentParser:
         "--dry-run", action="store_true", help="só validar; não carrega modelos nem grava"
     )
     _translation_options(parser)
+    _license_flag(parser)
     _common(parser)
     return parser
 
@@ -177,6 +186,7 @@ def run_translate(args: argparse.Namespace, config: AppConfig) -> int:
         glossaries=glossaries,
         overwrite=args.overwrite,
         config=config,
+        accept_unverified_license=args.accept_unverified_license,
     )
     summary = data["summary"]
     emit(
@@ -228,7 +238,19 @@ def build_project_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _license_flag(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--accept-unverified-license",
+        action="store_true",
+        help=(
+            "usar pacotes de tradução sem licença declarada já instalados (decisão do "
+            "proprietário; NÃO é prova de autorização jurídica). Padrão: bloqueados"
+        ),
+    )
+
+
 def _project_selection(parser: argparse.ArgumentParser) -> None:
+    _license_flag(parser)
     parser.add_argument("--chapters", action="append", metavar="PADRÃO", help="ex.: 'Cap-0*'")
     parser.add_argument("--pages", action="append", metavar="PADRÃO", help="ex.: 'Cap-01/00*'")
     parser.add_argument("--force", action="append", metavar="PADRÃO", help="refazer páginas")
@@ -298,6 +320,7 @@ def run_project_cmd(args: argparse.Namespace, config: AppConfig) -> int:
         "reading_direction": args.reading_order,
         "global_glossary": args.glossary,
         "work_glossary": args.work_glossary,
+        "accept_unverified_license": True if args.accept_unverified_license else None,
     }
     if args.action == "resume":
         manifest = pj.load_manifest(args.project)
@@ -396,19 +419,31 @@ def build_review_parser() -> argparse.ArgumentParser:
 
 def _find_unit(project: Path, unit_id: str) -> dict[str, Any]:
     from mcp_translate_img.errors import TranslationInputError
+
+    page_id = unit_id.split("/")[0]
+    for unit in _page_units(project, page_id):
+        if unit["id"] == unit_id:
+            return dict(unit)
+    raise TranslationInputError(f"unidade {unit_id!r} não encontrada na página {page_id}")
+
+
+def _page_units(project: Path, page_id: str) -> list[dict[str, Any]]:
+    """Unidades atuais de uma página (tradução verificada pelo SHA-256 do manifesto)."""
+    from mcp_translate_img.errors import TranslationInputError
     from mcp_translate_img.translation import project as pj
 
     manifest = pj.load_manifest(project) or {}
-    page_id = unit_id.split("/")[0]
     entry = (manifest.get("pages") or {}).get(page_id)
     if entry is None:
         raise TranslationInputError(f"página {page_id!r} não existe no projeto")
-    path = project / f"pages/{entry['path']}.translation.json"
-    data = json.loads(path.read_text(encoding="utf-8"))
-    for unit in data["units"]:
-        if unit["id"] == unit_id:
-            return dict(unit)
-    raise TranslationInputError(f"unidade {unit_id!r} não encontrada em {entry['path']}")
+    path = pj.page_file(project, entry, ".translation.json")
+    data = None if path is None else pj._verified_translation(path, entry, page_id, entry["path"])
+    if data is None:
+        raise TranslationInputError(
+            f"tradução da página {page_id!r} ausente ou não confere com o manifesto; "
+            "execute 'project resume' antes de revisar"
+        )
+    return [u for u in data["units"] if isinstance(u, dict)]
 
 
 _REVIEW_COLUMNS = (
@@ -432,8 +467,8 @@ def run_review(args: argparse.Namespace, config: AppConfig) -> int:
         for entry in (manifest.get("pages") or {}).values():
             if args.page and entry["path"] != args.page:
                 continue
-            path = project / f"pages/{entry['path']}.translation.json"
-            if not path.is_file():
+            path = pj.page_file(project, entry, ".translation.json")
+            if path is None or not path.is_file() or path.is_symlink():
                 continue
             for unit in json.loads(path.read_text(encoding="utf-8"))["units"]:
                 if args.needs_review and not unit["needs_review"]:
@@ -447,19 +482,27 @@ def run_review(args: argparse.Namespace, config: AppConfig) -> int:
         emit(rows, args.json, "\n".join(lines) or "nenhuma unidade")
         return 0
 
-    from mcp_translate_img.safe_output import OutputLock
+    from mcp_translate_img.safe_output import OutputLock, require_real_dir
 
-    with OutputLock(project):
+    require_real_dir(project, "projeto")
+    # Leitura e gravação do review.json sob a trava: nenhuma atualização concorrente se perde.
+    with OutputLock(project, timeout=pj.LOCK_WAIT_SECONDS):
         review = load_review(project / REVIEW_FILE)
         if args.action in ("merge", "split", "order"):
+            from mcp_translate_img.translation.review import check_structure_command
+
+            page_units = _page_units(project, args.page_id)
+            groups = [args.group] if args.action == "split" else list(args.groups)
+            parts = [p.split(",") for p in args.part] if args.action == "split" else []
+            basis = check_structure_command(page_units, args.action, groups, parts)
             page = review.pages.setdefault(args.page_id, {})
             if args.action == "merge":
                 page.setdefault("merge", []).append(list(args.groups))
             elif args.action == "split":
-                parts = [p.split(",") for p in args.part]
                 page.setdefault("split", {})[args.group] = parts
             else:
                 page["order"] = list(args.groups)
+            page.setdefault("basis", {}).update(basis)
             message = f"página {args.page_id}: {args.action} registrado"
         else:
             unit = _find_unit(project, args.unit)

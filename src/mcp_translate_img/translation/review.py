@@ -21,7 +21,8 @@ Formato (``mcp-translate-img/review`` v1)::
         "<page_id>": {
           "merge": [["g001", "g002"]],            unir grupos do mesmo balão
           "split": {"g003": [["r004"], ["r005"]]}, dividir um grupo por regiões
-          "order": ["g002", "g001"]                nova ordem de leitura
+          "order": ["g002", "g001"],               nova ordem de leitura
+          "basis": {"g001": "<16 hex>"}            impressão digital dos grupos
         }
       }
     }
@@ -30,11 +31,20 @@ Segurança das correções: cada correção guarda ``expected_source`` (o texto 
 da unidade no momento da revisão). Se a página for reanalisada e o texto mudar,
 a correção **não** é aplicada às cegas: fica preservada no arquivo, a unidade é
 marcada para revisão e o relatório lista a correção como órfã.
+
+O mesmo vale para as correções estruturais: ``basis`` guarda a impressão
+digital (regiões, retângulos e texto OCR) de cada grupo citado no momento da
+correção. Correção inválida ou obsoleta não é aplicada nem apagada: aparece em
+``structure_issues`` da página e as unidades afetadas ficam em revisão.
+Na divisão, cada parte recebe o retângulo, os polígonos e o texto OCR das suas
+próprias regiões.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -43,7 +53,7 @@ from typing import Any
 from mcp_translate_img.errors import TranslationInputError
 from mcp_translate_img.models import normalize_language_tag
 from mcp_translate_img.safe_output import atomic_replace_file, path_kind
-from mcp_translate_img.translation.analysis_input import SourceUnit
+from mcp_translate_img.translation.analysis_input import SourceUnit, union_bbox
 from mcp_translate_img.translation.engine import UnitOverride
 
 REVIEW_SCHEMA = "mcp-translate-img/review"
@@ -76,8 +86,6 @@ class ReviewFile:
 
     def page_digest(self, page_id: str) -> str:
         """Correções de uma página, canonizadas: entram na validade da tradução."""
-        import hashlib
-
         payload = {
             "units": {k: v for k, v in sorted(self.units.items()) if k.startswith(page_id + "/")},
             "page": self.pages.get(page_id, {}),
@@ -112,8 +120,8 @@ def _check_unit(key: str, raw: Any) -> dict[str, Any]:
 
 def _check_page(key: str, raw: Any) -> dict[str, Any]:
     where = f"review.json pages[{key!r}]"
-    if not isinstance(raw, dict) or set(raw) - {"merge", "split", "order"}:
-        raise TranslationInputError(f"{where}: use apenas merge, split e order")
+    if not isinstance(raw, dict) or set(raw) - {"merge", "split", "order", "basis"}:
+        raise TranslationInputError(f"{where}: use apenas merge, split, order e basis")
 
     def str_list(value: Any, name: str) -> list[str]:
         if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
@@ -133,6 +141,12 @@ def _check_page(key: str, raw: Any) -> dict[str, Any]:
             str_list(part, f"split[{gid!r}]")
     if "order" in raw:
         str_list(raw["order"], "order")
+    basis = raw.get("basis", {})
+    if not isinstance(basis, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) and re.fullmatch(r"[0-9a-f]{16}", v)
+        for k, v in basis.items()
+    ):
+        raise TranslationInputError(f"{where}.basis: grupo → impressão digital (16 hex)")
     return dict(raw)
 
 
@@ -174,59 +188,265 @@ def save_review(path: Path, review: ReviewFile) -> None:
 
 # ------------------------------------------------------------ aplicação às unidades
 
+STRUCTURE_ISSUE_KINDS = (
+    "unknown_group",  # grupo inexistente (ou já consumido por outra correção)
+    "unknown_region",  # região que não pertence ao grupo
+    "duplicate_region",  # região repetida nas partes de uma divisão
+    "missing_region",  # divisão que não cobre todas as regiões do grupo
+    "empty_part",  # parte sem regiões
+    "invalid_merge",  # união com grupo repetido ou já unido em outra união
+    "duplicate_order",  # grupo repetido na ordem de leitura
+    "stale",  # a geometria/texto do grupo mudou desde a correção (reanálise)
+    "no_geometry",  # regiões sem geometria: impossível dividir com segurança
+    "invalid_geometry",  # retângulo fora da página ou vazio
+)
 
-def apply_structure(units: Sequence[SourceUnit], page: Mapping[str, Any]) -> list[SourceUnit]:
+
+@dataclass(frozen=True, slots=True)
+class StructureIssue:
+    """Correção estrutural **não aplicada** (preservada em ``review.json``)."""
+
+    operation: str  # merge | split | order | geometry
+    kind: str
+    detail: str
+    groups: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "operation": self.operation,
+            "kind": self.kind,
+            "detail": self.detail,
+            "groups": list(self.groups),
+        }
+
+    def __str__(self) -> str:
+        return f"{self.operation}: {self.detail}"
+
+
+@dataclass(frozen=True, slots=True)
+class StructureResult:
+    units: list[SourceUnit]
+    issues: tuple[StructureIssue, ...] = ()
+    #: Motivos de revisão por ``group_id`` resultante (unidades afetadas por correções
+    #: inválidas ou com geometria inválida).
+    flags: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    #: Unidades com geometria inválida: nunca prontas para renderização.
+    invalid_geometry: frozenset[str] = frozenset()
+
+
+def fingerprint(region_ids: Sequence[str], boxes: Sequence[Mapping[str, int]], text: str) -> str:
+    """Impressão digital de um grupo: regiões, retângulos e texto OCR.
+
+    Gravada junto da correção estrutural (``basis``); se a reanálise mudar
+    qualquer um deles, a correção é considerada obsoleta e não é aplicada.
+    """
+    payload = [list(region_ids), [dict(sorted(b.items())) for b in boxes], text.strip()]
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:16]
+
+
+def unit_fingerprint(unit: SourceUnit) -> str | None:
+    if not unit.regions:
+        return None
+    return fingerprint(unit.region_ids, [r.bbox for r in unit.regions], unit.text)
+
+
+def dict_fingerprint(unit: Mapping[str, Any]) -> str | None:
+    """Mesma impressão digital, a partir de uma unidade de ``translation.json``."""
+    regions = unit.get("regions")
+    if not isinstance(regions, list) or not regions:
+        return None
+    return fingerprint(
+        [str(r.get("id")) for r in regions],
+        [r.get("bbox") or {} for r in regions],
+        str(unit.get("source_text") or ""),
+    )
+
+
+def geometry_problems(unit: SourceUnit, width: int, height: int) -> list[str]:
+    """Problemas de geometria que impedem a renderização da unidade."""
+    problems: list[str] = []
+    boxes = [("unidade", unit.bbox)] + [(f"região {r.id}", r.bbox) for r in unit.regions]
+    for label, b in boxes:
+        if (
+            b.get("width", 0) < 1
+            or b.get("height", 0) < 1
+            or b.get("x", -1) < 0
+            or b.get("y", -1) < 0
+            or b["x"] + b["width"] > width
+            or b["y"] + b["height"] > height
+        ):
+            problems.append(f"{label}: retângulo inválido {b}")
+    if unit.regions:
+        if tuple(r.id for r in unit.regions) != unit.region_ids:
+            problems.append("regiões e geometria divergentes")
+        elif union_bbox([r.bbox for r in unit.regions]) != unit.bbox:
+            problems.append("retângulo da unidade não corresponde às suas regiões")
+    elif not unit.region_ids:
+        problems.append("unidade sem regiões")
+    return problems
+
+
+def apply_structure(
+    units: Sequence[SourceUnit],
+    page: Mapping[str, Any],
+    *,
+    page_size: tuple[int, int] | None = None,
+) -> StructureResult:
     """Aplica uniões, divisões e nova ordem de leitura aos grupos de uma página.
 
-    Referências a grupos/regiões inexistentes são ignoradas (e a página deve ser
-    revista): a estrutura antiga pode não corresponder a uma reanálise nova.
+    Correções que não se aplicam com segurança (grupo ou região inexistente,
+    região repetida, parte vazia, ordem com repetição, geometria mudada desde a
+    correção) **não** são aplicadas, mas também não são descartadas: ficam no
+    ``review.json``, aparecem em ``issues`` e as unidades afetadas ficam marcadas
+    para revisão. Cada parte de uma divisão recebe o retângulo, os polígonos e o
+    texto OCR das **suas** regiões.
     """
-    by_id = {u.group_id: u for u in units}
-    result: dict[str, SourceUnit] = dict(by_id)
-    for group in page.get("merge", []):
-        members = [by_id[g] for g in group if g in result and g in by_id]
-        if len(members) != len(group):
+    issues: list[StructureIssue] = []
+    flags: dict[str, list[str]] = {}
+    result: dict[str, SourceUnit] = {u.group_id: u for u in units}
+    # Chave de ordenação estável: (ordem de leitura, posição original, subíndice).
+    sort_key: dict[str, tuple[int, int, int]] = {
+        u.group_id: (u.reading_order, i, 0) for i, u in enumerate(units)
+    }
+    basis: Mapping[str, Any] = page.get("basis") or {}
+
+    def flag(gids: Sequence[str], reason: str) -> None:
+        for gid in gids:
+            if gid in result:
+                flags.setdefault(gid, []).append(reason)
+
+    def problem(operation: str, kind: str, detail: str, gids: Sequence[str]) -> None:
+        issue = StructureIssue(operation, kind, detail, tuple(gids))
+        issues.append(issue)
+        flag(gids, f"correção estrutural não aplicada ({issue})")
+
+    def stale(gids: Sequence[str]) -> list[str]:
+        return [
+            g
+            for g in gids
+            if g in result and g in basis and unit_fingerprint(result[g]) != basis[g]
+        ]
+
+    merged_already: set[str] = set()
+    for raw_group in page.get("merge", []):
+        group = list(raw_group)
+        label = "+".join(group)
+        if len(set(group)) != len(group) or merged_already & set(group):
+            problem("merge", "invalid_merge", f"{label}: grupo repetido ou já unido", group)
             continue
+        missing = [g for g in group if g not in result]
+        if missing:
+            problem("merge", "unknown_group", f"{label}: inexistentes {missing}", group)
+            continue
+        old = stale(group)
+        if old:
+            problem("merge", "stale", f"{label}: grupos mudaram desde a correção {old}", group)
+            continue
+        members = [result[g] for g in group]
+        if label in result:
+            problem("merge", "invalid_merge", f"{label}: identificador já existe", group)
+            continue
+        regions = tuple(r for m in members for r in m.regions)
+        boxes = [r.bbox for r in regions] if regions else [m.bbox for m in members]
         first = members[0]
-        xs = [m.bbox["x"] for m in members]
-        ys = [m.bbox["y"] for m in members]
-        x2 = [m.bbox["x"] + m.bbox["width"] for m in members]
-        y2 = [m.bbox["y"] + m.bbox["height"] for m in members]
-        merged_id = "+".join(group)
         merged = replace(
             first,
-            id=f"{first.page_id}/{merged_id}",
-            group_id=merged_id,
+            id=f"{first.page_id}/{label}",
+            group_id=label,
             region_ids=tuple(r for m in members for r in m.region_ids),
-            bbox={"x": min(xs), "y": min(ys), "width": max(x2) - min(xs),
-                  "height": max(y2) - min(ys)},
-            text=" ".join(m.text for m in members),
+            regions=regions,
+            bbox=union_bbox(boxes),
+            text=" ".join(m.text for m in members if m.text),
             reading_order=min(m.reading_order for m in members),
-        )  # fmt: skip
+            region_types=tuple(sorted({t for m in members for t in m.region_types})),
+            emotions=tuple(sorted({e for m in members for e in m.emotions})),
+            source_group_ids=tuple(g for m in members for g in m.source_group_ids or (m.group_id,)),
+        )
+        sort_key[label] = min(sort_key[g] for g in group)
         for g in group:
-            result.pop(g, None)
-        result[merged_id] = merged
-    for gid, parts in page.get("split", {}).items():
+            result.pop(g)
+            merged_already.add(g)
+        result[label] = merged
+
+    split = page.get("split", {})
+    for gid in sorted(split):
+        parts = [list(p) for p in split[gid]]
         unit = result.get(gid)
-        if unit is None or sorted(r for p in parts for r in p) != sorted(unit.region_ids):
+        if unit is None:
+            problem("split", "unknown_group", f"{gid}: grupo inexistente", [gid])
             continue
+        flat = [r for p in parts for r in p]
+        problems: list[tuple[str, str]] = []
+        if any(not p for p in parts):
+            problems.append(("empty_part", f"{gid}: parte vazia"))
+        repeated = sorted({r for r in flat if flat.count(r) > 1})
+        if repeated:
+            problems.append(("duplicate_region", f"{gid}: regiões repetidas {repeated}"))
+        unknown = sorted(set(flat) - set(unit.region_ids))
+        if unknown:
+            problems.append(("unknown_region", f"{gid}: regiões fora do grupo {unknown}"))
+        absent = sorted(set(unit.region_ids) - set(flat))
+        if absent:
+            problems.append(("missing_region", f"{gid}: regiões não atribuídas {absent}"))
+        if not problems and stale([gid]):
+            problems.append(("stale", f"{gid}: o grupo mudou desde a correção"))
+        if not problems and len(unit.regions) != len(unit.region_ids):
+            problems.append(("no_geometry", f"{gid}: regiões sem geometria"))
+        if problems:
+            for kind, detail in problems:
+                problem("split", kind, detail, [gid])
+            continue
+        refs = {r.id: r for r in unit.regions}
+        position = {r: i for i, r in enumerate(unit.region_ids)}
+        base_key = sort_key.pop(gid)
         result.pop(gid)
         for index, part in enumerate(parts, start=1):
+            ordered = sorted(part, key=lambda r: position[r])
+            part_regions = tuple(refs[r] for r in ordered)
             part_id = f"{gid}.{index}"
             result[part_id] = replace(
                 unit,
                 id=f"{unit.page_id}/{part_id}",
                 group_id=part_id,
-                region_ids=tuple(part),
-                text="",  # o texto de cada parte precisa ser informado na revisão
+                region_ids=tuple(ordered),
+                regions=part_regions,
+                bbox=union_bbox([r.bbox for r in part_regions]),
+                text=" ".join(r.text for r in part_regions if r.text),
                 reading_order=unit.reading_order,
             )
-    ordered = sorted(result.values(), key=lambda u: (u.reading_order, u.group_id))
-    order = [g for g in page.get("order", []) if g in result]
+            sort_key[part_id] = (base_key[0], base_key[1], index)
+
+    ordered_units = sorted(result.values(), key=lambda u: (sort_key[u.group_id], u.group_id))
+    order = list(page.get("order", []))
     if order:
-        rest = [u for u in ordered if u.group_id not in order]
-        ordered = [result[g] for g in order] + rest
-    return [replace(u, reading_order=i) for i, u in enumerate(ordered)]
+        repeated = sorted({g for g in order if order.count(g) > 1})
+        unknown = [g for g in order if g not in result]
+        if repeated:
+            problem("order", "duplicate_order", f"grupos repetidos {repeated}", order)
+        elif unknown:
+            problem("order", "unknown_group", f"grupos inexistentes {unknown}", order)
+        else:
+            rest = [u for u in ordered_units if u.group_id not in order]
+            ordered_units = [result[g] for g in order] + rest
+
+    final = [replace(u, reading_order=i) for i, u in enumerate(ordered_units)]
+    invalid: set[str] = set()
+    if page_size is not None:
+        for unit in final:
+            bad = geometry_problems(unit, *page_size)
+            if bad:
+                invalid.add(unit.group_id)
+                issues.append(
+                    StructureIssue("geometry", "invalid_geometry", "; ".join(bad), (unit.group_id,))
+                )
+                flags.setdefault(unit.group_id, []).append("geometria inválida: " + "; ".join(bad))
+    return StructureResult(
+        final,
+        tuple(issues),
+        {k: tuple(dict.fromkeys(v)) for k, v in flags.items()},
+        frozenset(invalid),
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -268,3 +488,46 @@ def overrides_for(units: Sequence[SourceUnit], review: ReviewFile) -> AppliedRev
             retranslate=bool(raw.get("retranslate")),
         )
     return AppliedReview(overrides, tuple(sorted(orphans)), tuple(sorted(retranslate)))
+
+
+def check_structure_command(
+    units: Sequence[Mapping[str, Any]],
+    action: str,
+    groups: Sequence[str],
+    parts: Sequence[Sequence[str]] = (),
+) -> dict[str, str]:
+    """Valida uma nova correção estrutural contra as unidades atuais da página.
+
+    Devolve a ``basis`` (impressão digital dos grupos citados) a gravar junto da
+    correção. Recusa (``TranslationInputError``) grupos ou regiões inexistentes,
+    repetições, partes vazias e divisões que não cobrem todas as regiões.
+    """
+    by_id = {str(u.get("group_id")): u for u in units}
+    repeated = sorted({g for g in groups if list(groups).count(g) > 1})
+    if repeated:
+        raise TranslationInputError(f"{action}: grupos repetidos {repeated}")
+    unknown = [g for g in groups if g not in by_id]
+    if unknown:
+        raise TranslationInputError(
+            f"{action}: grupos inexistentes {unknown} (atuais: {sorted(by_id)})"
+        )
+    if action == "merge" and len(groups) < 2:
+        raise TranslationInputError("merge: informe 2 ou mais grupos")
+    if action == "split":
+        if len(parts) < 2 or any(not p or any(not r for r in p) for p in parts):
+            raise TranslationInputError("split: informe 2 ou mais partes, sem partes vazias")
+        unit = by_id[groups[0]]
+        regions = [str(r) for r in unit.get("region_ids") or []]
+        flat = [r for p in parts for r in p]
+        if sorted(flat) != sorted(regions) or len(set(flat)) != len(flat):
+            raise TranslationInputError(
+                f"split: as partes devem conter cada região do grupo exatamente uma vez "
+                f"(regiões: {regions})"
+            )
+    basis: dict[str, str] = {}
+    if action in ("merge", "split"):
+        for gid in groups:
+            mark = dict_fingerprint(by_id[gid])
+            if mark is not None:
+                basis[gid] = mark
+    return basis
