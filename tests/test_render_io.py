@@ -1,0 +1,395 @@
+"""Fase 4: render.json, CLI, revisão visual, projetos, retomada e exportação.
+
+OCR e tradução são **simulados** aqui (motor OCR falso e provedor de dicionário)
+para isolar a renderização; o pipeline real está em ``test_render_real.py``.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+import zipfile
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from mcp_translate_img.errors import AnalysisOutputExistsError, OutputLockedError, OutputSafetyError
+from mcp_translate_img.models import BoundingBox, TextRegion
+from mcp_translate_img.render import project as rp
+from mcp_translate_img.render.api import make_options, output_names, render_image, validate_render
+from mcp_translate_img.render.raster import load_raster
+from mcp_translate_img.safe_output import OutputLock
+from mcp_translate_img.translation import project as pj
+from tests.render_synthetic import NAH, Bubble, make_page, png_bytes, translation_doc
+from tests.test_analysis import FakeDetector, FakeEngine
+from tests.test_cli import run_cli
+from tests.test_safe_output import snapshot
+
+V9 = make_options(profile="pt-BR-v9")
+
+
+# ------------------------------------------------------------------ imagem avulsa
+
+
+def _single(tmp_path: Path, bubbles: Sequence[Bubble] = (NAH,)) -> tuple[Path, Path]:
+    image, units = make_page((800, 600), bubbles)
+    src = tmp_path / "in" / "page.png"
+    src.parent.mkdir(parents=True)
+    src.write_bytes(png_bytes(image))
+    doc = translation_doc(image, units, path="page.png")
+    tr = tmp_path / "translation.json"
+    tr.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    return src, tr
+
+
+def test_render_image_outputs_and_preserves_original(tmp_path: Path) -> None:
+    src, tr = _single(tmp_path)
+    before = snapshot(src.parent)
+    out = tmp_path / "out"
+    options = make_options(profile="pt-BR-v9", layers=["masks", "compare"])
+    report = render_image(src, tr, out, options=options)
+    assert snapshot(src.parent) == before, "original intacto"
+    assert [p["state"] for p in report.pages] == ["rendered"]
+    final = out / "page.png"
+    doc = json.loads((out / "page.render.json").read_text(encoding="utf-8"))
+    assert doc["schema"] == "mcp-translate-img/render" and doc["schema_version"] == "1.0"
+    assert doc["check"]["changed_outside_authorized"] == 0
+    assert doc["units"][0]["text"] == "não, eu ganharia."
+    assert doc["output"]["file"] == "page.png"
+    text = json.dumps(doc, ensure_ascii=False)
+    assert str(tmp_path) not in text and str(tmp_path).replace("\\", "/") not in text
+    for layer in ("masks", "compare"):
+        assert (out / f"layers/page.{layer}.png").is_file()
+    original, rendered = load_raster(src), load_raster(final)
+    assert rendered.pixels.shape == original.pixels.shape
+    assert validate_render(out / "page.render.json")["ok"]
+    # Arquivo final adulterado é detectado.
+    Image.new("RGB", (800, 600), "red").save(final)
+    check = validate_render(out / "page.render.json")
+    assert not check["ok"] and "alterada" in check["problems"][0]
+    with pytest.raises(AnalysisOutputExistsError):
+        render_image(src, tr, out, options=V9)
+    render_image(src, tr, out, options=V9, overwrite=True)
+    assert validate_render(out / "page.render.json")["ok"]
+
+
+def test_render_dry_run_writes_nothing(tmp_path: Path) -> None:
+    src, tr = _single(tmp_path)
+    out = tmp_path / "out"
+    report = render_image(src, tr, out, options=V9, dry_run=True)
+    assert report.plan[0]["output"] == "page.png" and not out.exists()
+
+
+def test_image_modified_after_analysis_is_not_rendered(tmp_path: Path) -> None:
+    src, tr = _single(tmp_path)
+    img = Image.open(src).convert("RGB")
+    img.putpixel((0, 0), (1, 2, 3))
+    img.save(src)
+    report = render_image(src, tr, tmp_path / "out", options=V9)
+    assert report.pages == [] and report.unmatched_images == ["page.png"]
+    assert report.missing_pages == ["page.png"]
+    assert not (tmp_path / "out" / "page.png").exists()
+
+
+def test_output_names_avoid_collisions() -> None:
+    names = output_names(["a/1.jpg", "a/1.png", "a/2.webp", "b/1.jpg"])
+    assert names == {"a/1.jpg": "a/1.jpg.png", "a/1.png": "a/1.png.png", "a/2.webp": "a/2.png",
+                     "b/1.jpg": "b/1.png"}  # fmt: skip
+
+
+def test_render_cli_and_validate(tmp_path: Path) -> None:
+    src, tr = _single(tmp_path)
+    out = tmp_path / "out"
+    dry = run_cli("render", str(src), "--translation", str(tr), "--output", str(out),
+                  "--dry-run", "--json")  # fmt: skip
+    assert dry.returncode == 0 and not out.exists()
+    res = run_cli("render", str(src), "--translation", str(tr), "--output", str(out),
+                  "--profile", "pt-BR-v9", "--layers", "all", "--json")  # fmt: skip
+    assert res.returncode == 0, res.stderr
+    data = json.loads(res.stdout)
+    assert data["states"] == {"rendered": 1}
+    ok = run_cli("render", "--validate", str(out / "page.render.json"))
+    assert ok.returncode == 0 and "válido" in ok.stdout
+    again = run_cli("render", str(src), "--translation", str(tr), "--output", str(out))
+    assert again.returncode != 0, "não sobrescreve sem --overwrite"
+
+
+# ------------------------------------------------------------------ projeto
+
+
+class DictProvider:
+    """Tradutor determinístico (não é mock: devolve traduções fixas de teste)."""
+
+    name = "dict"
+    is_remote = False
+    is_mock = False
+
+    def __init__(self, table: dict[str, str]) -> None:
+        self.table = table
+
+    def route(self, source: str, target: str) -> list[str]:
+        return [source, target]
+
+    def translate_texts(self, texts: Sequence[str], source: str, target: str) -> list[str]:
+        return [self.table.get(t, f"tradução: {t.lower()}") for t in texts]
+
+    def describe(self) -> dict[str, Any]:
+        return {"name": self.name, "version": json.dumps(self.table, sort_keys=True), "models": []}
+
+    def describe_route(self, source: str, target: str) -> list[dict[str, Any]]:
+        return [{"key": "dict", "version": json.dumps(self.table, sort_keys=True)}]
+
+
+def _regions(units: list[dict[str, Any]]) -> list[TextRegion]:
+    out = []
+    for u in units:
+        for r in u["regions"]:
+            b = r["bbox"]
+            out.append(TextRegion(id=r["id"], bbox=BoundingBox(b["x"], b["y"], b["width"],
+                                                               b["height"]),
+                                  polygon=tuple(tuple(p) for p in r["polygon"]),  # type: ignore[misc]
+                                  text=r["text"], confidence=0.97))  # fmt: skip
+    return out
+
+
+def make_work(root: Path, chapters: int, pages: int, *, base: int = 600) -> FakeEngine:
+    """Obra sintética: cada página tem tamanho único (o OCR falso usa o tamanho)."""
+    by_size: dict[tuple[int, int], list[TextRegion]] = {}
+    n = 0
+    for c in range(1, chapters + 1):
+        folder = root / f"Capítulo {c:03d}"
+        folder.mkdir(parents=True)
+        for p in range(1, pages + 1):
+            n += 1
+            size = (base + n, 400)
+            text = f"PAGE {n} OK"
+            image, units = make_page(size, [Bubble([text], (size[0] // 2, 200), "",
+                                                   size=(300, 140), font_size=24)])  # fmt: skip
+            image.save(folder / f"{p:03d}.png")
+            by_size[size] = _regions(units)
+    return FakeEngine(by_size)
+
+
+def run_translation(work: Path, out: Path, engine: FakeEngine) -> pj.ProjectReport:
+    opts = pj.ProjectOptions(target_language="pt-BR", source_language="en", style_id="pt-BR-v9")
+    return pj.run_project(work, out, opts, engine=engine, detector=FakeDetector(),
+                          provider=DictProvider({}))  # fmt: skip
+
+
+@pytest.fixture
+def translated(tmp_path: Path) -> tuple[Path, Path, FakeEngine]:
+    work, out = tmp_path / "Obra", tmp_path / "Obra-PTBR"
+    engine = make_work(work, 2, 2)
+    run_translation(work, out, engine)
+    return work, out, engine
+
+
+def test_project_render_resume_and_integrity(translated: tuple[Path, Path, FakeEngine]) -> None:
+    work, out, _engine = translated
+    before = snapshot(work)
+    report = rp.render_project(out, options=V9)
+    assert snapshot(work) == before, "originais intactos"
+    assert len(report.rendered) == 4 and not report.failed and report.states == {"rendered": 4}
+    pngs = sorted(p.relative_to(out / "chapters").as_posix()
+                  for p in (out / "chapters").rglob("*.png"))  # fmt: skip
+    assert pngs == ["Capítulo 001/001.png", "Capítulo 001/002.png", "Capítulo 002/001.png",
+                    "Capítulo 002/002.png"]  # fmt: skip
+    manifest = json.loads((out / "project.json").read_text(encoding="utf-8"))
+    entry = next(e for e in manifest["pages"].values() if e["path"] == "Capítulo 001/001.png")
+    assert entry["render"]["state"] == "rendered" and entry["state"] in ("translated",)
+    doc = json.loads((out / "pages/Capítulo 001/001.png.render.json").read_text("utf-8"))
+    assert doc["units"][0]["text"] == "tradução: page 1 ok"
+    # Retomada: nada muda → tudo reaproveitado.
+    again = rp.render_project(out, options=V9)
+    assert len(again.reused) == 4 and not again.rendered
+    # Saída adulterada → só aquela página é refeita.
+    target = out / "chapters/Capítulo 002/001.png"
+    Image.new("RGB", (100, 100)).save(target)
+    third = rp.render_project(out, options=V9)
+    assert third.rendered == ["Capítulo 002/001.png"] and len(third.reused) == 3
+    assert rp.render_status(out, verify=True)["pages"][2]["integrity_ok"]
+    # Perfil diferente → chave muda → tudo refeito.
+    fourth = rp.render_project(out, options=make_options(profile="neutral"))
+    assert len(fourth.rendered) == 4
+
+
+def test_project_render_isolates_failures_and_blocks_changed_images(
+    translated: tuple[Path, Path, FakeEngine], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work, out, _engine = translated
+    rp.render_project(out, options=V9)
+    good = (out / "chapters/Capítulo 001/002.png").read_bytes()
+    # Página modificada depois da análise: bloqueada, resultado anterior preservado.
+    page = work / "Capítulo 001/002.png"
+    img = Image.open(page).convert("RGB")
+    img.putpixel((1, 1), (0, 0, 0))
+    img.save(page)
+    calls: list[str] = []
+    original = rp._render_entry
+
+    def flaky(project: Path, entry: dict[str, Any], *args: Any, **kw: Any) -> str:
+        calls.append(entry["path"])
+        if entry["path"] == "Capítulo 002/001.png":
+            raise RuntimeError("falha simulada")
+        return original(project, entry, *args, **kw)
+
+    monkeypatch.setattr(rp, "_render_entry", flaky)
+    report = rp.render_project(out, options=make_options(profile="neutral"))
+    assert report.blocked == ["Capítulo 001/002.png"]
+    assert report.failed == ["Capítulo 002/001.png"]
+    assert sorted(report.rendered) == ["Capítulo 001/001.png", "Capítulo 002/002.png"]
+    assert (out / "chapters/Capítulo 001/002.png").read_bytes() == good
+    manifest = json.loads((out / "project.json").read_text(encoding="utf-8"))
+    states = {e["path"]: e["render"]["state"] for e in manifest["pages"].values()}
+    assert states["Capítulo 001/002.png"] == "blocked"
+    assert states["Capítulo 002/001.png"] == "rendered", "falha não apaga o resultado anterior"
+
+
+def test_project_render_respects_lock(translated: tuple[Path, Path, FakeEngine]) -> None:
+    _work, out, _engine = translated
+    original = pj.LOCK_WAIT_SECONDS
+    pj.LOCK_WAIT_SECONDS = 0.2
+    try:
+        with OutputLock(out), pytest.raises(OutputLockedError):
+            rp.render_project(out, options=V9)
+    finally:
+        pj.LOCK_WAIT_SECONDS = original
+    assert not (out / "chapters").exists()
+
+
+def test_visual_review_cli_persists_and_versions(
+    translated: tuple[Path, Path, FakeEngine],
+) -> None:
+    _work, out, _engine = translated
+    rp.render_project(out, options=V9)
+    manifest = json.loads((out / "project.json").read_text(encoding="utf-8"))
+    pid = next(k for k, e in manifest["pages"].items() if e["path"] == "Capítulo 001/001.png")
+    unit = f"{pid}/g001"
+    res = run_cli("visual", "set", str(out), unit, "--font-size", "16", "--color", "#204080")
+    assert res.returncode == 0, res.stderr
+    res = run_cli("visual", "set", str(out), unit, "--mark", "approved")
+    assert "v2" in res.stdout
+    review = json.loads((out / "visual-review.json").read_text(encoding="utf-8"))
+    entry = review["pages"][pid]["units"][unit]
+    assert entry["version"] == 2 and entry["font_size"] == 16 and len(entry["history"]) == 1
+    report = rp.render_project(out, options=V9)
+    assert report.rendered == ["Capítulo 001/001.png"], "só a página corrigida é refeita"
+    doc = json.loads((out / "pages/Capítulo 001/001.png.render.json").read_text("utf-8"))
+    unit_doc = doc["units"][0]
+    assert unit_doc["layout"]["size"] == 16 and unit_doc["colors"]["fill"] == "#204080"
+    listing = run_cli("visual", "list", str(out), "--json")
+    assert json.loads(listing.stdout)[0]["unit"] == unit
+    bad = run_cli("visual", "set", str(out), unit, "--color", "vermelho")
+    assert bad.returncode != 0
+
+
+def test_new_translation_keeps_visual_review_but_flags_it(
+    translated: tuple[Path, Path, FakeEngine],
+) -> None:
+    work, out, engine = translated
+    manifest = json.loads((out / "project.json").read_text(encoding="utf-8"))
+    pid = next(k for k, e in manifest["pages"].items() if e["path"] == "Capítulo 001/001.png")
+    unit = f"{pid}/g001"
+    assert run_cli("visual", "set", str(out), unit, "--font-size", "15").returncode == 0
+    # Nova tradução (outro provedor) → a correção visual fica obsoleta, mas não é apagada.
+    opts = pj.ProjectOptions(target_language="pt-BR", source_language="en", style_id="pt-BR-v9")
+    pj.run_project(work, out, opts, engine=engine, detector=FakeDetector(),
+                   provider=DictProvider({"PAGE 1 OK": "página um ok"}))  # fmt: skip
+    rp.render_project(out, options=V9)
+    doc = json.loads((out / "pages/Capítulo 001/001.png.render.json").read_text("utf-8"))
+    assert doc["units"][0]["state"] == "preserved"
+    assert "stale_visual_review" in doc["units"][0]["reasons"][0]
+    review = json.loads((out / "visual-review.json").read_text(encoding="utf-8"))
+    assert review["pages"][pid]["units"][unit]["font_size"] == 15
+
+
+def test_export_images_zip_cbz(translated: tuple[Path, Path, FakeEngine], tmp_path: Path) -> None:
+    _work, out, _engine = translated
+    rp.render_project(out, options=V9)
+    dest = tmp_path / "export-imgs"
+    result = rp.export_rendered_project(out, dest, fmt="images")
+    assert result["images"] == 4 and (dest / "Capítulo 001/001.png").is_file()
+    assert (dest / "render-report.md").is_file()
+    with pytest.raises(OutputSafetyError):
+        rp.export_rendered_project(out, dest, fmt="images")
+    with pytest.raises(OutputSafetyError):
+        rp.export_rendered_project(out, out / "exports" / "x", fmt="images")
+    whole = rp.export_rendered_project(out, tmp_path / "obra.zip", fmt="zip")
+    with zipfile.ZipFile(whole["files"][0]) as zf:
+        names = sorted(zf.namelist())
+    assert "Capítulo 002/002.png" in names and "render-report.md" in names
+    assert not any(n.endswith((".json", ".sqlite")) for n in names), "sem dados internos"
+    cbz = rp.export_rendered_project(out, tmp_path / "cbz", fmt="cbz", per_chapter=True)
+    assert sorted(Path(f).name for f in cbz["files"]) == ["Capítulo 001.cbz", "Capítulo 002.cbz"]
+    with zipfile.ZipFile(cbz["files"][0]) as zf:
+        assert zf.namelist() == ["001.png", "002.png"]
+    # Imagem renderizada adulterada → exportação recusada.
+    Image.new("RGB", (10, 10)).save(out / "chapters/Capítulo 001/001.png")
+    with pytest.raises(Exception, match="adulterada"):
+        rp.export_rendered_project(out, tmp_path / "x.zip", fmt="zip")
+
+
+def test_project_cli_render_status_export(
+    translated: tuple[Path, Path, FakeEngine], tmp_path: Path
+) -> None:
+    work, out, _engine = translated
+    dry = run_cli("project", "render", str(out), "--dry-run", "--json")
+    assert dry.returncode == 0 and len(json.loads(dry.stdout)["plan"]) == 4
+    assert not (out / "chapters").exists()
+    res = run_cli("project", "render", str(out), "--input", str(work), "--json")
+    assert res.returncode == 0, res.stderr
+    assert json.loads(res.stdout)["states"] == {"rendered": 4}
+    status = run_cli("project", "render-status", str(out), "--verify", "--json")
+    assert all(r["integrity_ok"] for r in json.loads(status.stdout)["pages"])
+    exp = run_cli("project", "export", str(out), "--format", "cbz", "--to",
+                  str(tmp_path / "obra.cbz"))  # fmt: skip
+    assert exp.returncode == 0 and (tmp_path / "obra.cbz").is_file()
+    legacy = run_cli("project", "export", str(out), "--zip", str(tmp_path / "textos.zip"))
+    assert legacy.returncode == 0, "exportação textual da Fase 3 continua funcionando"
+
+
+def test_hundred_pages_five_chapters(tmp_path: Path) -> None:
+    """Gerenciamento com 100 páginas em 5 capítulos (renderização e retomada)."""
+    work, out = tmp_path / "Obra", tmp_path / "Obra-PTBR"
+    engine = make_work(work, 5, 20, base=300)
+    run_translation(work, out, engine)
+    started = time.perf_counter()
+    report = rp.render_project(out, options=V9)
+    first = time.perf_counter() - started
+    assert len(report.rendered) == 100 and report.states == {"rendered": 100}
+    started = time.perf_counter()
+    again = rp.render_project(out, options=V9)
+    assert len(again.reused) == 100
+    assert time.perf_counter() - started < first, "retomada mais rápida que a renderização"
+    only = rp.render_project(out, options=V9, chapters=["Capítulo 003"], force=["*"])
+    assert len(only.rendered) == 20
+
+
+@pytest.mark.inpaint
+def test_migan_inpainting_real(tmp_path: Path) -> None:
+    from mcp_translate_img.render.inpaint_models import InpaintModelError, load_provider
+
+    try:
+        provider = load_provider("migan", None)
+    except InpaintModelError:
+        pytest.skip("modelo MI-GAN não preparado (translate-img inpaint-models prepare migan)")
+    image, units = make_page((800, 600), [
+        Bubble(["WHAT?"], (300, 200), "o quê?", shape="none", ink=(255, 255, 255), font_size=40),
+    ], art="screentone")  # fmt: skip
+    src = tmp_path / "in" / "page.png"
+    src.parent.mkdir()
+    src.write_bytes(png_bytes(image))
+    tr = tmp_path / "t.json"
+    tr.write_text(json.dumps(translation_doc(image, units, path="page.png")), encoding="utf-8")
+    options = make_options(profile="pt-BR-v9", inpainting=provider)
+    render_image(src, tr, tmp_path / "out", options=options)
+    doc = json.loads((tmp_path / "out/page.render.json").read_text(encoding="utf-8"))
+    assert doc["units"][0]["clean"]["method"] == "ai"
+    assert doc["check"]["changed_outside_authorized"] == 0
+    assert doc["settings"]["inpainting"]["model"] == "migan"
+    final = np.array(Image.open(tmp_path / "out/page.png"))
+    assert final.shape == (600, 800, 3)

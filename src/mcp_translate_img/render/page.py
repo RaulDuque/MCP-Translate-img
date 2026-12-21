@@ -1,0 +1,584 @@
+"""Renderização de uma página: limpeza + composição em camadas (Ordem 004, §16).
+
+Camadas: (1) original → (2) máscara de remoção → (3) fundo reconstruído →
+(4) camada de texto (RGBA transparente) → (5) composição final.
+
+Para cada unidade, na ordem de leitura:
+
+1. identidade e geometria revalidadas (``render.geometry``); unidade inválida
+   fica **bloqueada**;
+2. tradução pendente de revisão, marca manual ou correção visual obsoleta →
+   original preservado;
+3. balão (ou ausência) detectado; a área útil de balões compartilhados é
+   dividida entre as unidades;
+4. composição tipográfica **antes** da limpeza: se não couber (overflow) ou
+   faltar glifo, nada é apagado;
+5. máscaras de tinta e limpeza; fundo sem método seguro → original preservado;
+6. texto desenhado; se sair da área de composição ou cobrir outro texto, a
+   unidade é revertida (pixels originais restaurados).
+
+No fim, a página inteira passa por ``render.validate``: qualquer pixel
+alterado fora das máscaras autorizadas reprova a página e **nada** é gravado.
+"""
+
+from __future__ import annotations
+
+import math
+import time
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from typing import Any
+
+import cv2
+import numpy as np
+from PIL import Image, ImageDraw
+
+from mcp_translate_img.render import bubbles as bubble_mod
+from mcp_translate_img.render.clean import CleanResult, clean_unit, color_channels
+from mcp_translate_img.render.fonts import FontManager
+from mcp_translate_img.render.geometry import GeometryReport, UnitGeom, validate_units
+from mcp_translate_img.render.inpaint import InpaintingProvider
+from mcp_translate_img.render.masks import UnitMasks, build_masks, line_height
+from mcp_translate_img.render.profile import RenderProfile, parse_color
+from mcp_translate_img.render.raster import (
+    Mask,
+    Pixels,
+    Raster,
+    color_distance,
+    dilate,
+    empty_mask,
+    mask_bbox,
+    polygon_mask,
+    unit_text_area,
+)
+from mcp_translate_img.render.review import PageOverrides, UnitVisualOverride, unit_basis
+from mcp_translate_img.render.typeset import LayoutRequest, TextLayout, draw_layout, layout_text
+from mcp_translate_img.render.validate import PageCheck, check_page
+
+UNIT_STATES = ("rendered", "review", "preserved", "blocked", "failed")
+DRAWN = ("rendered", "review")  # "review": desenhado, mas sinalizado
+PAGE_RENDER_STATES = ("rendered", "review", "preserved", "failed")
+
+
+@dataclass
+class RenderOptions:
+    profile: RenderProfile
+    include_unreviewed: bool = False
+    clean_method: str = "auto"
+    inpainting: InpaintingProvider | None = None
+    layers: frozenset[str] = frozenset()
+
+
+@dataclass
+class UnitOutcome:
+    unit_id: str
+    state: str
+    reasons: list[str] = field(default_factory=list)
+    text: str | None = None
+    bubble_id: str | None = None
+    kind: str | None = None
+    masks: UnitMasks | None = None
+    clean: CleanResult | None = None
+    layout: TextLayout | None = None
+    colors: dict[str, Any] = field(default_factory=dict)
+    override_version: int | None = None
+    layer: Image.Image | None = None
+    composition: Mask | None = None
+
+    @property
+    def needs_review(self) -> bool:
+        return self.state in ("review", "blocked", "failed") or (
+            self.state == "preserved" and bool(self.reasons) and self.reasons != ["manual_mark"]
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "unit_id": self.unit_id,
+            "state": self.state,
+            "needs_review": self.needs_review,
+            "reasons": self.reasons,
+            "text": self.text,
+            "bubble_id": self.bubble_id,
+            "kind": self.kind,
+            "masks": self.masks.to_dict() if self.masks else None,
+            "clean": self.clean.to_dict() if self.clean else None,
+            "layout": self.layout.to_dict() if self.layout else None,
+            "colors": self.colors,
+            "visual_review_version": self.override_version,
+        }
+
+
+@dataclass
+class PageRender:
+    final: Pixels
+    clean: Pixels
+    text_layer: Image.Image
+    removal: Mask
+    authorized: Mask
+    outcomes: list[UnitOutcome]
+    bubbles: list[bubble_mod.BubbleResult]
+    geometry: GeometryReport
+    check: PageCheck
+    seconds: float
+    state: str
+    alerts: list[str] = field(default_factory=list)
+
+    @property
+    def summary(self) -> dict[str, int]:
+        counts = dict.fromkeys(UNIT_STATES, 0)
+        for o in self.outcomes:
+            counts[o.state] += 1
+        counts["units"] = len(self.outcomes)
+        counts["needs_review"] = sum(1 for o in self.outcomes if o.needs_review)
+        return counts
+
+
+def unit_text(unit: Mapping[str, Any]) -> str | None:
+    for key in ("final_translation", "styled_translation", "raw_translation"):
+        value = unit.get(key)
+        if isinstance(value, str) and value.strip():
+            return value
+    return None
+
+
+def strip_markers(text: str, markers: Sequence[str]) -> tuple[str, str | None]:
+    """Remove marcadores de metadado que envolvem a fala **inteira** (``#..#``, ``&..&``)."""
+    stripped = text.strip()
+    for marker in markers:
+        if len(stripped) > 2 and stripped.startswith(marker) and stripped.endswith(marker):
+            inner = stripped[1:-1]
+            if marker not in inner and inner.strip():
+                return inner.strip(), marker
+    return text, None
+
+
+def apply_case(text: str, case: str) -> str:
+    if case == "upper":
+        return text.upper()
+    if case == "lower":
+        return text.lower()
+    return text
+
+
+def speech_kind(
+    unit: Mapping[str, Any], bubble: bubble_mod.BubbleResult, marker: str | None
+) -> str:
+    region_type = unit.get("region_type")
+    if unit.get("emotion") == "shout" or marker == "#":
+        return "shout"
+    if marker == "&" or region_type == "narration":
+        return "narration"
+    if region_type in ("thought", "sfx", "sign"):
+        return str(region_type)
+    return "no_bubble" if bubble.kind == "no_bubble" else "speech"
+
+
+def text_angle(unit: UnitGeom) -> float:
+    """Inclinação do texto original (graus, anti-horário) estimada pelos polígonos OCR."""
+    angles = []
+    for region in unit.regions:
+        poly = region.polygon
+        if len(poly) == 4:
+            (x1, y1), (x2, y2) = poly[0], poly[1]
+            if x2 != x1:
+                angles.append(-math.degrees(math.atan2(y2 - y1, x2 - x1)))
+    if not angles:
+        return 0.0
+    angle = sorted(angles)[len(angles) // 2]
+    return round(angle, 1) if 3.0 <= abs(angle) <= 60.0 else 0.0
+
+
+def luminance(rgb: Sequence[float]) -> float:
+    def channel(c: float) -> float:
+        c = c / 255
+        return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+
+    r, g, b = (channel(float(v)) for v in rgb[:3])
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def contrast_ratio(a: Sequence[float], b: Sequence[float]) -> float:
+    la, lb = luminance(a), luminance(b)
+    hi, lo = max(la, lb), min(la, lb)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def _partition(units: Sequence[UnitGeom], area: Mask, height: int, width: int) -> dict[str, Mask]:
+    """Divide uma área entre várias unidades (pixel → unidade de texto mais próxima)."""
+    if len(units) == 1:
+        return {units[0].id: area}
+    distances = []
+    for unit in units:
+        inverse = (~unit_text_area(unit, height, width)).astype(np.uint8)
+        distances.append(cv2.distanceTransform(inverse, cv2.DIST_L2, 3))
+    owner = np.argmin(np.stack(distances), axis=0)
+    return {u.id: area & (owner == i) for i, u in enumerate(units)}
+
+
+def render_page(
+    raster: Raster,
+    units: Sequence[Mapping[str, Any]],
+    *,
+    page_id: str | None,
+    options: RenderOptions,
+    fonts: FontManager,
+    overrides: PageOverrides | None = None,
+    analysis_regions: Mapping[str, Mapping[str, Any]] | None = None,
+) -> PageRender:
+    started = time.perf_counter()
+    height, width = raster.height, raster.width
+    rgb = raster.rgb()
+    work = raster.pixels.copy()
+    geometry = validate_units(
+        units, page_id=page_id, width=width, height=height, analysis_regions=analysis_regions
+    )
+    by_id = {str(u.get("id")): u for u in units if isinstance(u, Mapping)}
+    valid = sorted(geometry.units.values(), key=lambda u: (u.reading_order, u.id))
+    detected = bubble_mod.detect_bubbles(rgb, valid)
+    bubble_of: dict[str, bubble_mod.BubbleResult] = {}
+    for bubble in detected:
+        for uid in bubble.unit_ids:
+            bubble_of[uid] = bubble
+    composition_of: dict[str, Mask] = {}
+    for bubble in detected:
+        members = [geometry.units[uid] for uid in bubble.unit_ids]
+        composition_of.update(_partition(members, bubble.usable, height, width))
+
+    outcomes: list[UnitOutcome] = []
+    page_alerts: list[str] = []
+    if overrides is not None and not overrides.image_matches and overrides.units:
+        page_alerts.append("visual_review_image_changed")
+    for raw_id, raw in by_id.items():
+        if raw_id not in geometry.units:
+            reasons = [str(i) for i in geometry.issues_for(raw_id)] or ["geometria inválida"]
+            outcomes.append(UnitOutcome(raw_id, "blocked", reasons, unit_text(raw)))
+    for issue in geometry.issues:
+        if issue.unit_id is None:
+            page_alerts.append(str(issue))
+
+    drawn = empty_mask(height, width)
+    for geom in valid:
+        raw = by_id[geom.id]
+        ov = overrides.units.get(geom.id) if overrides else None
+        outcome = _render_unit(
+            raw, geom, bubble_of[geom.id], composition_of.get(geom.id), ov, overrides,
+            work, rgb, raster, options, fonts,
+        )  # fmt: skip
+        if outcome.state in DRAWN and outcome.layer is not None:
+            alpha = np.asarray(outcome.layer.getchannel("A")) > 0
+            if (alpha & drawn).any():
+                _revert(work, raster.pixels, outcome)
+                outcome.state, outcome.reasons = "preserved", ["text_overlap"]
+                outcome.layer = None
+            else:
+                drawn |= alpha
+        outcomes.append(outcome)
+
+    # Texto novo não pode cobrir texto original que ficou preservado.
+    kept_text = empty_mask(height, width)
+    for o in outcomes:
+        if o.state not in DRAWN and o.unit_id in geometry.units:
+            kept_text |= unit_text_area(geometry.units[o.unit_id], height, width)
+    for o in outcomes:
+        if o.state in DRAWN and o.layer is not None:
+            alpha = np.asarray(o.layer.getchannel("A")) > 0
+            if (alpha & kept_text).any():
+                _revert(work, raster.pixels, o)
+                o.state, o.reasons, o.layer = "preserved", ["covers_preserved_text"], None
+
+    clean = work.copy()
+    text_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    removal = empty_mask(height, width)
+    authorized = empty_mask(height, width)
+    for o in outcomes:
+        if o.state in DRAWN and o.layer is not None and o.masks is not None:
+            text_layer.alpha_composite(o.layer)
+            removal |= o.masks.removal
+            authorized |= o.masks.removal
+            if o.composition is not None:
+                authorized |= o.composition
+    final = composite(work, text_layer, raster)
+    check = check_page(raster, final, authorized)
+    summary_states = {o.state for o in outcomes}
+    if not check.ok:
+        state = "failed"
+        final = raster.pixels.copy()
+    elif not outcomes:
+        state = "rendered"
+    elif not summary_states & set(DRAWN):
+        state = "preserved" if all(not o.needs_review for o in outcomes) else "review"
+    elif any(o.needs_review for o in outcomes) or page_alerts:
+        state = "review"
+    else:
+        state = "rendered"
+    return PageRender(
+        final=final, clean=clean, text_layer=text_layer, removal=removal,
+        authorized=authorized, outcomes=outcomes, bubbles=detected, geometry=geometry,
+        check=check, seconds=time.perf_counter() - started, state=state, alerts=page_alerts,
+    )  # fmt: skip
+
+
+def _revert(work: Pixels, original: Pixels, outcome: UnitOutcome) -> None:
+    if outcome.masks is not None:
+        work[outcome.masks.removal] = original[outcome.masks.removal]
+
+
+def composite(work: Pixels, layer: Image.Image, raster: Raster) -> Pixels:
+    """Aplica a camada de texto (alfa) sobre o fundo limpo, só onde há texto."""
+    final = work.copy()
+    rgba = np.asarray(layer, dtype=np.float64)
+    alpha = rgba[:, :, 3:4] / 255.0
+    where = alpha[:, :, 0] > 0
+    if not where.any():
+        return final
+    channels = color_channels(work)
+    if channels == 1:
+        text = (rgba[:, :, 0] * 0.299 + rgba[:, :, 1] * 0.587 + rgba[:, :, 2] * 0.114)[:, :, None]
+    else:
+        text = rgba[:, :, :3]
+    base = work[:, :, :channels].astype(np.float64)
+    if raster.has_alpha:
+        base_a = work[:, :, -1:].astype(np.float64) / 255.0
+        out_a = alpha + base_a * (1 - alpha)
+        safe = np.where(out_a > 0, out_a, 1.0)
+        mixed = (text * alpha + base * base_a * (1 - alpha)) / safe
+        final[:, :, -1][where] = np.clip(np.rint(out_a[:, :, 0] * 255), 0, 255)[where]
+    else:
+        mixed = text * alpha + base * (1 - alpha)
+    color = np.clip(np.rint(mixed), 0, 255).astype(np.uint8)
+    final[:, :, :channels][where] = color[where]
+    return final
+
+
+def _bubble_from_override(
+    bubble: bubble_mod.BubbleResult, polygon: list[tuple[int, int]], height: int, width: int
+) -> bubble_mod.BubbleResult:
+    interior = polygon_mask(height, width, polygon)
+    box = mask_bbox(interior)
+    margin = max(2, int(min(box["width"], box["height"]) * 0.08)) if box else 2
+    from mcp_translate_img.render.raster import erode
+
+    return bubble_mod.BubbleResult(
+        id=bubble.id, unit_ids=list(bubble.unit_ids), region_ids=list(bubble.region_ids),
+        shape=bubble.shape, kind="bubble", interior=interior, usable=erode(interior, margin),
+        background=bubble.background, background_std=bubble.background_std,
+        colored=bubble.colored, confidence=1.0, method="manual", alerts=["manual_bubble"],
+        polygon=polygon,
+    )  # fmt: skip
+
+
+def _render_unit(
+    raw: Mapping[str, Any],
+    geom: UnitGeom,
+    bubble: bubble_mod.BubbleResult,
+    composition: Mask | None,
+    ov: UnitVisualOverride | None,
+    overrides: PageOverrides | None,
+    work: Pixels,
+    rgb: Pixels,
+    raster: Raster,
+    options: RenderOptions,
+    fonts: FontManager,
+) -> UnitOutcome:
+    profile = options.profile
+    height, width = raster.height, raster.width
+    text = unit_text(raw)
+    outcome = UnitOutcome(geom.id, "preserved", [], text, bubble.id)
+    if text is None or raw.get("status") == "failed":
+        outcome.reasons.append("no_translation")
+        return outcome
+    if ov is not None:
+        outcome.override_version = ov.version
+        if overrides is not None and not overrides.image_matches:
+            outcome.reasons.append("stale_visual_review: imagem mudou")
+            return outcome
+        if ov.basis != unit_basis(raw, text):
+            outcome.reasons.append("stale_visual_review: geometria ou tradução mudou")
+            return outcome
+        if ov.mark in ("do_not_translate", "preserve_original"):
+            outcome.reasons.append("manual_mark")
+            return outcome
+        if ov.mark == "pending":
+            outcome.reasons.append("visual_review_pending")
+            return outcome
+    pending = bool(raw.get("needs_review")) or raw.get("status") not in (
+        "translated", "reviewed", "approved",
+    )  # fmt: skip
+    if pending and not options.include_unreviewed:
+        outcome.reasons.append("translation_pending_review")
+        return outcome
+    if ov is not None and ov.bubble:
+        bubble = _bubble_from_override(bubble, ov.bubble, height, width)
+        composition = bubble.usable
+    area = composition if composition is not None else bubble.usable
+    if ov is not None and ov.area:
+        area = polygon_mask(height, width, ov.area)
+    outcome.composition = area
+
+    display = ov.lines if ov is not None and ov.lines else text
+    display, marker = strip_markers(display, profile.strip_markers)
+    display = apply_case(display, profile.case)
+    kind = speech_kind(raw, bubble, marker)
+    outcome.kind = kind
+    outcome.text = display
+    chain = list(profile.chain(kind))
+    if ov is not None and ov.font:
+        chain.insert(0, ov.font)
+    lh = line_height(geom)
+    scale = profile.shout_scale if kind == "shout" else 1.0
+    max_size = max(
+        profile.min_size, min(profile.max_size, int(lh * profile.max_size_ratio * scale))
+    )
+    language = str(raw.get("target_language") or "") or None
+    vertical = raw.get("orientation") == "vertical" and (language or "") in (
+        profile.vertical_languages
+    )
+    request = LayoutRequest(
+        text=display, area=area, chain=chain, min_size=profile.min_size, max_size=max_size,
+        line_spacing=ov.line_spacing if ov and ov.line_spacing else profile.line_spacing,
+        letter_spacing=ov.letter_spacing if ov and ov.letter_spacing is not None
+        else profile.letter_spacing,
+        align=profile.align, stroke_ratio=profile.stroke_ratio, language=language,
+        vertical=vertical, hyphenate=profile.hyphenate,
+        fixed_size=ov.font_size if ov else None, explicit_lines=bool(ov and ov.lines),
+    )  # fmt: skip
+    angle = ov.rotation if ov is not None and ov.rotation else text_angle(geom)
+    box = mask_bbox(area)
+    center = (box["x"] + box["width"] // 2, box["y"] + box["height"] // 2) if box else None
+    if angle and center is not None:
+        # Composição no referencial do texto: área girada, layout reto, camada girada de volta.
+        rotated = Image.fromarray(area.astype(np.uint8) * 255, "L").rotate(
+            -angle, resample=Image.Resampling.NEAREST, center=center
+        )
+        request = replace(request, area=np.asarray(rotated) > 127)
+    layout = layout_text(request, fonts)
+    outcome.layout = layout
+    if not layout.fits:
+        outcome.reasons.append(layout.reason or "overflow")
+        return outcome
+
+    masks = build_masks(
+        rgb, geom, bubble,
+        add=ov.removal_add if ov else (), subtract=ov.removal_subtract if ov else (),
+    )  # fmt: skip
+    outcome.masks = masks
+    if not masks.ok:
+        outcome.reasons += masks.alerts
+        return outcome
+    method = ov.clean_method if ov and ov.clean_method else options.clean_method
+    exclude = None
+    if bubble.flat and bubble.background is not None:
+        far = color_distance(rgb, np.array(bubble.background[:3], dtype=np.float64)) > 45
+        exclude = far & bubble.interior & ~masks.removal
+    cleaned = clean_unit(
+        work, masks.authorized, masks.removal, method=method,
+        provider=options.inpainting, exclude=exclude,
+    )  # fmt: skip
+    outcome.clean = cleaned
+    if not cleaned.applied:
+        outcome.reasons.append(f"unsafe_background: {cleaned.reason}")
+        return outcome
+
+    bg = bubble.background or (255, 255, 255)
+    stroke_mode = ov.stroke if ov and ov.stroke else profile.stroke
+    color_text = ov.color if ov and ov.color else profile.color
+    fill = parse_color(color_text) if color_text != "auto" else None
+    readable_ink = (
+        masks.ink_color is not None and contrast_ratio(masks.ink_color, bg) >= profile.min_contrast
+    )
+    if fill is None and readable_ink:
+        fill = masks.ink_color  # cor da tinta original, legível sobre o fundo
+    if fill is None:
+        fill = (0, 0, 0) if luminance(bg) > 0.18 else (255, 255, 255)
+    opposite = (255, 255, 255) if luminance(fill) < 0.5 else (0, 0, 0)
+    ratio = contrast_ratio(fill, bg)
+    use_stroke = stroke_mode == "always" or (
+        stroke_mode == "auto" and (ratio < profile.min_contrast or bubble.kind == "no_bubble")
+    )
+    outcome.colors = {
+        "fill": "#{:02x}{:02x}{:02x}".format(*fill),
+        "stroke": "#{:02x}{:02x}{:02x}".format(*opposite) if use_stroke else None,
+        "background": list(bg),
+        "contrast": round(ratio, 2),
+    }
+    if ratio < profile.min_contrast and not use_stroke:
+        outcome.reasons.append(f"low_contrast {ratio:.2f}")
+    dx, dy = ov.offset if ov else (0, 0)
+    if dx or dy:
+        for line in layout.lines:
+            line.x += dx
+            line.y += dy
+    layer = draw_layout(
+        layout, fonts, (width, height), fill=fill,
+        stroke_fill=opposite if use_stroke else None, letter_spacing=request.letter_spacing,
+        rotation=angle, center=center,
+    )  # fmt: skip
+    alpha = np.asarray(layer.getchannel("A")) > 0
+    outside = alpha & ~area
+    if outside.any():
+        work[masks.removal] = raster.pixels[masks.removal]
+        outcome.reasons.append(f"text_clipped: {int(outside.sum())} px fora da área")
+        return outcome
+    outcome.layer = layer
+    outcome.state = "rendered"
+    # Desenhado, mas sinalizado para revisão humana.
+    if bubble.kind == "no_bubble":
+        outcome.reasons.append("no_bubble_found")
+    if pending:
+        outcome.reasons.append("translation_not_reviewed")
+    if outcome.reasons:
+        outcome.state = "review"
+    return outcome
+
+
+def diagnostic_bubbles(raster: Raster, render: PageRender) -> Image.Image:
+    """Cópia RGB com contornos dos balões, áreas úteis e ids (nunca o original)."""
+    image = Image.fromarray(raster.rgb(), "RGB")
+    draw = ImageDraw.Draw(image)
+    for bubble in render.bubbles:
+        color = (0, 160, 255) if bubble.kind == "bubble" else (255, 120, 0)
+        if len(bubble.polygon) >= 3:
+            draw.polygon(bubble.polygon, outline=color, width=3)
+        box = mask_bbox(bubble.usable)
+        if box:
+            draw.rectangle([box["x"], box["y"], box["x"] + box["width"], box["y"] + box["height"]],
+                           outline=(0, 200, 0), width=1)  # fmt: skip
+        bb = bubble.bbox
+        if bb:
+            label = f"{bubble.id} {bubble.shape.value} {bubble.confidence:.2f}"
+            draw.text((bb["x"] + 2, max(bb["y"] - 12, 0)), label, fill=color)
+    return image
+
+
+def diagnostic_ocr(raster: Raster, render: PageRender) -> Image.Image:
+    image = Image.fromarray(raster.rgb(), "RGB")
+    draw = ImageDraw.Draw(image)
+    for unit in render.geometry.units.values():
+        for region in unit.regions:
+            b = region.bbox
+            draw.rectangle([b["x"], b["y"], b["x"] + b["width"], b["y"] + b["height"]],
+                           outline=(255, 0, 0), width=2)  # fmt: skip
+            if region.polygon:
+                draw.polygon(list(region.polygon), outline=(255, 0, 255))
+        draw.text((unit.bbox["x"], max(unit.bbox["y"] - 12, 0)), unit.id, fill=(255, 0, 0))
+    return image
+
+
+def diagnostic_masks(render: PageRender) -> Image.Image:
+    """Preto = intocado; cinza = área de composição; branco = remoção."""
+    h, w = render.removal.shape
+    canvas = np.zeros((h, w), dtype=np.uint8)
+    canvas[render.authorized] = 110
+    canvas[dilate(render.removal, 0)] = 255
+    return Image.fromarray(canvas, "L")
+
+
+def compare_image(raster: Raster, final: Pixels) -> Image.Image:
+    before = Image.fromarray(raster.rgb(), "RGB")
+    after_raster = Raster(final, raster.mode, raster.sha256)
+    after = Image.fromarray(after_raster.rgb(), "RGB")
+    gap = 16
+    canvas = Image.new("RGB", (before.width * 2 + gap, before.height), (255, 255, 255))
+    canvas.paste(before, (0, 0))
+    canvas.paste(after, (before.width + gap, 0))
+    return canvas

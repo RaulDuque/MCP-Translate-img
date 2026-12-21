@@ -33,7 +33,7 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq fonts-dejavu-core fonts-noto-cjk
       - name: Instalar (modo desenvolvimento, com OCR e tradução)
-        run: python -m pip install --upgrade pip && python -m pip install -e ".[dev,ocr,translate]"
+        run: python -m pip install --upgrade pip && python -m pip install -e ".[dev,ocr,translate,render,inpaint]"
       - name: Cache do pacote de tradução en_pb (OPUS-MT, CC-BY 4.0; fora do repositório)
         uses: actions/cache@v4
         with:
@@ -77,18 +77,23 @@ jobs:
           python-version: "3.12"
       - name: Construir sdist e wheel
         run: python -m pip install build && python -m build
-      - name: Instalar wheel[ocr] num venv limpo, fora do checkout
+      - name: Instalar wheel[ocr,render] num venv limpo, fora do checkout
         shell: bash
         run: |
           python -m venv "$RUNNER_TEMP/wheelenv"
           if [ "$RUNNER_OS" = "Windows" ]; then PY="$RUNNER_TEMP/wheelenv/Scripts/python.exe"; else PY="$RUNNER_TEMP/wheelenv/bin/python"; fi
           WHEEL=$(ls dist/*.whl)
-          "$PY" -m pip install "${WHEEL}[ocr]"
+          "$PY" -m pip install "${WHEEL}[ocr,render]"
           echo "PY=$PY" >> "$GITHUB_ENV"
       - name: Verificar licença e perfis embutidos no wheel
         shell: bash
         run: |
           python -m zipfile -l dist/*.whl | grep -E "licenses/LICENSE|_data/styles/pt-BR-v9.yaml"
+          for f in _data/render/neutral.yaml _data/render/pt-BR-v9.yaml \
+                   _data/fonts/comic-neue/ComicNeue-Bold.ttf _data/fonts/comic-neue/OFL.txt \
+                   _data/fonts/bangers/OFL.txt "_data/fonts/noto-sans/NotoSans[wdth,wght].ttf"; do
+            python -m zipfile -l dist/*.whl | grep -F "$f"
+          done
       - name: Smoke test (modelos offline + OCR real)
         shell: bash
         env:

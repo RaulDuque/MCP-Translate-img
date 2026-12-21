@@ -1,0 +1,25 @@
+# Perfil visual do manual PT-BR v9 (docs/STYLE_GUIDE_PTBR.md). Só para destino pt-BR.
+# - texto em minúsculas preservado (case: keep; Bangers não é usado porque só tem maiúsculas);
+# - "#texto#" (intensidade) e "&texto&" (narração) são metadados: removidos da imagem
+#   apenas quando envolvem a fala inteira; símbolos reais são mantidos;
+# - as três linhas em branco do formato textual não se aplicam aos balões.
+id: pt-BR-v9
+description: manual PT-BR v9 (minúsculas, marcadores como metadados)
+fonts:
+  speech: [comic-neue-bold, noto-sans]
+  shout: [comic-neue-bold, noto-sans]
+  thought: [comic-neue-regular, noto-sans]
+  narration: [comic-neue-regular, noto-sans]
+  sfx: [comic-neue-bold, noto-sans]
+  sign: [noto-sans]
+  no_bubble: [comic-neue-bold, noto-sans]
+min_size: 11
+max_size: 64
+max_size_ratio: 1.35
+line_spacing: 1.08
+align: center
+case: keep
+color: auto
+stroke: auto
+shout_scale: 1.12
+strip_markers: ["#", "&"]

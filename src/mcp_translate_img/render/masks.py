@@ -1,0 +1,193 @@
+"""Máscaras de texto por pixel (Ordem 004, §8).
+
+Para cada unidade são registradas três máscaras distintas:
+
+* ``authorized`` — onde a remoção **pode** ocorrer: a área do texto (polígonos
+  OCR) dilatada por uma folga proporcional à altura da linha, recortada ao
+  interior do balão **erodido** (o contorno do balão nunca entra);
+* ``removal`` — os pixels de tinta do texto original dentro de ``authorized``:
+  pixels distantes da cor de fundo estimada (letras, acentos, pontuação,
+  contornos e sombras), ampliados por 1-2 px para cobrir o antialiasing.
+  O retângulo OCR inteiro **não** é usado como máscara;
+* ``composition`` — onde o novo texto pode ser desenhado (área útil do balão,
+  ou a área do texto original quando não há balão).
+
+A máscara final de modificações autorizadas de uma página é a união de
+``removal`` e ``composition`` de todas as unidades renderizadas; fora dela
+nenhum pixel pode mudar (``render.validate``).
+
+Correções manuais (``visual-review.json``) podem acrescentar ou subtrair
+polígonos à máscara de remoção, sempre recortadas à página.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+import cv2
+import numpy as np
+from numpy.typing import NDArray
+
+from mcp_translate_img.render.bubbles import BubbleResult
+from mcp_translate_img.render.geometry import Point, UnitGeom
+from mcp_translate_img.render.raster import (
+    Mask,
+    Pixels,
+    color_distance,
+    dilate,
+    erode,
+    mask_bbox,
+    mask_digest,
+    polygon_mask,
+    unit_text_area,
+)
+
+INK_TOLERANCE = 45.0  # distância RGB ao fundo para ser considerado tinta
+MAX_INK_FRACTION = 0.65  # tinta / área autorizada acima disso = máscara excessiva
+MIN_INK_PIXELS = 6
+
+
+@dataclass
+class UnitMasks:
+    unit_id: str
+    authorized: Mask
+    removal: Mask
+    composition: Mask
+    alerts: list[str] = field(default_factory=list)
+    manual: bool = False
+    method: str = "background_distance"
+    ink_color: tuple[int, int, int] | None = None
+
+    @property
+    def ok(self) -> bool:
+        return not {"empty_mask", "excessive_mask"} & set(self.alerts)
+
+    def to_dict(self) -> dict[str, Any]:
+        authorized = int(self.authorized.sum())
+        removal = int(self.removal.sum())
+        return {
+            "unit_id": self.unit_id,
+            "authorized": {"pixels": authorized, "bbox": mask_bbox(self.authorized),
+                           "sha256": mask_digest(self.authorized)},
+            "removal": {"pixels": removal, "bbox": mask_bbox(self.removal),
+                        "sha256": mask_digest(self.removal)},
+            "composition": {"pixels": int(self.composition.sum()),
+                            "bbox": mask_bbox(self.composition),
+                            "sha256": mask_digest(self.composition)},
+            "ink_fraction": round(removal / authorized, 4) if authorized else 0.0,
+            "manual": self.manual,
+            "method": self.method,
+            "ink_color": list(self.ink_color) if self.ink_color else None,
+            "alerts": self.alerts,
+        }  # fmt: skip
+
+
+def line_height(unit: UnitGeom) -> int:
+    heights = sorted(r.bbox["height"] for r in unit.regions)
+    return heights[len(heights) // 2] if heights else 10
+
+
+def build_masks(
+    rgb: Pixels,
+    unit: UnitGeom,
+    bubble: BubbleResult,
+    *,
+    tolerance: float = INK_TOLERANCE,
+    add: Sequence[Sequence[Point]] = (),
+    subtract: Sequence[Sequence[Point]] = (),
+) -> UnitMasks:
+    height, width = rgb.shape[:2]
+    text_area = unit_text_area(unit, height, width)
+    pad = max(3, int(line_height(unit) * 0.2))
+    authorized = dilate(text_area, pad)
+    if bubble.kind == "bubble":
+        authorized &= erode(bubble.interior, 2)
+    if bubble.background is None:
+        return UnitMasks(unit.id, authorized, np.zeros_like(authorized), bubble.usable.copy(),
+                         ["no_background_estimate", "empty_mask"])  # fmt: skip
+    flat = bubble.flat
+    if flat:
+        # Balão de fundo liso: tinta = tudo o que se afasta da cor do fundo.
+        bg = np.array(bubble.background[:3], dtype=np.float64)
+        bg_dist = color_distance(rgb, bg)
+        ink = (bg_dist > tolerance) & authorized
+        method = "background_distance"
+    else:
+        # Fundo texturizado/arte: tinta = cores presentes no texto e ausentes no anel.
+        ink, bg_dist, method = _ink_by_palette(rgb, text_area, authorized, tolerance)
+    # Antialiasing e contornos finos: amplia por tolerância menor, sem tocar o fundo.
+    soft = (bg_dist > tolerance / 3) & dilate(ink, 2) & authorized
+    removal = dilate(ink | soft, 1) & authorized & (bg_dist > tolerance / 4)
+    removal |= ink
+    manual = False
+    for poly in add:
+        if len(poly) >= 3:
+            removal |= polygon_mask(height, width, list(poly))
+            manual = True
+    for poly in subtract:
+        if len(poly) >= 3:
+            removal &= ~polygon_mask(height, width, list(poly))
+            manual = True
+    if manual:
+        # Correção manual pode ir além da área automática, mas nunca do balão/página.
+        authorized = authorized | removal
+        if bubble.kind == "bubble":
+            removal &= bubble.interior
+            authorized &= bubble.interior
+    alerts: list[str] = [] if flat else ["textured_background"]
+    count = int(removal.sum())
+    if count < MIN_INK_PIXELS:
+        alerts.append("empty_mask")
+    elif count > MAX_INK_FRACTION * max(int(authorized.sum()), 1):
+        alerts.append("excessive_mask")
+    masks = UnitMasks(unit.id, authorized, removal, bubble.usable.copy(), alerts, manual)
+    masks.method = method
+    if ink.any():
+        # Núcleo das letras (mais distante do fundo), sem o antialiasing das bordas.
+        strength = bg_dist[ink]
+        core_ink = rgb[ink][strength >= np.median(strength)]
+        c = np.median(core_ink, axis=0)
+        masks.ink_color = (int(c[0]), int(c[1]), int(c[2]))
+    return masks
+
+
+def _kmeans(samples: NDArray[np.float64], k: int) -> NDArray[np.float64]:
+    if len(samples) <= k:
+        return samples.reshape(-1, 3)
+    if len(samples) > 20_000:
+        step = len(samples) // 20_000 + 1
+        samples = samples[::step]
+    criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 20, 1.0)
+    cv2.setRNGSeed(1234)
+    _c, _labels, centers = cv2.kmeans(
+        samples.astype(np.float32), k, None, criteria, 3, cv2.KMEANS_PP_CENTERS
+    )
+    return np.asarray(centers, dtype=np.float64)
+
+
+def _ink_by_palette(
+    rgb: Pixels, text_area: Mask, authorized: Mask, tolerance: float
+) -> tuple[Mask, NDArray[np.float64], str]:
+    """Cores de tinta = agrupamentos do texto distantes de todos os do anel em volta."""
+    ring = dilate(text_area, 10) & ~dilate(text_area, 3)
+    ring_colors = _kmeans(rgb[ring].astype(np.float64), 4)
+    core = rgb[text_area].astype(np.float64)
+    core_colors = _kmeans(core, 3)
+    ink_colors = []
+    for color in core_colors:
+        near_bg = float(np.min(np.linalg.norm(ring_colors - color, axis=1)))
+        share = float(np.mean(np.linalg.norm(core - color, axis=1) < tolerance))
+        if near_bg > tolerance and share >= 0.03:
+            ink_colors.append(color)
+    bg_dist = np.full(rgb.shape[:2], np.inf)
+    for color in ring_colors:
+        bg_dist = np.minimum(bg_dist, color_distance(rgb, color))
+    if not ink_colors:
+        return np.zeros(rgb.shape[:2], dtype=bool), bg_dist, "palette"
+    ink = np.zeros(rgb.shape[:2], dtype=bool)
+    for color in ink_colors:
+        ink_dist = color_distance(rgb, color)
+        ink |= (ink_dist < tolerance) & (ink_dist < bg_dist)
+    return ink & authorized, bg_dist, "palette"

@@ -1,0 +1,19 @@
+# Perfil visual neutro: nenhuma regra de idioma. Texto composto exatamente como está.
+id: neutral
+description: perfil visual neutro (sem regras de idioma)
+fonts:
+  speech: [comic-neue-bold, noto-sans]
+  shout: [bangers, comic-neue-bold, noto-sans]
+  thought: [comic-neue-regular, noto-sans]
+  narration: [comic-neue-regular, noto-sans]
+  sfx: [bangers, noto-sans]
+  sign: [noto-sans]
+  no_bubble: [comic-neue-bold, noto-sans]
+min_size: 11
+max_size: 64
+max_size_ratio: 1.35
+line_spacing: 1.08
+align: center
+case: keep
+color: auto
+stroke: auto

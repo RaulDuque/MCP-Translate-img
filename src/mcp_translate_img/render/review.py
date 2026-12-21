@@ -1,0 +1,256 @@
+"""Revisão visual persistente (Ordem 004, §15): ``visual-review.json``.
+
+Cada correção fica vinculada à **identidade** da página (SHA-256 da imagem)
+e da unidade (impressão digital com regiões, retângulos, polígonos e texto
+traduzido usado). Se a imagem, a geometria ou a tradução mudarem, a correção
+**não** é apagada nem aplicada: fica registrada como incompatível (``stale``)
+e a unidade vai para revisão.
+
+Formato (versão 1)::
+
+    {"schema": "mcp-translate-img/visual-review", "schema_version": "1.0",
+     "pages": {"<page_id>": {"image_sha256": "...", "units": {"<unit_id>": {
+        "basis": "<16 hex>", "version": 3, "updated_at": "...",
+        "mark": "approved|pending|preserve_original|do_not_translate|locked",
+        "font": "comic-neue-bold", "font_size": 22, "color": "#000000",
+        "stroke": "none|auto|always", "rotation": -5.0, "offset": [0, 4],
+        "lines": "texto com\\nquebras", "letter_spacing": 0.5, "line_spacing": 1.1,
+        "clean_method": "auto|uniform|gradient|telea|ns|ai|preserve",
+        "removal_add": [[[x,y],...]], "removal_subtract": [[[x,y],...]],
+        "area": [[x,y],...], "bubble": [[x,y],...],
+        "history": [{"version": 2, "at": "...", "changes": {...}}]}}}}}
+
+``locked`` impede que execuções automáticas mudem a unidade: o último
+resultado aprovado é mantido (ou o original, se não houver).
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import json
+import math
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from mcp_translate_img.errors import InputValidationError
+from mcp_translate_img.render.constants import CLEAN_METHODS, MARKS
+from mcp_translate_img.render.geometry import Point, finite_int, geometry_fingerprint
+from mcp_translate_img.render.profile import parse_color
+from mcp_translate_img.safe_output import path_kind
+
+VISUAL_REVIEW_FILE = "visual-review.json"
+VISUAL_REVIEW_SCHEMA = "mcp-translate-img/visual-review"
+VISUAL_REVIEW_VERSION = "1.0"
+MAX_REVIEW_BYTES = 32 * 1024 * 1024
+_EDITABLE = (
+    "mark", "font", "font_size", "color", "stroke", "rotation", "offset", "lines",
+    "letter_spacing", "line_spacing", "clean_method", "removal_add", "removal_subtract",
+    "area", "bubble",
+)  # fmt: skip
+
+
+class VisualReviewError(InputValidationError):
+    """visual-review.json inválido."""
+
+
+@dataclass
+class UnitVisualOverride:
+    unit_id: str
+    basis: str
+    version: int = 1
+    mark: str | None = None
+    font: str | None = None
+    font_size: int | None = None
+    color: str | None = None
+    stroke: str | None = None
+    rotation: float = 0.0
+    offset: tuple[int, int] = (0, 0)
+    lines: str | None = None
+    letter_spacing: float | None = None
+    line_spacing: float | None = None
+    clean_method: str | None = None
+    removal_add: list[list[Point]] = field(default_factory=list)
+    removal_subtract: list[list[Point]] = field(default_factory=list)
+    area: list[Point] | None = None
+    bubble: list[Point] | None = None
+
+
+def unit_basis(unit: Mapping[str, Any], text: str) -> str:
+    """Identidade da unidade para a revisão visual: geometria (com polígonos) + texto."""
+    return geometry_fingerprint(unit, text=text)
+
+
+def _polygon(value: Any, where: str) -> list[Point]:
+    if not isinstance(value, list) or not 3 <= len(value) <= 256:
+        raise VisualReviewError(f"{where}: polígono deve ter 3-256 pontos")
+    points: list[Point] = []
+    for p in value:
+        if not isinstance(p, list) or len(p) != 2:
+            raise VisualReviewError(f"{where}: ponto inválido")
+        x, y = finite_int(p[0]), finite_int(p[1])
+        if x is None or y is None or not (0 <= x <= 1_000_000 and 0 <= y <= 1_000_000):
+            raise VisualReviewError(f"{where}: coordenada inválida {p}")
+        points.append((x, y))
+    return points
+
+
+def parse_override(uid: str, raw: Mapping[str, Any], where: str) -> UnitVisualOverride:
+    basis = raw.get("basis")
+    if not isinstance(basis, str) or len(basis) != 16:
+        raise VisualReviewError(f"{where}: 'basis' ausente ou inválida")
+    version = finite_int(raw.get("version", 1))
+    ov = UnitVisualOverride(uid, basis, version if version and version > 0 else 1)
+    for key, value in raw.items():
+        if key in ("basis", "version", "updated_at", "history", "note") or value is None:
+            continue
+        if key not in _EDITABLE:
+            raise VisualReviewError(f"{where}: campo desconhecido {key!r}")
+        _apply_field(ov, key, value, where)
+    return ov
+
+
+def _number(value: Any, lo: float, hi: float, where: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+        raise VisualReviewError(f"{where}: número inválido")
+    if not lo <= float(value) <= hi:
+        raise VisualReviewError(f"{where}: valor fora de [{lo}, {hi}]")
+    return float(value)
+
+
+def _apply_field(ov: UnitVisualOverride, key: str, value: Any, where: str) -> None:
+    here = f"{where}.{key}"
+    if key == "mark":
+        if value not in MARKS:
+            raise VisualReviewError(f"{here}: marca desconhecida {value!r}")
+        ov.mark = value
+    elif key == "font":
+        if not isinstance(value, str) or not value or len(value) > 300:
+            raise VisualReviewError(f"{here}: fonte inválida")
+        ov.font = value
+    elif key == "font_size":
+        ov.font_size = int(_number(value, 4, 400, here))
+    elif key == "color":
+        if not isinstance(value, str) or parse_color(value) is None:
+            raise VisualReviewError(f"{here}: cor deve ser #rrggbb")
+        ov.color = value
+    elif key == "stroke":
+        if value not in ("auto", "none", "always"):
+            raise VisualReviewError(f"{here}: use auto, none ou always")
+        ov.stroke = value
+    elif key == "rotation":
+        ov.rotation = _number(value, -90, 90, here)
+    elif key == "offset":
+        if not isinstance(value, list) or len(value) != 2:
+            raise VisualReviewError(f"{here}: [dx, dy] esperado")
+        ov.offset = (int(_number(value[0], -5000, 5000, here)),
+                     int(_number(value[1], -5000, 5000, here)))  # fmt: skip
+    elif key == "lines":
+        if not isinstance(value, str) or not value.strip() or len(value) > 4000:
+            raise VisualReviewError(f"{here}: texto inválido")
+        ov.lines = value
+    elif key in ("letter_spacing", "line_spacing"):
+        setattr(ov, key, _number(value, -10 if key == "letter_spacing" else 0.5, 10, here))
+    elif key == "clean_method":
+        if value not in CLEAN_METHODS:
+            raise VisualReviewError(f"{here}: método desconhecido {value!r}")
+        ov.clean_method = value
+    elif key in ("removal_add", "removal_subtract"):
+        if not isinstance(value, list) or len(value) > 64:
+            raise VisualReviewError(f"{here}: lista de polígonos esperada")
+        setattr(ov, key, [_polygon(p, here) for p in value])
+    elif key in ("area", "bubble"):
+        setattr(ov, key, _polygon(value, here))
+
+
+def empty_review() -> dict[str, Any]:
+    return {"schema": VISUAL_REVIEW_SCHEMA, "schema_version": VISUAL_REVIEW_VERSION, "pages": {}}
+
+
+def load_visual_review(path: Path) -> dict[str, Any]:
+    """Lê e valida o arquivo inteiro (ilegível = erro; nunca é ignorado em silêncio)."""
+    kind = path_kind(path)
+    if kind == "missing":
+        return empty_review()
+    if kind != "file":
+        raise VisualReviewError(f"{path.name} não é arquivo comum")
+    if path.stat().st_size > MAX_REVIEW_BYTES:
+        raise VisualReviewError(f"{path.name} grande demais")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        raise VisualReviewError(f"{path.name} ilegível: {exc}; nada foi alterado") from exc
+    if (
+        not isinstance(data, dict)
+        or data.get("schema") != VISUAL_REVIEW_SCHEMA
+        or str(data.get("schema_version", "")).split(".")[0] != "1"
+        or not isinstance(data.get("pages"), dict)
+    ):
+        raise VisualReviewError(f"{path.name}: esquema incompatível")
+    for pid, page in data["pages"].items():
+        if not isinstance(page, dict) or not isinstance(page.get("units", {}), dict):
+            raise VisualReviewError(f"{path.name}: página {pid!r} inválida")
+        for uid, raw in page.get("units", {}).items():
+            if not isinstance(raw, dict):
+                raise VisualReviewError(f"{path.name}: unidade {uid!r} inválida")
+            parse_override(uid, raw, f"{path.name}:{uid}")
+    return data
+
+
+@dataclass
+class PageOverrides:
+    image_sha256: str | None
+    units: dict[str, UnitVisualOverride]
+    image_matches: bool
+
+
+def page_overrides(review: Mapping[str, Any], page_id: str, image_sha256: str) -> PageOverrides:
+    page = (review.get("pages") or {}).get(page_id) or {}
+    units = {
+        uid: parse_override(uid, raw, f"{VISUAL_REVIEW_FILE}:{uid}")
+        for uid, raw in (page.get("units") or {}).items()
+    }
+    recorded = page.get("image_sha256")
+    return PageOverrides(recorded, units, recorded in (None, image_sha256))
+
+
+def set_override(
+    review: dict[str, Any],
+    page_id: str,
+    image_sha256: str,
+    unit_id: str,
+    basis: str,
+    changes: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Grava (versionando) uma correção; ``None`` num campo remove o campo."""
+    for key in changes:
+        if key not in _EDITABLE:
+            raise VisualReviewError(f"campo não editável: {key!r}")
+    page = review["pages"].setdefault(page_id, {"image_sha256": image_sha256, "units": {}})
+    if page.get("image_sha256") not in (None, image_sha256):
+        raise VisualReviewError(
+            "a imagem mudou desde as correções visuais desta página; revise antes de editar"
+        )
+    page["image_sha256"] = image_sha256
+    current = dict(page["units"].get(unit_id) or {})
+    previous_version = int(current.get("version", 0) or 0)
+    history = list(current.pop("history", []))
+    if current:
+        snapshot = {k: v for k, v in current.items() if k != "updated_at"}
+        history.append({"version": previous_version, "at": current.get("updated_at"),
+                        "state": snapshot})  # fmt: skip
+    for key, value in changes.items():
+        if value is None:
+            current.pop(key, None)
+        else:
+            current[key] = value
+    current.update(
+        basis=basis,
+        version=previous_version + 1,
+        updated_at=_dt.datetime.now(_dt.UTC).isoformat(timespec="seconds"),
+    )
+    parse_override(unit_id, current, f"{VISUAL_REVIEW_FILE}:{unit_id}")
+    current["history"] = history[-50:]
+    page["units"][unit_id] = current
+    return current

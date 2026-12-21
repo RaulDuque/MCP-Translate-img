@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from mcp_translate_img.config import AppConfig
+from mcp_translate_img.errors import InputValidationError
 
 _LOG_LEVELS = ["DEBUG", "INFO", "WARNING", "ERROR"]
 
@@ -228,10 +229,21 @@ def build_project_parser() -> argparse.ArgumentParser:
     status = actions.add_parser("status", help="estado do projeto")
     status.add_argument("project", type=Path)
     _common(status, models=False)
-    exp = actions.add_parser("export", help="ZIP com os resultados textuais")
+    exp = actions.add_parser(
+        "export", help="exportar: --zip (textos) ou --format images|zip|cbz --to DESTINO"
+    )
     exp.add_argument("project", type=Path)
-    exp.add_argument("--zip", type=Path, required=True, metavar="ARQ")
+    exp.add_argument("--zip", type=Path, metavar="ARQ", help="ZIP com os resultados textuais")
+    exp.add_argument("--format", choices=["images", "zip", "cbz"], help="imagens traduzidas")
+    exp.add_argument("--to", type=Path, metavar="DESTINO", help="pasta ou arquivo de destino")
+    exp.add_argument("--per-chapter", action="store_true", help="um ZIP/CBZ por capítulo")
+    exp.add_argument("--exclude-review", action="store_true",
+                     help="omitir páginas que ainda exigem revisão")  # fmt: skip
+    exp.add_argument("--overwrite", action="store_true", help="substituir exportação existente")
     _common(exp, models=False)
+    from mcp_translate_img.cli_render import add_project_actions
+
+    add_project_actions(actions)
     validate = actions.add_parser("validate", help="validar translation.json")
     validate.add_argument("file", type=Path)
     _common(validate, models=False)
@@ -298,7 +310,19 @@ def run_project_cmd(args: argparse.Namespace, config: AppConfig) -> int:
         ]
         emit(status, args.json, "\n".join(lines))
         return 0
+    if args.action in ("render", "render-status"):
+        from mcp_translate_img.cli_render import run_project_render
+
+        return run_project_render(args, config)
+    if args.action == "export" and args.format is not None:
+        from mcp_translate_img.cli_render import run_project_export
+
+        if args.to is None or args.zip is not None:
+            raise InputValidationError("use --format com --to (e sem --zip)")
+        return run_project_export(args)
     if args.action == "export":
+        if args.zip is None:
+            raise InputValidationError("informe --zip ARQ (textos) ou --format ... --to DESTINO")
         result = pipeline.export_translation(args.project, args.zip)
         emit(result, args.json, f"{result['files']} arquivos em {result['zip']}")
         return 0
@@ -325,14 +349,10 @@ def run_project_cmd(args: argparse.Namespace, config: AppConfig) -> int:
     if args.action == "resume":
         manifest = pj.load_manifest(args.project)
         if manifest is None:
-            from mcp_translate_img.errors import InputValidationError
-
             raise InputValidationError(f"{args.project} não contém project.json")
         options = pj.options_from_manifest(manifest, provider=args.provider, **selection)
         source = args.input or pj.input_hint(args.project)
         if source is None:
-            from mcp_translate_img.errors import InputValidationError
-
             raise InputValidationError("informe --input com o local da obra")
         output = args.project
     else:

@@ -10,6 +10,12 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 
+try:  # Testes da Fase 4 exigem o extra [render] (OpenCV, NumPy, fontTools).
+    import cv2  # noqa: F401
+    import fontTools  # noqa: F401
+except ImportError:
+    collect_ignore_glob = ["test_render_*.py"]
+
 
 def make_image(path: Path, fmt: str = "PNG", size: tuple[int, int] = (64, 48)) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)

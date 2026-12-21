@@ -1,0 +1,325 @@
+"""Motor tipográfico: ajuste do texto traduzido à área do balão (Ordem 004, §13).
+
+* Medidas reais dos glifos (``FreeTypeFont.getlength``/``getbbox``), nunca
+  contagem de caracteres.
+* Para cada linha candidata, a largura disponível é a do **contorno real** da
+  área útil naquela faixa vertical: balões ovais ganham linhas mais curtas no
+  topo e na base.
+* Tamanhos do máximo ao mínimo; para cada tamanho, quantidades crescentes de
+  linhas; a primeira composição que cabe vence (maior fonte possível).
+* Quebras só entre palavras, em quebras explícitas (``\\n``) ou, com
+  ``hyphenate``, depois de hífens já existentes. Nunca se corta uma palavra.
+* Se nada couber no tamanho mínimo: ``overflow`` — a unidade vai para revisão
+  e **não** é desenhada. O texto aprovado nunca é resumido nem reescrito.
+* Texto vertical (ja/zh) em colunas da direita para a esquerda.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+from mcp_translate_img.render.fonts import FontManager, FontSource
+from mcp_translate_img.render.raster import Mask, mask_bbox
+
+ImageFontT = ImageFont.FreeTypeFont
+
+
+@dataclass
+class Line:
+    text: str
+    x: int
+    y: int  # topo da linha (âncora "la")
+    width: int
+
+
+@dataclass
+class TextLayout:
+    font: FontSource | None
+    size: int
+    lines: list[Line] = field(default_factory=list)
+    line_height: int = 0
+    vertical: bool = False
+    fits: bool = False
+    stroke_width: int = 0
+    reason: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "font": self.font.to_dict() if self.font else None,
+            "size": self.size,
+            "vertical": self.vertical,
+            "fits": self.fits,
+            "line_height": self.line_height,
+            "stroke_width": self.stroke_width,
+            "lines": [{"text": ln.text, "x": ln.x, "y": ln.y, "width": ln.width}
+                      for ln in self.lines],
+            "reason": self.reason,
+        }  # fmt: skip
+
+
+@dataclass(frozen=True)
+class LayoutRequest:
+    text: str
+    area: Mask
+    chain: Sequence[str]
+    min_size: int
+    max_size: int
+    line_spacing: float = 1.08
+    letter_spacing: float = 0.0
+    align: str = "center"
+    stroke_ratio: float = 0.0
+    language: str | None = None
+    vertical: bool = False
+    hyphenate: bool = False
+    fixed_size: int | None = None
+    explicit_lines: bool = False  # \n do texto são as quebras exatas (correção manual)
+
+
+def text_width(font: ImageFontT, text: str, letter_spacing: float = 0.0) -> float:
+    width = float(font.getlength(text))
+    if letter_spacing and len(text) > 1:
+        width += letter_spacing * (len(text) - 1)
+    return width
+
+
+def tokens(text: str, hyphenate: bool) -> list[list[str]]:
+    """Parágrafos (quebras explícitas) → palavras (com hífens opcionais)."""
+    out: list[list[str]] = []
+    for para in text.split("\n"):
+        words: list[str] = []
+        for word in para.split():
+            if hyphenate and "-" in word.strip("-"):
+                pieces = word.split("-")
+                words += [p + "-" for p in pieces[:-1]] + [pieces[-1]]
+            else:
+                words.append(word)
+        out.append(words)
+    return out
+
+
+def _row_span(area: Mask, y1: int, y2: int, cx: int) -> tuple[int, int] | None:
+    """Maior intervalo [x1, x2) livre em todas as linhas de pixels y1..y2 em volta de cx."""
+    band = area[max(y1, 0) : max(y2, 0)]
+    if band.shape[0] == 0 or band.shape[0] < (y2 - y1):
+        return None
+    cols = band.all(axis=0)
+    if not cols[cx]:
+        idx = np.flatnonzero(cols)
+        if not len(idx):
+            return None
+        cx = int(idx[np.argmin(np.abs(idx - cx))])
+    left = cx
+    while left > 0 and cols[left - 1]:
+        left -= 1
+    right = cx
+    while right + 1 < len(cols) and cols[right + 1]:
+        right += 1
+    return left, right + 1
+
+
+def _fill(
+    paragraphs: list[list[str]],
+    spans: list[tuple[int, int]],
+    font: ImageFontT,
+    spacing: float,
+    pad: int,
+) -> list[str] | None:
+    lines: list[str] = []
+    for words in paragraphs:
+        current = ""
+        for word in words:
+            joiner = "" if current.endswith("-") or not current else " "
+            trial = current + joiner + word
+            index = len(lines)
+            if index >= len(spans):
+                return None
+            limit = spans[index][1] - spans[index][0] - 2 * pad
+            if text_width(font, trial, spacing) <= limit:
+                current = trial
+                continue
+            if not current:
+                return None  # uma palavra sozinha não cabe: não se corta palavra
+            lines.append(current)
+            index = len(lines)
+            if index >= len(spans):
+                return None
+            limit = spans[index][1] - spans[index][0] - 2 * pad
+            if text_width(font, word, spacing) > limit:
+                return None
+            current = word
+        lines.append(current)
+        if len(lines) > len(spans):
+            return None
+    return lines
+
+
+def layout_text(request: LayoutRequest, fonts: FontManager) -> TextLayout:
+    text = request.text.strip()
+    source, missing, _warnings = fonts.choose(list(request.chain), text, request.language)
+    if source is None:
+        return TextLayout(None, 0, reason="missing_glyphs: " + "".join(missing[:20]))
+    box = mask_bbox(request.area)
+    if box is None or not text:
+        return TextLayout(source, 0, reason="empty_area" if box is None else "empty_text")
+    ys, xs = np.nonzero(request.area)
+    cy, cx = int(ys.mean()), int(xs.mean())
+    sizes = (
+        [request.fixed_size]
+        if request.fixed_size
+        else list(range(request.max_size, request.min_size - 1, -1))
+    )
+    paragraphs = (
+        [[p] for p in text.split("\n")] if request.explicit_lines else
+        tokens(text, request.hyphenate)
+    )  # fmt: skip
+    for size in sizes:
+        font = fonts.load(source, size)
+        pad = round(size * request.stroke_ratio) + 1
+        if request.vertical:
+            found = _vertical(text, font, size, request, box, cx, cy, pad)
+        else:
+            found = _horizontal(paragraphs, font, size, request, box, cx, cy, pad)
+        if found is not None:
+            lines, lh = found
+            return TextLayout(source, size, lines, lh, request.vertical, True,
+                              round(size * request.stroke_ratio))  # fmt: skip
+    return TextLayout(source, request.min_size, reason="overflow")
+
+
+def _horizontal(
+    paragraphs: list[list[str]],
+    font: ImageFontT,
+    size: int,
+    request: LayoutRequest,
+    box: dict[str, int],
+    cx: int,
+    cy: int,
+    pad: int,
+) -> tuple[list[Line], int] | None:
+    ascent, descent = font.getmetrics()
+    lh = ascent + descent
+    gap = round(lh * (request.line_spacing - 1.0))
+    min_lines = sum(1 for p in paragraphs) if paragraphs else 1
+    max_lines = max(1, (box["height"] + gap) // max(lh + gap, 1))
+    for count in range(min_lines, max_lines + 1):
+        total = count * lh + (count - 1) * gap
+        top = cy - total // 2
+        if top - pad < box["y"] or top + total + pad > box["y"] + box["height"]:
+            top = max(box["y"] + pad, min(top, box["y"] + box["height"] - total - pad))
+        spans: list[tuple[int, int]] = []
+        for i in range(count):
+            y1 = top + i * (lh + gap) - pad
+            span = _row_span(request.area, y1, y1 + lh + 2 * pad, cx)
+            if span is None:
+                break
+            spans.append(span)
+        if len(spans) < count:
+            continue
+        lines = _fill(paragraphs, spans, font, request.letter_spacing, pad)
+        if lines is None:
+            continue
+        # Recentraliza verticalmente com o número real de linhas.
+        used = len(lines)
+        total = used * lh + (used - 1) * gap
+        top = cy - total // 2
+        out: list[Line] = []
+        for i, line_text in enumerate(lines):
+            y = top + i * (lh + gap)
+            span = _row_span(request.area, y - pad, y + lh + pad, cx)
+            if span is None:
+                break
+            width = int(np.ceil(text_width(font, line_text, request.letter_spacing)))
+            if width > span[1] - span[0] - 2 * pad:
+                break
+            if request.align == "left":
+                x = span[0] + pad
+            elif request.align == "right":
+                x = span[1] - pad - width
+            else:
+                # Centro comum do bloco, deslocado só o necessário para caber no contorno.
+                x = min(max(cx - width // 2, span[0] + pad), span[1] - pad - width)
+            out.append(Line(line_text, int(x), int(y), width))
+        if len(out) == used:
+            return out, lh
+    return None
+
+
+def _vertical(
+    text: str,
+    font: ImageFontT,
+    size: int,
+    request: LayoutRequest,
+    box: dict[str, int],
+    cx: int,
+    cy: int,
+    pad: int,
+) -> tuple[list[Line], int] | None:
+    chars = [c for c in text if not c.isspace()]
+    step = round(size * request.line_spacing)
+    col_w = round(size * 1.15)
+    max_cols = max(1, box["width"] // col_w)
+    for cols in range(1, max_cols + 1):
+        per_col = -(-len(chars) // cols)
+        height = per_col * step
+        top = cy - height // 2
+        left = cx - (cols * col_w) // 2
+        ok = True
+        for c in range(cols):
+            x1 = left + c * col_w
+            band = request.area[max(top - pad, 0) : top + height + pad, max(x1, 0) : x1 + col_w]
+            if top - pad < 0 or band.shape[0] < height + 2 * pad or not band.all():
+                ok = False
+                break
+        if not ok:
+            continue
+        lines: list[Line] = []
+        for c in range(cols):
+            column = "".join(chars[c * per_col : (c + 1) * per_col])
+            # Colunas da direita para a esquerda.
+            x = left + (cols - 1 - c) * col_w + (col_w - size) // 2
+            lines.append(Line(column, int(x), int(top), size))
+        return lines, step
+    return None
+
+
+def draw_layout(
+    layout: TextLayout,
+    fonts: FontManager,
+    canvas_size: tuple[int, int],
+    *,
+    fill: tuple[int, int, int],
+    stroke_fill: tuple[int, int, int] | None,
+    letter_spacing: float = 0.0,
+    rotation: float = 0.0,
+    center: tuple[int, int] | None = None,
+) -> Image.Image:
+    """Camada RGBA transparente com o texto (para composição e exportação)."""
+    layer = Image.new("RGBA", canvas_size, (0, 0, 0, 0))
+    if layout.font is None or not layout.fits:
+        return layer
+    font = fonts.load(layout.font, layout.size)
+    draw = ImageDraw.Draw(layer)
+    stroke = layout.stroke_width if stroke_fill is not None else 0
+    for line in layout.lines:
+        if layout.vertical:
+            for i, ch in enumerate(line.text):
+                draw.text((line.x, line.y + i * layout.line_height), ch, font=font,
+                          fill=(*fill, 255), stroke_width=stroke,
+                          stroke_fill=(*(stroke_fill or fill), 255))  # fmt: skip
+        elif letter_spacing:
+            x = float(line.x)
+            for ch in line.text:
+                draw.text((x, line.y), ch, font=font, fill=(*fill, 255), stroke_width=stroke,
+                          stroke_fill=(*(stroke_fill or fill), 255))  # fmt: skip
+                x += float(font.getlength(ch)) + letter_spacing
+        else:
+            draw.text((line.x, line.y), line.text, font=font, fill=(*fill, 255),
+                      stroke_width=stroke, stroke_fill=(*(stroke_fill or fill), 255))  # fmt: skip
+    if rotation:
+        layer = layer.rotate(rotation, resample=Image.Resampling.BICUBIC, center=center)
+    return layer

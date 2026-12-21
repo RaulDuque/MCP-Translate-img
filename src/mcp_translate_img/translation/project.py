@@ -115,7 +115,10 @@ PAGE_STATES = (
 )
 #: Reservados para a Fase 4 (não usados nesta versão).
 FUTURE_PAGE_STATES = ("cleaning", "cleaned", "rendering", "rendered")
-_MANAGED_TOP = {"pages", "exports", PROJECT_FILE, REVIEW_FILE, MEMORY_FILE, LOCAL_FILE}
+_MANAGED_TOP = {
+    "pages", "exports", PROJECT_FILE, REVIEW_FILE, MEMORY_FILE, LOCAL_FILE,
+    "chapters", "layers", "visual-review.json",  # Fase 4 (renderização)
+}  # fmt: skip
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _HASH_FIELDS = (
     "sha256", "analysis_key", "analysis_sha256", "translation_key", "translation_sha256",

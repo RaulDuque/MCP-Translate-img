@@ -39,6 +39,21 @@ translate = [
     "ctranslate2>=4.5,<5",
     "sentencepiece>=0.2,<0.3",
 ]
+# Reconstrução visual e renderização (Fase 4). CPU; nenhum modelo de IA obrigatório.
+# Versões verificadas na Fase 4: opencv-python-headless 5.1.0.95, numpy 2.5.5, fonttools 4.69.1.
+render = [
+    "opencv-python-headless>=4.8",
+    "numpy>=1.24",
+    "fonttools>=4.40",
+]
+# Inpainting por IA local (opcional): ONNX Runtime em CPU. O modelo é preparado à parte
+# (translate-img inpaint-models prepare migan).
+inpaint = [
+    "opencv-python-headless>=4.8",
+    "numpy>=1.24",
+    "fonttools>=4.40",
+    "onnxruntime>=1.20",
+]
 dev = [
     "build>=1.2",
     "psutil>=5.9",
@@ -59,9 +74,11 @@ packages = ["src/mcp_translate_img"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "config/styles" = "mcp_translate_img/_data/styles"
+"config/render" = "mcp_translate_img/_data/render"
+"assets/fonts" = "mcp_translate_img/_data/fonts"
 
 [tool.hatch.build.targets.sdist]
-include = ["src", "config", "tests", "docs", "scripts", "README.md", "LICENSE", "pyproject.toml", ".env.example"]
+include = ["src", "config", "assets", "tests", "docs", "scripts", "README.md", "LICENSE", "pyproject.toml", ".env.example"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -69,6 +86,7 @@ addopts = "-ra --strict-markers"
 markers = [
     "ocr: integração com OCR real (requer extra [ocr] e modelos preparados)",
     "translation: tradução real offline (requer extra [translate] e pacotes preparados)",
+    "inpaint: inpainting por IA local (requer extra [inpaint] e modelo preparado)",
 ]
 
 [tool.ruff]
@@ -89,5 +107,5 @@ strict = true
 files = ["src"]
 
 [[tool.mypy.overrides]]
-module = ["py3langid.*", "rapidocr.*", "ctranslate2.*", "sentencepiece.*"]
+module = ["py3langid.*", "rapidocr.*", "ctranslate2.*", "sentencepiece.*", "fontTools.*", "onnxruntime.*"]
 ignore_missing_imports = true

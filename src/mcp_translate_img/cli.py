@@ -50,7 +50,10 @@ EXIT_USAGE = 2
 EXIT_NOT_IMPLEMENTED = 3
 EXIT_PARTIAL = 4
 EXIT_OCR_UNAVAILABLE = 5
-SUBCOMMANDS = ("analyze", "models", "mt-models", "translate", "project", "review", "memory")
+SUBCOMMANDS = (
+    "analyze", "models", "mt-models", "translate", "project", "review", "memory",
+    "render", "visual", "inpaint-models",
+)  # fmt: skip
 
 _DESCRIPTION = """\
 Traduz imagens de mangás, manhwas e HQs preservando a arte.
@@ -330,7 +333,7 @@ def build_models_parser() -> argparse.ArgumentParser:
 
 def _main_subcommand(argv: list[str]) -> int:
     command, rest = argv[0], argv[1:]
-    from mcp_translate_img import cli_translate
+    from mcp_translate_img import cli_render, cli_translate
 
     builders: dict[str, Any] = {
         "analyze": (build_analyze_parser, _run_analyze),
@@ -340,6 +343,9 @@ def _main_subcommand(argv: list[str]) -> int:
         "project": (cli_translate.build_project_parser, cli_translate.run_project_cmd),
         "review": (cli_translate.build_review_parser, cli_translate.run_review),
         "memory": (cli_translate.build_memory_parser, cli_translate.run_memory),
+        "render": (cli_render.build_render_parser, cli_render.run_render),
+        "visual": (cli_render.build_visual_parser, cli_render.run_visual),
+        "inpaint-models": (cli_render.build_inpaint_parser, cli_render.run_inpaint_models),
     }
     build, run = builders[command]
     parser = build()
