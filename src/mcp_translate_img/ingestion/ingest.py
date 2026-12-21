@@ -334,7 +334,9 @@ def ingest(source: Path, config: AppConfig | None = None) -> Iterator[IngestResu
     if zipfile.is_zipfile(resolved):
         files = scan_zip(resolved, config)
         with tempfile.TemporaryDirectory(prefix=TEMP_PREFIX) as tmp:
-            work_dir = Path(tmp)
+            work_dir = Path(
+                tmp
+            ).resolve()  # nome longo: no Windows o TEMP pode vir em 8.3 (RUNNER~1)
             result = IngestResult(source=resolved, kind=InputKind.ZIP, work_dir=work_dir)
             try:
                 with zipfile.ZipFile(resolved) as archive:

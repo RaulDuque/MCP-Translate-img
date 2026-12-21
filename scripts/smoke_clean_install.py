@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -24,7 +25,17 @@ EXPECTED = "HELLO WORLD FROM THE SMOKE TEST"
 def run(*args: str) -> subprocess.CompletedProcess[str]:
     cmd = [sys.executable, "-m", "mcp_translate_img", *args]
     print("$ translate-img", " ".join(args), flush=True)
-    result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", check=False)
+    # Força UTF-8 no processo filho: no Windows do CI o console usa cp1252.
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
+    result = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=env,
+        check=False,
+    )
     print(result.stdout.strip())
     if result.stderr.strip():
         print(result.stderr.strip(), file=sys.stderr)

@@ -94,7 +94,7 @@ def test_directory_with_symlink_rejected(
         (tmp_path / "in" / "link.png").symlink_to(target)
     except (OSError, NotImplementedError):
         pytest.skip("criação de symlink indisponível neste sistema (Windows sem privilégio)")
-    with pytest.raises(InputValidationError, match="simbólicos"):
+    with pytest.raises(InputValidationError, match="links e junctions"):
         inspect_input(tmp_path / "in")
 
 
