@@ -19,6 +19,8 @@ Atualizado a cada fase. "Decisão" = escolha técnica reversível tomada pelo ex
 | L11 | Os testes de symlink são pulados no Windows sem privilégio; rodam no CI Linux. O teste de junction roda no Windows. | — | — |
 | L12 | `.env` não é lido automaticamente; só as variáveis de ambiente do processo. | O usuário precisa exportar as variáveis. | a decidir |
 | L13 | Perfis de estilo são validados, mas ainda não são aplicados a texto. | Nenhum efeito de estilo ainda. | 3 |
+| L14 | TOCTOU na pasta de saída: um processo **do mesmo usuário** que troque `diagnostics/` por um link entre a última verificação e a renomeação não é 100% evitável. Isso exigiria APIs relativas a descritores de diretório (`openat`/`renameat`), que o Python não oferece no Windows. As verificações são repetidas imediatamente antes de cada renomeação, e a pasta de preparo é criada por `mkdtemp` (0700 no POSIX). | Risco residual baixo: exige um processo local malicioso com as mesmas permissões. | — |
+| L15 | Se o processo morrer no meio da troca, o estado só é corrigido na **próxima** execução na mesma pasta, pelo diário. Até lá podem existir `.mcp-translate-img-backup-*` e `.mcp-translate-img-staging-*`. | Sem perda de dados; a pasta fica temporariamente com sobras. | — |
 
 ## Decisões técnicas (Fase 1)
 
@@ -47,4 +49,9 @@ Atualizado a cada fase. "Decisão" = escolha técnica reversível tomada pelo ex
 - **D20 — Detecção de idioma em duas camadas:** regras de escrita Unicode para CJK, onde estatística de n-gramas erra em textos curtos, e py3langid (BSD, modelo embutido, sem rede) restrito a 14 idiomas latinos, com probabilidades normalizadas. A preferência é por `und` a um palpite.
 - **D21 — Regiões brutas e grupos separados no JSON.** Cada região guarda o texto e as coordenadas originais do OCR. O grupo traz `text` (linhas separadas por `
 `) e `text_joined` (sem espaço entre caracteres CJK).
-- **D22 — `--overwrite` remove só os arquivos gerados** (`analysis.json` e `diagnostics/img-*.png`). Sem a flag, uma análise existente é recusada.
+- **D22 — `--overwrite` troca só os arquivos gerados** (`analysis.json`, conferido pelo esquema, e `diagnostics/img-NNNN.png`). Sem a flag, uma análise existente é recusada. *Revisado na auditoria do PR #4: veja D23.*
+- **D23 — Saída transacional** (`safe_output.py`). Na v0.2.0 original, `--overwrite` apagava o resultado anterior **antes** do OCR, e uma falha posterior o perdia. Agora a troca acontece só depois do sucesso: preparo isolado, validação e troca com diário. A recuperação automática acontece na próxima execução.
+- **D24 — Falha total com `--overwrite` não troca nada.** Se nenhuma página foi analisada e havia resultado anterior, ele é preservado (código 4). Falha parcial troca o resultado: o usuário pediu `--overwrite`, e o JSON registra os erros. A mesclagem por página fica para a retomada incremental da Fase 3.
+- **D25 — Hard links:** arquivos existentes nunca são abertos para escrita; são renomeados para o backup. Um hard link para um arquivo externo, inclusive o original, não altera o conteúdo externo (teste de regressão).
+- **D26 — Trava por arquivo do sistema** (`.mcp-translate-img.lock`, mantido na pasta). Apagá-lo depois de liberar abriria uma corrida entre processos, por isso ele fica.
+- **D27 — Proteção do Git:** `scripts/git_sync_guard.py` e as regras 15 e 16 do `CLAUDE.md`, após o incidente dos atalhos de `reference/`.

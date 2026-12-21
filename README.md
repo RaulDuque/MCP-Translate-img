@@ -98,7 +98,7 @@ translate-img analyze capitulo.zip --output outputs/cap --dry-run   # só valida
 | `--reading-order ltr\|rtl` | ordem dos blocos: `ltr` é ocidental (padrão); `rtl` é a de mangá |
 | `--profile multi\|korean` | conjunto de modelos de OCR |
 | `--diagnostics` | grava cópias com caixas numeradas em `diagnostics/`; o original não é alterado |
-| `--overwrite` | refaz uma análise existente, removendo só os arquivos gerados pelo programa |
+| `--overwrite` | refaz uma análise existente; a anterior só é trocada **depois** que a nova termina e é validada, e só arquivos gerados pelo programa são trocados |
 | `--json` | imprime o resumo em JSON |
 
 A saída fica em `OUTPUT/analysis.json` (esquema `mcp-translate-img/analysis`, versão `1.0`). Para cada imagem, o JSON traz:
@@ -110,6 +110,8 @@ A saída fica em `OUTPUT/analysis.json` (esquema `mcp-translate-img/analysis`, v
 
 O JSON também registra o motor e os modelos, com SHA-256, e erros individuais por página. Há um exemplo em `reports/2026-12-20_fase-2.md`.
 
+Gravação segura da saída: a nova análise é gerada numa pasta de preparo exclusiva (`.mcp-translate-img-staging-*`) dentro da saída, validada e só então troca a anterior, com diário de recuperação. Falha de OCR, configuração inválida, modelos ausentes ou interrupção **não** apagam o resultado anterior. Arquivos que não foram gerados pelo programa nunca são removidos. Links e junctions no lugar de `analysis.json` ou `diagnostics/` são recusados, e duas execuções na mesma pasta são bloqueadas. O arquivo `.mcp-translate-img.lock` fica na pasta de saída como trava e pode ser ignorado.
+
 Códigos de saída:
 
 | Código | Significado |
@@ -118,7 +120,8 @@ Códigos de saída:
 | `1` | erro inesperado |
 | `2` | entrada, uso ou configuração inválida |
 | `3` | etapa ainda não implementada (tradução) |
-| `4` | lote parcial: alguma página falhou |
+| `4` | falhas nas páginas: parciais (JSON gravado) ou totais com `--overwrite` (resultado anterior preservado) |
+| `130` | interrompido (Ctrl+C): resultado anterior intacto, temporários removidos |
 | `5` | OCR indisponível: extra `[ocr]` ou modelos ausentes |
 
 ### API Python

@@ -26,9 +26,10 @@ import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from mcp_translate_img.errors import OcrUnavailableError
+from mcp_translate_img.safe_output import atomic_replace_file, path_kind
 
 logger = logging.getLogger(__name__)
 
@@ -197,7 +198,10 @@ class FileStatus:
 
 def check_file(model: ModelFile, models_dir: Path) -> FileStatus:
     path = models_dir / model.filename
-    if not path.is_file():
+    kind = path_kind(path)
+    if kind == "link":
+        return FileStatus(model, path, False, "é link/junction (recusado)")
+    if kind != "file":
         return FileStatus(model, path, False, "ausente")
     size = path.stat().st_size
     if size != model.size:
@@ -208,13 +212,16 @@ def check_file(model: ModelFile, models_dir: Path) -> FileStatus:
 
 
 def _download(url: str, target: Path, expected_sha: str, expected_size: int) -> None:
-    """Baixa para ``*.part`` com limite de tamanho, confere o SHA-256 e só então renomeia."""
-    part = target.with_name(target.name + ".part")
-    digest = hashlib.sha256()
-    received = 0
+    """Baixa para um temporário exclusivo, com limite de tamanho e SHA-256 conferido.
+
+    Só depois da conferência o arquivo assume o nome final (troca atômica).
+    """
     request = urllib.request.Request(url, headers={"User-Agent": "mcp-translate-img"})
-    try:
-        with urllib.request.urlopen(request, timeout=60) as response, part.open("wb") as out:
+
+    def write(out: BinaryIO) -> None:
+        digest = hashlib.sha256()
+        received = 0
+        with urllib.request.urlopen(request, timeout=60) as response:
             while chunk := response.read(_CHUNK):
                 received += len(chunk)
                 if received > min(_DOWNLOAD_LIMIT, expected_size * 2):
@@ -225,11 +232,23 @@ def _download(url: str, target: Path, expected_sha: str, expected_size: int) -> 
             raise OcrUnavailableError(
                 f"SHA-256 do download de {target.name} não confere; arquivo descartado"
             )
-        part.replace(target)
+
+    try:
+        atomic_replace_file(target, write)
     except OSError as exc:
         raise OcrUnavailableError(f"falha ao baixar {url}: {exc}") from exc
-    finally:
-        part.unlink(missing_ok=True)
+
+
+def _write_all(out: BinaryIO, payload: bytes) -> None:
+    out.write(payload)
+
+
+def _copy_bundled(source: Path, target: Path) -> None:
+    def write(out: BinaryIO) -> None:
+        with source.open("rb") as src:
+            shutil.copyfileobj(src, out, _CHUNK)
+
+    atomic_replace_file(target, write)
 
 
 def prepare_models(
@@ -260,9 +279,7 @@ def prepare_models(
             bundled = _bundled_path(model)
             if bundled is not None and file_sha256(bundled) == model.sha256:
                 say(f"copiando {model.filename} do pacote rapidocr (offline)")
-                part = status.path.with_name(status.path.name + ".part")
-                shutil.copyfile(bundled, part)
-                part.replace(status.path)
+                _copy_bundled(bundled, status.path)
                 method = "copied_from_rapidocr_wheel"
             elif allow_download:
                 say(f"baixando {model.filename} de {model.url}")
@@ -295,7 +312,7 @@ def prepare_models(
 
     manifest_path = target_dir / MANIFEST_NAME
     previous: dict[str, Any] = {}
-    if manifest_path.is_file():
+    if path_kind(manifest_path) == "file":
         try:
             previous = json.loads(manifest_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -310,9 +327,8 @@ def prepare_models(
         "profiles": profiles,
         "files": sorted(files.values(), key=lambda r: r["key"]),
     }
-    tmp = manifest_path.with_name(MANIFEST_NAME + ".tmp")
-    tmp.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    tmp.replace(manifest_path)
+    payload = (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    atomic_replace_file(manifest_path, lambda out: _write_all(out, payload))
     return manifest
 
 

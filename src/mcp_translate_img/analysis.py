@@ -7,6 +7,11 @@ Não traduz e não altera imagens. Grava apenas na pasta de saída:
 
 Erros por imagem ficam isolados em ``errors``, e o lote continua. Falhas de
 segurança ou de configuração abortam antes de gravar qualquer coisa.
+
+A gravação é transacional (``safe_output``): tudo é gerado numa pasta de preparo
+exclusiva, validado e só então troca o resultado anterior. Falha de OCR, de
+configuração, modelos ausentes ou interrupção nunca destroem o resultado
+anterior, e arquivos que não foram gerados pelo programa nunca são tocados.
 """
 
 from __future__ import annotations
@@ -14,6 +19,7 @@ from __future__ import annotations
 import datetime as _dt
 import json
 import logging
+import os
 import re
 import time
 from collections import Counter
@@ -24,8 +30,14 @@ from typing import Any, Protocol
 
 from PIL import Image
 
+from mcp_translate_img import safe_output
 from mcp_translate_img.config import AppConfig
-from mcp_translate_img.errors import AnalysisOutputExistsError, InputValidationError
+from mcp_translate_img.errors import (
+    AnalysisFailedError,
+    AnalysisOutputExistsError,
+    InputValidationError,
+    OutputSafetyError,
+)
 from mcp_translate_img.ingestion import IngestedImage, ingest, load_rgb
 from mcp_translate_img.layout import GROUPING_METHOD, group_regions, join_lines
 from mcp_translate_img.models import (
@@ -45,6 +57,7 @@ SCHEMA_VERSION = "1.0"
 ANALYSIS_FILE = "analysis.json"
 DIAGNOSTICS_DIR = "diagnostics"
 _DIAGNOSTIC_NAME = re.compile(r"^img-\d{4}\.png$")
+_MAX_PREVIOUS_JSON = 512 * 1024 * 1024
 
 
 class _Engine(Protocol):
@@ -79,27 +92,77 @@ def _now() -> str:
     return _dt.datetime.now(_dt.UTC).isoformat(timespec="seconds")
 
 
-def _prepare_output(output: Path, overwrite: bool) -> None:
-    json_path = output / ANALYSIS_FILE
-    if json_path.exists():
-        if not overwrite:
-            raise AnalysisOutputExistsError(
-                f"{json_path} já existe; use --overwrite para substituir o resultado anterior"
+def _previous_results(out_dir: Path) -> list[str]:
+    """Arquivos de uma análise anterior em ``out_dir`` (caminhos relativos).
+
+    Só lista o que o programa gera: ``analysis.json`` (conferido pelo esquema)
+    e ``diagnostics/img-NNNN.png``. Link, junction ou tipo inesperado nesses
+    lugares aborta com ``OutputSafetyError``; nada é alterado.
+    """
+    found: list[str] = []
+    if safe_output.path_kind(out_dir) == "missing":
+        return found
+    safe_output.require_real_dir(out_dir, "pasta de saída")
+    json_path = out_dir / ANALYSIS_FILE
+    if safe_output.require_file_or_missing(json_path):
+        if json_path.stat().st_size > _MAX_PREVIOUS_JSON:
+            raise OutputSafetyError(f"{json_path} é grande demais para ser uma análise")
+        try:
+            schema = json.loads(json_path.read_text(encoding="utf-8")).get("schema")
+        except (OSError, ValueError, AttributeError):
+            schema = None
+        if schema != ANALYSIS_SCHEMA:
+            raise OutputSafetyError(
+                f"{json_path} não foi gerado por este programa; escolha outra pasta de saída "
+                "(nada foi alterado)"
             )
-        json_path.unlink()
-        diag = output / DIAGNOSTICS_DIR
-        if diag.is_dir():
-            # Remove apenas arquivos gerados por nós (img-NNNN.png).
-            for item in diag.iterdir():
-                if item.is_file() and _DIAGNOSTIC_NAME.match(item.name):
-                    item.unlink()
+        found.append(ANALYSIS_FILE)
+    diag = out_dir / DIAGNOSTICS_DIR
+    kind = safe_output.path_kind(diag)
+    if kind == "dir":
+        with os.scandir(diag) as entries:
+            names = sorted(e.name for e in entries if _DIAGNOSTIC_NAME.match(e.name))
+        for name in names:
+            if not safe_output.require_file_or_missing(diag / name):  # pragma: no cover
+                continue
+            found.append(f"{DIAGNOSTICS_DIR}/{name}")
+    elif kind != "missing":
+        raise OutputSafetyError(
+            f"{diag} existe mas não é uma pasta comum ({kind}); nada foi alterado"
+        )
+    return found
 
 
-def _write_json_atomic(path: Path, data: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    tmp.replace(path)
+def _check_previous(out_dir: Path, overwrite: bool) -> list[str]:
+    previous = _previous_results(out_dir)
+    if previous and not overwrite:
+        raise AnalysisOutputExistsError(
+            f"{out_dir} já contém uma análise; use --overwrite para substituí-la "
+            "(a anterior só é trocada depois que a nova terminar com sucesso)"
+        )
+    return previous
+
+
+def _validate_staged(staging: Path, data: dict[str, Any]) -> list[str]:
+    """Confere o que foi preparado antes da troca; devolve a lista de arquivos novos."""
+    stored = json.loads((staging / ANALYSIS_FILE).read_text(encoding="utf-8"))
+    if stored != data or stored.get("schema") != ANALYSIS_SCHEMA:
+        raise OutputSafetyError("analysis.json preparado não confere com o resultado")
+    expected = [ANALYSIS_FILE]
+    for entry in data["images"]:
+        rel = entry.get("diagnostic_image")
+        if rel:
+            if safe_output.path_kind(staging / rel) != "file":
+                raise OutputSafetyError(f"diagnóstico preparado ausente: {rel}")
+            expected.append(rel)
+    present = [ANALYSIS_FILE]
+    diag = staging / DIAGNOSTICS_DIR
+    if safe_output.path_kind(diag) == "dir":
+        with os.scandir(diag) as entries:
+            present += [f"{DIAGNOSTICS_DIR}/{e.name}" for e in entries]
+    if sorted(present) != sorted(expected):
+        raise OutputSafetyError("a pasta de preparo contém arquivos inesperados")
+    return expected
 
 
 def _review_reasons(
@@ -260,7 +323,15 @@ def analyze_batch(
     source_path = Path(source)
     info = inspect_input(source_path, config)
     out_dir = validate_output(info, Path(output))
-    _prepare_output(out_dir, overwrite)
+    # Recusa cedo, antes de carregar motores. Se uma troca anterior foi
+    # interrompida, ela é concluída ou desfeita aqui (sob a trava).
+    if safe_output.path_kind(out_dir) == "dir":
+        with safe_output.OutputLock(out_dir):
+            for note in safe_output.recover(out_dir):
+                logger.warning(note)
+            _check_previous(out_dir, overwrite)
+    else:
+        _check_previous(out_dir, overwrite)
 
     # 2. Motores: falha cedo (modelos ausentes) e nada é gravado.
     if engine is None:
@@ -277,11 +348,71 @@ def analyze_batch(
 
         detector = LanguageDetector(min_confidence=config.language_min_confidence)
 
+    # 3. Saída: pasta criada só agora; trava exclusiva; recuperação de trocas
+    #    interrompidas; preparo isolado. O resultado anterior fica intacto até
+    #    a troca final.
+    out_dir.mkdir(parents=True, exist_ok=True)
+    safe_output.require_real_dir(out_dir, "pasta de saída")
+    with safe_output.OutputLock(out_dir):
+        for note in safe_output.recover(out_dir):
+            logger.warning(note)
+        previous = _check_previous(out_dir, overwrite)
+        staging = safe_output.create_staging(out_dir)
+        try:
+            data = _run_analysis(
+                source_path,
+                staging=staging,
+                engine=engine,
+                detector=detector,
+                manual=manual,
+                direction=direction,
+                ocr_profile=ocr_profile,
+                diagnostics=diagnostics,
+                config=config,
+                say=say,
+            )
+            new_files = _validate_staged(staging, data)
+            summary = data["summary"]
+            if previous and summary["analyzed"] == 0 and summary["failed"] > 0:
+                raise AnalysisFailedError(
+                    f"nenhuma das {summary['failed']} imagem(ns) foi analisada; "
+                    "o resultado anterior foi preservado sem alterações"
+                )
+            safe_output.commit(out_dir, staging, old=previous, new=new_files, primary=ANALYSIS_FILE)
+        finally:
+            safe_output.safe_remove_tree(staging)
+
+    errors = data["errors"]
+    return AnalysisReport(
+        data=data,
+        output_dir=out_dir,
+        json_path=out_dir / ANALYSIS_FILE,
+        failed=len(errors),
+        needs_review=int(data["summary"]["needs_review"]),
+        diagnostics=[out_dir / rel for rel in new_files if rel != ANALYSIS_FILE],
+    )
+
+
+def _run_analysis(
+    source_path: Path,
+    *,
+    staging: Path,
+    engine: _Engine,
+    detector: _Detector | None,
+    manual: LanguageGuess | None,
+    direction: str,
+    ocr_profile: str,
+    diagnostics: bool,
+    config: AppConfig,
+    say: Callable[[str], None],
+) -> dict[str, Any]:
+    """Executa a análise gravando somente dentro de ``staging``."""
     started = time.perf_counter()
     images: list[dict[str, Any]] = []
     errors: list[dict[str, Any]] = []
-    diagnostic_paths: list[Path] = []
-    diagnostics_dir = out_dir / DIAGNOSTICS_DIR if diagnostics else None
+    diagnostics_dir = staging / DIAGNOSTICS_DIR if diagnostics else None
+    if diagnostics_dir is not None:
+        diagnostics_dir.mkdir()
 
     with ingest(source_path, config) as batch:
         for err in batch.errors:
@@ -297,7 +428,7 @@ def analyze_batch(
         for item in batch.images:
             say(f"[{item.index}] {item.name}")
             try:
-                entry, diag = _analyze_one(
+                entry, _diagnostic = _analyze_one(
                     item,
                     engine=engine,
                     detector=detector,
@@ -321,8 +452,6 @@ def analyze_batch(
                 )
                 continue
             images.append(entry)
-            if diag is not None:
-                diagnostic_paths.append(diag)
         input_block = {
             "path": str(batch.source),
             "kind": batch.kind.value,
@@ -370,16 +499,9 @@ def analyze_batch(
         "images": images,
         "errors": errors,
     }
-    json_path = out_dir / ANALYSIS_FILE
-    _write_json_atomic(json_path, data)
-    return AnalysisReport(
-        data=data,
-        output_dir=out_dir,
-        json_path=json_path,
-        failed=len(errors),
-        needs_review=needs_review,
-        diagnostics=diagnostic_paths,
-    )
+    payload = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+    safe_output.write_new_file(staging / ANALYSIS_FILE, payload.encode("utf-8"))
+    return data
 
 
 def analyze_image(

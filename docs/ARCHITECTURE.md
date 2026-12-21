@@ -62,7 +62,17 @@ Módulos planejados para as próximas fases: `detection/` (balões), `translatio
    - `group_regions`: agrupa e define a ordem de leitura.
    - Idioma por grupo e agregado.
    - Alertas de revisão e diagnóstico opcional.
-5. **JSON** gravado de forma atômica (`.tmp` → `replace`). `--overwrite` remove só `analysis.json` e `diagnostics/img-*.png`.
+5. **Saída transacional** (`safe_output.py`, auditoria do PR #4):
+   - **Trava:** `OutputLock` (`fcntl.flock` / `msvcrt.locking`), liberada se o processo morrer.
+   - **Recuperação:** trocas interrompidas são concluídas ou desfeitas pelo diário.
+   - **Preparo:** tudo é gerado em `mkdtemp(".mcp-translate-img-staging-*")` dentro da saída, no mesmo volume.
+   - **Validação:** o JSON relido precisa ser igual ao resultado, e cada diagnóstico referenciado precisa existir, sem arquivos extras.
+   - **Troca:** o backup exclusivo começa com `journal.json`. Os antigos são movidos para lá e os novos entram, com `analysis.json` por último. Qualquer exceção desfaz a troca.
+   - **O que nunca acontece:**
+     - links não são seguidos;
+     - arquivos existentes não são abertos para escrita (hard links são inofensivos);
+     - nada além de `analysis.json` (conferido pelo esquema) e `diagnostics/img-NNNN.png` é movido ou removido.
+   - **Modelos:** usam a mesma troca atômica, com temporário `mkstemp`. A ingestão de ZIP também usa `mkdtemp` + remoção que não segue links.
 
 Decisões detalhadas e limites: `docs/LIMITATIONS.md` e `reports/2026-12-20_fase-2.md`.
 

@@ -220,3 +220,23 @@ def test_legacy_translate_now_points_to_phase_3(png: Path, out_dir: Path) -> Non
     assert result.returncode == 3
     assert "Fase 3" in result.stderr
     assert not out_dir.exists()
+
+
+def test_overwrite_with_missing_models_keeps_previous_result(tmp_path: Path) -> None:
+    """Auditoria do PR #4: --overwrite não destrói o resultado anterior se a nova
+    análise nem consegue começar (modelos ausentes)."""
+    from mcp_translate_img.analysis import analyze_image
+    from tests.test_analysis import FakeDetector, FakeEngine, region, save_png
+    from tests.test_safe_output import snapshot
+
+    img = save_png(tmp_path / "in" / "p.png", (400, 300))
+    out = tmp_path / "out"
+    engine = FakeEngine({(400, 300): [region("r001", 10, 10, "HELLO THERE FRIEND")]})
+    analyze_image(img, output=out, engine=engine, detector=FakeDetector(), diagnostics=True)
+    before = snapshot(out)
+    result = run_cli(
+        "analyze", str(img), "--output", str(out), "--overwrite", "--diagnostics",
+        env={"MCP_TRANSLATE_IMG_MODELS_DIR": str(tmp_path / "sem-modelos")},
+    )  # fmt: skip
+    assert result.returncode == 5, result.stderr
+    assert snapshot(out) == before

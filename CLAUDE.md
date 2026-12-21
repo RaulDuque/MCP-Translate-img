@@ -19,4 +19,9 @@ Você é o desenvolvedor executor de **MCP Translate IMG**. O proprietário toma
 13. Gere evidências comparáveis nas duas referências visuais, quando estiverem acessíveis, com comparação visual e avaliação de preservação.
 14. Na resposta final de cada fase informe: implementado, pendente, arquivos, comandos e resultados de testes, hash/URL do commit ou PR, relatório, riscos e próximo passo.
 
+## Segurança de sincronização Git (incidente da Fase 2)
+
+15. Antes de qualquer `checkout`, `switch`, `pull`, `merge` ou `rebase`, execute `python scripts/git_sync_guard.py <destino>` (ex.: `origin/main`). Se ele listar arquivos locais em risco, faça backup fora do repositório (`--backup <pasta>`) antes de prosseguir. O Git apaga ou sobrescreve sem aviso arquivos ignorados que o destino rastreia ou rastreou; foi assim que os atalhos de `reference/` foram apagados na Fase 2.
+16. Nunca execute `git clean` (qualquer variante, incluindo `-fdx`), `git reset --hard`, `git checkout -- <caminho>`, `git restore` sobre alterações do proprietário ou `git stash drop` sem autorização expressa do proprietário.
+
 **Sua primeira tarefa:** executar `docs/PROMPT_CLAUDE_01.md`.

@@ -41,6 +41,7 @@ from mcp_translate_img.ingestion.paths import (
     validate_relative_name,
 )
 from mcp_translate_img.models import InputKind
+from mcp_translate_img.safe_output import safe_remove_tree
 
 logger = logging.getLogger(__name__)
 
@@ -333,10 +334,11 @@ def ingest(source: Path, config: AppConfig | None = None) -> Iterator[IngestResu
 
     if zipfile.is_zipfile(resolved):
         files = scan_zip(resolved, config)
-        with tempfile.TemporaryDirectory(prefix=TEMP_PREFIX) as tmp:
-            work_dir = Path(
-                tmp
-            ).resolve()  # nome longo: no Windows o TEMP pode vir em 8.3 (RUNNER~1)
+        # mkdtemp: nome imprevisível, criação atômica, 0700 no POSIX. A remoção
+        # não segue links (safe_remove_tree), mesmo no Python 3.11 no Windows.
+        # resolve(): no Windows o TEMP pode vir em nome curto 8.3 (RUNNER~1).
+        work_dir = Path(tempfile.mkdtemp(prefix=TEMP_PREFIX)).resolve()
+        try:
             result = IngestResult(source=resolved, kind=InputKind.ZIP, work_dir=work_dir)
             try:
                 with zipfile.ZipFile(resolved) as archive:
@@ -351,6 +353,8 @@ def ingest(source: Path, config: AppConfig | None = None) -> Iterator[IngestResu
             except (zipfile.BadZipFile, OSError) as exc:
                 raise InputValidationError(f"{resolved.name} inválido: {exc}") from exc
             yield result
+        finally:
+            safe_remove_tree(work_dir)
         return
 
     info = inspect_image(resolved, config, decode=True)

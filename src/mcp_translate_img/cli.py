@@ -10,7 +10,9 @@ Códigos de saída:
   1  erro inesperado
   2  uso incorreto ou entrada/configuração inválida
   3  etapa do pipeline ainda não implementada (nenhum arquivo é gerado)
-  4  análise concluída com falhas em parte das imagens (JSON gravado com ``errors``)
+  4  falhas nas imagens: parciais (JSON gravado com ``errors``) ou totais com
+     ``--overwrite`` (o resultado anterior é preservado, nada é trocado)
+  130 interrompido (Ctrl+C): resultado anterior intacto, temporários removidos
   5  OCR indisponível: extra ``[ocr]`` não instalado ou modelos não preparados
 """
 
@@ -338,7 +340,7 @@ def _main_subcommand(argv: list[str]) -> int:
         logger.error("%s", exc)
         return exc.exit_code
     except KeyboardInterrupt:
-        logger.error("interrompido pelo usuário; arquivos temporários foram removidos")
+        logger.error("interrompido; resultado anterior intacto, temporários removidos")
         return 130
     except Exception:
         logger.exception("erro inesperado")

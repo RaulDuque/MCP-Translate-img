@@ -58,3 +58,20 @@ class OcrUnavailableError(TranslateImgError):
 
 class AnalysisOutputExistsError(InputValidationError):
     """A pasta de saída já contém um resultado; use ``--overwrite`` para substituí-lo."""
+
+
+class OutputSafetyError(InputValidationError):
+    """Operação de saída recusada por segurança (link, junction, arquivo alheio).
+
+    Levantada antes de qualquer alteração na pasta de saída.
+    """
+
+
+class OutputLockedError(InputValidationError):
+    """Outra execução está usando a mesma pasta de saída."""
+
+
+class AnalysisFailedError(TranslateImgError):
+    """Nenhuma página foi analisada; o resultado anterior foi preservado."""
+
+    exit_code = 4
