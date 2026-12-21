@@ -430,3 +430,24 @@ def test_real_translation_with_glossary_and_v9() -> None:
     assert "aura da espada" in texts[1]
     assert all(r.glossary_violations == () for r in results)
     assert texts == [t.lower() for t in texts]
+
+
+def test_short_lines_inherit_page_language_same_script_only() -> None:
+    from dataclasses import replace
+
+    from mcp_translate_img.translation.analysis_input import dominant_script, inherit_language
+
+    data = analysis_doc((("g001", "STAY BEHIND ME!"), ("g002", "괜찮아?")))
+    image = data["images"][0]
+    image["language"] = {"language": "en", "confidence": 0.91, "method": "aggregate"}
+    for group in image["groups"]:
+        group["language"] = {"language": "und", "confidence": 0.5}
+    stay, hangul = parse_analysis(data).pages[0].units
+    assert (stay.language, stay.language_source, stay.language_confidence) == ("en", "page", 0.91)
+    assert hangul.language == "und", "nunca herda entre escritas diferentes"
+    assert dominant_script("大丈夫") == "han" and dominant_script("ありがとう") == "kana"
+    kanji = inherit_language(replace(stay, text="大丈夫", language="und"), "ja", 0.9)
+    assert kanji.language == "ja"
+    assert inherit_language(replace(stay, text="!!!", language="und"), "en", 0.9).language == "und"
+    result = translate_units([stay], MockTranslationProvider(), TranslationSettings("pt-BR"))[0]
+    assert any("herdado da página" in w for w in result.warnings)

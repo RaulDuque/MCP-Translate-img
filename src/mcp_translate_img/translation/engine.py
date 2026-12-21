@@ -144,6 +144,7 @@ class UnitResult:
             "emotion": _single(u.emotions, "none"),
             "source_language": self.source_language,
             "language_confidence": u.language_confidence,
+            "language_source": u.language_source,
             "target_language": self.target_language,
             "source_text": self.source_text,
             "source_text_corrected": self.source_text_corrected,
@@ -202,7 +203,10 @@ def _initial(
     )
     if override and override.needs_review:
         reasons.append("marcada para revisão manualmente")
-    return _Work(result, reasons=reasons)
+    work = _Work(result, reasons=reasons)
+    if unit.language_source == "page" and not settings.source_language:
+        work.warnings.append(f"idioma herdado da página ({unit.language}): frase curta")
+    return work
 
 
 def _finish(work: _Work, **changes: Any) -> UnitResult:

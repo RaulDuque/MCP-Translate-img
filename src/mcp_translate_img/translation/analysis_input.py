@@ -15,7 +15,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -52,6 +52,8 @@ class SourceUnit:
     orientation: str = "horizontal"
     region_types: tuple[str, ...] = ()
     emotions: tuple[str, ...] = ()
+    #: "group" (detecção do próprio grupo), "page" (herdado da página) ou "manual".
+    language_source: str = "group"
 
 
 @dataclass(frozen=True, slots=True)
@@ -216,6 +218,10 @@ def _page(entry: Any, index: int, chapter_override: dict[str, str] | None) -> Pa
             )
         )
     units.sort(key=lambda u: (u.reading_order, u.group_id))
+    page_language = entry.get("language")
+    if isinstance(page_language, dict):
+        tag, conf = _language(page_language, f"{where}.language")
+        units = [inherit_language(u, tag, conf) for u in units]
     reasons = entry.get("review_reasons") or []
     return PageInput(
         page_id=page_id,
@@ -280,3 +286,43 @@ def load_analysis(path: Path, *, chapter_override: dict[str, str] | None = None)
     return parse_analysis(
         data, sha256=hashlib.sha256(raw).hexdigest(), chapter_override=chapter_override
     )
+
+
+def dominant_script(text: str) -> str | None:
+    """Escrita predominante das letras do texto: latin, hangul, kana, han ou None."""
+    counts = {"latin": 0, "hangul": 0, "kana": 0, "han": 0}
+    for ch in text:
+        code = ord(ch)
+        if 0xAC00 <= code <= 0xD7AF or 0x1100 <= code <= 0x11FF or 0x3130 <= code <= 0x318F:
+            counts["hangul"] += 1
+        elif 0x3040 <= code <= 0x30FF:
+            counts["kana"] += 1
+        elif 0x4E00 <= code <= 0x9FFF or 0x3400 <= code <= 0x4DBF:
+            counts["han"] += 1
+        elif ch.isalpha() and code < 0x0250:
+            counts["latin"] += 1
+    if counts["kana"]:
+        return "kana"  # japonês mistura kana e kanji
+    best = max(counts, key=lambda k: counts[k])
+    return best if counts[best] else None
+
+
+_SCRIPTS_FOR = {"ko": {"hangul"}, "ja": {"kana", "han"}, "zh": {"han"}}
+
+
+def inherit_language(unit: SourceUnit, page_tag: str, page_conf: float | None) -> SourceUnit:
+    """Grupo com idioma indeterminado herda o idioma da página, se a escrita for compatível.
+
+    Frases curtas ("STAY BEHIND ME!", "大丈夫") raramente têm confiança própria; o
+    idioma da página (calculado sobre todo o texto) é a melhor evidência. Nunca
+    herda entre escritas diferentes (ex.: Hangul numa página em inglês).
+    """
+    if unit.language != UNDETERMINED_LANGUAGE or page_tag == UNDETERMINED_LANGUAGE:
+        return unit
+    script = dominant_script(unit.text)
+    base = page_tag.split("-")[0]
+    allowed = _SCRIPTS_FOR.get(base, {"latin"})
+    if script is None or script not in allowed:
+        return unit
+    return replace(unit, language=page_tag, language_confidence=page_conf,
+                   language_source="page")  # fmt: skip
