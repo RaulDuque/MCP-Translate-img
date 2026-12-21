@@ -11,6 +11,7 @@ traduzida.
 |---|---|---|
 | `uniform` | contexto liso: desvio ≤ 2 e textura ≤ 1% | cor mediana do contexto |
 | `gradient` | plano ajustado ao contexto com erro RMS ≤ 6 e textura ≤ 2% | plano de cor (x, y) por mínimos quadrados |
+| `smooth` (004-B) | desvio ≤ 8 e textura ≤ 2%, em máscara de qualquer tamanho | convolução normalizada: média gaussiana do fundo conhecido, com raio igual à maior distância até ele. Passa pelo portão de qualidade (cor média deslocada) |
 | `telea` / `ns` | desvio ≤ 24, textura ≤ 2% e área ≤ 60 mil px | `cv2.inpaint` (Telea / Navier-Stokes), raio 3 |
 | `ai` | só se um provedor de IA foi configurado e o desvio é ≤ 80 | modelo local (abaixo), com portão de qualidade |
 | `preserve` | nenhum dos anteriores | nada é apagado; a unidade fica `preserved` |

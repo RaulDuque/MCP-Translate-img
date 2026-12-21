@@ -207,6 +207,14 @@ def detect_bubbles(
             result = _no_bubble(unit, text_area, bg, std)
         else:
             interior, polygon, page_edge = found
+            # Fundo medido DENTRO do balão: texto encostado no contorno punha a linha
+            # preta no anel e um balão branco liso parecia texturizado (004-B §17).
+            inside = ring & erode(interior, 2)
+            if int(inside.sum()) >= max(30, int(0.3 * ring.sum())):
+                samples = rgb[inside].astype(np.float64)
+                bg = np.median(samples, axis=0)
+                std = float(np.sqrt(((samples - bg) ** 2).sum(axis=1)).mean())
+                share = float(np.mean(np.sqrt(((samples - bg) ** 2).sum(axis=1)) <= tolerance / 2))
             result = _bubble(unit, text_area, interior, polygon, bg, std, margin_ratio)
             if page_edge:
                 # Balão cortado pela borda da página: comum, mas também é como um vão

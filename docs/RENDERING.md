@@ -41,8 +41,15 @@ Para obras: `mcp_translate_img.render.project` (`render_project`, `render_status
    - autorizada;
    - remoção;
    - composição.
-5. **Limpeza.** Métodos uniforme, degradê, Telea/NS e IA opcional. Se o fundo não for
-   seguro, o original é **preservado**. Ver [INPAINTING.md](INPAINTING.md).
+
+   Balões com áreas sobrepostas (≥ 50% da menor) formam um **contêiner
+   compartilhado**, dividido entre as unidades: cada pixel fica com o texto mais
+   próximo. A área de composição exclui o texto de outras unidades (com margem) e
+   a arte nítida dentro do contêiner, como separadores e ícones (004-B).
+5. **Limpeza.** Métodos uniforme, degradê, suave (`smooth`, média gaussiana do
+   fundo vizinho para brilhos suaves e máscaras grandes, 004-B), Telea/NS e IA
+   opcional. Se o fundo não for seguro, o original é **preservado**. Ver
+   [INPAINTING.md](INPAINTING.md).
 6. **Tipografia.** Usa métricas reais das fontes e respeita o contorno do balão.
    *Overflow* vira revisão, e o texto **nunca é reescrito**. Ver
    [TYPESETTING.md](TYPESETTING.md) e [FONTS.md](FONTS.md).

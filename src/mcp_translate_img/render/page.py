@@ -44,6 +44,7 @@ from mcp_translate_img.render.raster import (
     Mask,
     Pixels,
     Raster,
+    color_distance,
     color_distance_near,
     dilate,
     empty_mask,
@@ -219,16 +220,129 @@ def contrast_ratio(a: Sequence[float], b: Sequence[float]) -> float:
     return (hi + 0.05) / (lo + 0.05)
 
 
-def _partition(units: Sequence[UnitGeom], area: Mask, height: int, width: int) -> dict[str, Mask]:
-    """Divide uma área entre várias unidades (pixel → unidade de texto mais próxima)."""
-    if len(units) == 1:
-        return {units[0].id: area}
+#: Balões cujas áreas internas se sobrepõem nesta fração (da menor) formam um único
+#: contêiner: painéis de aviso/créditos detectados uma vez por parágrafo (004-B §17).
+SHARED_CONTAINER_OVERLAP = 0.5
+
+
+def _partition(
+    members: Sequence[tuple[UnitGeom, Mask]], height: int, width: int
+) -> dict[str, Mask]:
+    """Divide áreas entre unidades: cada pixel fica com a unidade de texto mais próxima.
+
+    ``members``: (unidade, área permitida). A unidade recebe a interseção da sua área
+    com os pixels mais próximos dela; o cálculo é feito só no recorte das áreas.
+    """
+    if len(members) == 1:
+        unit, area = members[0]
+        return {unit.id: area}
+    union = np.zeros((height, width), dtype=bool)
+    for unit, area in members:
+        union |= area | unit_text_area(unit, height, width)
+    box = mask_bbox(union)
+    if box is None:
+        return {unit.id: area for unit, area in members}
+    ys = slice(box["y"], box["y"] + box["height"])
+    xs = slice(box["x"], box["x"] + box["width"])
     distances = []
-    for unit in units:
-        inverse = (~unit_text_area(unit, height, width)).astype(np.uint8)
+    for unit, _ in members:
+        inverse = (~unit_text_area(unit, height, width)[ys, xs]).astype(np.uint8)
         distances.append(cv2.distanceTransform(inverse, cv2.DIST_L2, 3))
     owner = np.argmin(np.stack(distances), axis=0)
-    return {u.id: area & (owner == i) for i, u in enumerate(units)}
+    out: dict[str, Mask] = {}
+    for i, (unit, area) in enumerate(members):
+        mine = np.zeros((height, width), dtype=bool)
+        mine[ys, xs] = area[ys, xs] & (owner == i)
+        out[unit.id] = mine
+    return out
+
+
+#: Distância RGB ao fundo a partir da qual um pixel do contêiner é arte (ornamento,
+#: linha, ícone) e não fundo. Mais alta que a tolerância do balão: só arte nítida.
+FOREIGN_ART_DISTANCE = 60.0
+#: Manchas menores que isto (px) são ruído/compressão, não arte.
+FOREIGN_ART_MIN_PIXELS = 12
+
+
+def avoid_foreign_art(
+    area: Mask,
+    rgb: Pixels,
+    bubble: bubble_mod.BubbleResult,
+    page_text: Mask,
+    own_text: Mask,
+    line: int,
+) -> Mask:
+    """Tira da área de composição o que não pode ser coberto (004-B §17).
+
+    1. Texto de outras unidades da página (com margem): o texto novo nunca
+       encosta em texto alheio, desenhado ou preservado;
+    2. Arte dentro do contêiner (separadores, ícones): o interior preenchido do
+       balão é área útil e o texto novo passaria por cima deles. Pixels nítidos que
+       destoam do fundo e não pertencem a texto saem da área, com margem.
+
+    O texto original da própria unidade não é afetado: é limpo pela máscara dela.
+    """
+    margin = max(2, line // 3)
+    others = page_text & ~own_text
+    if others.any():
+        area = area & ~dilate(others, margin)
+    if bubble.kind != "bubble" or bubble.background is None:
+        return area
+    box = mask_bbox(area)
+    if box is None:
+        return area
+    ys = slice(box["y"], box["y"] + box["height"])
+    xs = slice(box["x"], box["x"] + box["width"])
+    bg = np.array(bubble.background[:3], dtype=np.float64)
+    text_zone = dilate(page_text[ys, xs], margin)
+    foreign = (color_distance(rgb[ys, xs], bg) > FOREIGN_ART_DISTANCE) & area[ys, xs] & ~text_zone
+    if not foreign.any():
+        return area
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(
+        foreign.astype(np.uint8), connectivity=8
+    )
+    keep = np.zeros(count, dtype=bool)
+    keep[1:] = np.asarray(stats)[1:, cv2.CC_STAT_AREA] >= FOREIGN_ART_MIN_PIXELS
+    art: Mask = keep[np.asarray(labels, dtype=np.int32)]
+    if not art.any():
+        return area
+    out = area.copy()
+    out[ys, xs] &= ~dilate(art, margin)
+    return out
+
+
+def shared_containers(
+    detected: Sequence[bubble_mod.BubbleResult],
+) -> list[list[bubble_mod.BubbleResult]]:
+    """Agrupa balões que são, na prática, o mesmo contêiner (áreas sobrepostas)."""
+    parent = list(range(len(detected)))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    boxes = [b.bbox if b.kind == "bubble" else None for b in detected]
+    for i, a in enumerate(detected):
+        for j in range(i + 1, len(detected)):
+            ba, bb = boxes[i], boxes[j]
+            if ba is None or bb is None:
+                continue
+            y0, y1 = max(ba["y"], bb["y"]), min(ba["y"] + ba["height"], bb["y"] + bb["height"])
+            x0, x1 = max(ba["x"], bb["x"]), min(ba["x"] + ba["width"], bb["x"] + bb["width"])
+            if y0 >= y1 or x0 >= x1:
+                continue
+            ia, ib = a.interior[y0:y1, x0:x1], detected[j].interior[y0:y1, x0:x1]
+            shared = int(np.count_nonzero(ia & ib))
+            smaller = min(int(np.count_nonzero(a.interior)),
+                          int(np.count_nonzero(detected[j].interior)))  # fmt: skip
+            if smaller and shared >= SHARED_CONTAINER_OVERLAP * smaller:
+                parent[find(j)] = find(i)
+    groups: dict[int, list[bubble_mod.BubbleResult]] = {}
+    for i, bubble in enumerate(detected):
+        groups.setdefault(find(i), []).append(bubble)
+    return list(groups.values())
 
 
 def render_page(
@@ -259,9 +373,17 @@ def render_page(
         for uid in bubble.unit_ids:
             bubble_of[uid] = bubble
     composition_of: dict[str, Mask] = {}
-    for bubble in detected:
-        members = [geometry.units[uid] for uid in bubble.unit_ids]
-        composition_of.update(_partition(members, bubble.usable, height, width))
+    for group in shared_containers(detected):
+        members = [(geometry.units[uid], b.usable) for b in group for uid in b.unit_ids]
+        composition_of.update(_partition(members, height, width))
+        if len(group) > 1:
+            for bubble in group:
+                if "shared_container" not in bubble.alerts:
+                    bubble.alerts.append("shared_container")
+
+    page_text = empty_mask(height, width)
+    for geom in valid:
+        page_text |= unit_text_area(geom, height, width)
 
     outcomes: list[UnitOutcome] = []
     page_alerts: list[str] = []
@@ -286,7 +408,7 @@ def render_page(
             continue
         outcome = _render_unit(
             raw, geom, bubble_of[geom.id], composition_of.get(geom.id), ov, overrides,
-            work, rgb, raster, options, fonts,
+            work, rgb, raster, options, fonts, page_text,
         )  # fmt: skip
         if outcome.state in DRAWN and outcome.layer is not None:
             alpha = np.asarray(outcome.layer.getchannel("A")) > 0
@@ -468,6 +590,7 @@ def _render_unit(
     raster: Raster,
     options: RenderOptions,
     fonts: FontManager,
+    page_text: Mask | None = None,
 ) -> UnitOutcome:
     profile = options.profile
     height, width = raster.height, raster.width
@@ -513,6 +636,9 @@ def _render_unit(
     area = composition if composition is not None else bubble.usable
     if ov is not None and ov.area:
         area = polygon_mask(height, width, ov.area)
+    elif page_text is not None:
+        own = unit_text_area(geom, height, width)
+        area = avoid_foreign_art(area, rgb, bubble, page_text, own, line_height(geom))
     outcome.composition = area
 
     display = text
@@ -574,10 +700,15 @@ def _render_unit(
         return outcome
     method = ov.clean_method if ov and ov.clean_method else options.clean_method
     exclude = None
+    if bubble.kind == "bubble":
+        # O fundo a reconstruir é o de DENTRO do balão: contorno e arte de fora não
+        # são amostra (texto encostado no contorno punha a linha no contexto).
+        exclude = ~bubble.interior
     if bubble.flat and bubble.background is not None:
         bg_color = np.array(bubble.background[:3], dtype=np.float64)
         far = color_distance_near(rgb, bg_color, masks.authorized, 8) > 45  # contexto: até 6 px
-        exclude = far & bubble.interior & ~masks.removal
+        inner_far = far & bubble.interior & ~masks.removal
+        exclude = inner_far if exclude is None else exclude | inner_far
     cleaned = clean_unit(
         work, masks.authorized, masks.removal, method=method,
         provider=options.inpainting, exclude=exclude,

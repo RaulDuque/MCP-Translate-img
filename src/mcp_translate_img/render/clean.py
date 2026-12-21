@@ -30,6 +30,9 @@ from mcp_translate_img.render.raster import Mask, Pixels, dilate, mask_bbox
 
 FLAT_STD = 2.0  # fundo praticamente liso: cor mediana
 GRADIENT_MAX_RMS = 6.0
+#: Fundo de baixa variação (brilho suave, ruído de compressão) sem textura: média
+#: gaussiana ponderada do fundo vizinho, para qualquer tamanho de máscara (004-B §18).
+SMOOTH_MAX_STD = 8.0
 CV_INPAINT_MAX_STD = 24.0
 CV_INPAINT_MAX_PIXELS = 60_000
 AI_MAX_STD = 80.0
@@ -156,6 +159,8 @@ def clean_unit(
             chosen = "uniform"
         elif plane is not None and plane[1] <= GRADIENT_MAX_RMS and texture <= MAX_TEXTURE_CV:
             chosen = "gradient"
+        elif std <= SMOOTH_MAX_STD and texture <= MAX_TEXTURE_CV:
+            chosen = "smooth"
         elif (
             std <= CV_INPAINT_MAX_STD
             and texture <= MAX_TEXTURE_CV
@@ -175,6 +180,15 @@ def clean_unit(
         if plane is None:
             return CleanResult("preserve", False, "contexto insuficiente para degradê", std, 0)
         work[removal] = plane[0].astype(np.uint8).reshape(-1, channels)
+    elif chosen == "smooth":
+        filled = _smooth_fill(work, context, removal)
+        if filled is None:
+            reason = "contexto insuficiente para preenchimento"
+            return CleanResult("preserve", False, reason, std, 0)
+        problem = ai_fill_problem(filled.astype(np.float64), samples)
+        if problem:
+            return CleanResult("preserve", False, f"preenchimento rejeitado: {problem}", std, 0)
+        work[removal] = filled
     elif chosen in ("telea", "ns"):
         _cv_inpaint(work, removal, chosen)
     elif chosen == "ai":
@@ -225,6 +239,29 @@ def _crop_box(removal: Mask, pad: int) -> tuple[int, int, int, int]:
     x2 = min(box["x"] + box["width"] + pad, w)
     y2 = min(box["y"] + box["height"] + pad, h)
     return x1, y1, x2, y2
+
+
+def _smooth_fill(work: np.ndarray, context: Mask, removal: Mask) -> np.ndarray | None:
+    """Convolução normalizada: cada pixel da máscara recebe a média gaussiana do
+    fundo conhecido em volta. O raio acompanha a maior distância até o fundo."""
+    bx1, by1, bx2, by2 = _crop_box(removal, 2)
+    inside = np.ascontiguousarray(removal[by1:by2, bx1:bx2]).astype(np.uint8)
+    far = float(np.max(np.asarray(cv2.distanceTransform(inside, cv2.DIST_L2, 3))))
+    sigma = max(2.0, far)
+    pad = int(3 * sigma) + 2
+    x1, y1, x2, y2 = _crop_box(removal, pad)
+    known = context[y1:y2, x1:x2].astype(np.float32)
+    values = work[y1:y2, x1:x2].astype(np.float32)
+    weight = cv2.GaussianBlur(known, (0, 0), sigma)
+    region = removal[y1:y2, x1:x2]
+    if float(np.min(np.asarray(weight)[region])) < 1e-3:
+        return None
+    channels = []
+    for c in range(values.shape[2]):
+        total = cv2.GaussianBlur(values[:, :, c] * known, (0, 0), sigma)
+        channels.append(total / np.maximum(weight, 1e-6))
+    filled = np.stack(channels, axis=2)[region]
+    return np.clip(np.rint(filled), 0, 255).astype(np.uint8)
 
 
 def _cv_inpaint(work: np.ndarray, removal: Mask, method: str) -> None:

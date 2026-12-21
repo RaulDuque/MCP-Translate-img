@@ -49,6 +49,9 @@ MAX_INK_FRACTION = 0.65  # tinta / área autorizada acima disso = máscara exces
 MIN_INK_PIXELS = 6
 HALO_RADIUS = 2  # px em volta da tinta removidos em fundo liso (antialiasing/JPEG)
 HALO_TOLERANCE = 6.0  # distância ao fundo do halo mais externo
+#: Alcance do "ringing" do JPEG em volta de letras claras sobre fundo escuro liso
+#: (blocos 8x8): visto na avaliação 004-B como fantasma das letras após a limpeza.
+HALO_WIDE = 8
 
 
 @dataclass
@@ -103,6 +106,9 @@ def build_masks(
     height, width = rgb.shape[:2]
     text_area = unit_text_area(unit, height, width)
     pad = max(3, int(line_height(unit) * 0.2))
+    if bubble.flat:
+        # Fundo liso: o halo do JPEG vai além do contorno do OCR (sempre dentro do balão).
+        pad += HALO_WIDE
     authorized = dilate(text_area, pad)
     if bubble.kind == "bubble":
         authorized &= erode(bubble.interior, 2)
@@ -113,7 +119,7 @@ def build_masks(
     if flat:
         # Balão de fundo liso: tinta = tudo o que se afasta da cor do fundo.
         bg = np.array(bubble.background[:3], dtype=np.float64)
-        bg_dist = color_distance_near(rgb, bg, authorized, HALO_RADIUS + 4)
+        bg_dist = color_distance_near(rgb, bg, authorized, HALO_WIDE + 2)
         ink = (bg_dist > tolerance) & authorized
         method = "background_distance"
     else:
@@ -131,6 +137,7 @@ def build_masks(
         # dentro da área autorizada, que nunca inclui o contorno do balão.
         removal |= dilate(ink, HALO_RADIUS) & authorized
         removal |= dilate(ink, HALO_RADIUS + 2) & authorized & (bg_dist > HALO_TOLERANCE)
+        removal |= dilate(ink, HALO_WIDE) & authorized & (bg_dist > HALO_TOLERANCE)
     ink_count = int((ink | soft).sum())
     manual = False
     for poly in add:
