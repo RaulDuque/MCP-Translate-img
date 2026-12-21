@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 from PIL import Image
 
@@ -406,3 +407,68 @@ def test_migan_inpainting_real(tmp_path: Path) -> None:
     unit = soft["units"][0]
     assert unit["clean"]["method"] == "ai", unit["reasons"]
     assert unit["state"] == "review" and "ai_inpainting" in unit["reasons"]
+
+
+def _page_and_unit(out: Path, rel: str = "Capítulo 001/001.png") -> tuple[str, str]:
+    manifest = json.loads((out / "project.json").read_text(encoding="utf-8"))
+    pid = next(k for k, e in manifest["pages"].items() if e["path"] == rel)
+    return pid, f"{pid}/g001"
+
+
+def test_visual_marks_locked_approved_and_lines(
+    translated: tuple[Path, Path, FakeEngine],
+) -> None:
+    _work, out, _engine = translated
+    rp.render_project(out, options=V9)
+    _pid, unit = _page_and_unit(out)
+    page_png = out / "chapters/Capítulo 001/001.png"
+    doc_path = out / "pages/Capítulo 001/001.png.render.json"
+    before = load_raster(page_png).pixels.copy()
+    # locked: outro perfil muda o resto da obra, mas não a unidade travada.
+    assert run_cli("visual", "set", str(out), unit, "--mark", "locked").returncode == 0
+    report = rp.render_project(out, options=make_options(profile="neutral"))
+    assert "Capítulo 001/001.png" in report.rendered
+    unit_doc = json.loads(doc_path.read_text("utf-8"))["units"][0]
+    assert unit_doc["state"] == "rendered" and unit_doc["reasons"] == ["locked"]
+    assert np.array_equal(load_raster(page_png).pixels, before), "resultado travado mantido"
+    other = json.loads((out / "pages/Capítulo 001/002.png.render.json").read_text("utf-8"))
+    assert other["settings"]["profile"]["id"] == "neutral"
+    # --lines só pode mudar as quebras; texto diferente é recusado na renderização.
+    assert run_cli("visual", "set", str(out), unit, "--mark", "pending").returncode == 0
+    res = run_cli("visual", "set", str(out), unit, "--mark", "approved",
+                  "--lines", "tradução:\\npage 1 ok")  # fmt: skip
+    assert res.returncode == 0, res.stderr
+    rp.render_project(out, options=V9)
+    unit_doc = json.loads(doc_path.read_text("utf-8"))["units"][0]
+    assert unit_doc["state"] == "rendered", unit_doc["reasons"]
+    assert [ln["text"] for ln in unit_doc["layout"]["lines"]] == ["tradução:", "page 1 ok"]
+    run_cli("visual", "set", str(out), unit, "--lines", "outro texto qualquer")
+    rp.render_project(out, options=V9)
+    unit_doc = json.loads(doc_path.read_text("utf-8"))["units"][0]
+    assert unit_doc["state"] == "preserved" and unit_doc["reasons"] == ["visual_lines_mismatch"]
+
+
+def test_approved_mark_clears_soft_review_reasons(tmp_path: Path) -> None:
+    from mcp_translate_img.render.review import load_visual_review, set_override, unit_basis
+
+    image, units = make_page((800, 600), [
+        Bubble(["THE NEXT DAY"], (400, 300), "no dia seguinte", shape="none", font_size=34),
+    ], art="gradient")  # fmt: skip
+    src = tmp_path / "in" / "page.png"
+    src.parent.mkdir()
+    src.write_bytes(png_bytes(image))
+    doc = translation_doc(image, units, path="page.png")
+    tr = tmp_path / "t.json"
+    tr.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    out = tmp_path / "out"
+    render_image(src, tr, out, options=V9)
+    first = json.loads((out / "page.render.json").read_text("utf-8"))["units"][0]
+    assert first["state"] == "review" and "no_bubble_found" in first["reasons"]
+    review = load_visual_review(out / "visual-review.json")  # ausente → vazio
+    page = doc["pages"][0] if "pages" in doc else doc["page"]
+    basis = unit_basis(units[0], "no dia seguinte")
+    set_override(review, page["id"], page["sha256"], units[0]["id"], basis, {"mark": "approved"})
+    (out / "visual-review.json").write_text(json.dumps(review), encoding="utf-8")
+    render_image(src, tr, out, options=V9, overwrite=True)
+    second = json.loads((out / "page.render.json").read_text("utf-8"))["units"][0]
+    assert second["state"] == "rendered" and second["reasons"] == []

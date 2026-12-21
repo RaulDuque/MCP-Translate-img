@@ -1,0 +1,59 @@
+# Revisão visual (Fase 4)
+
+Correções visuais por unidade ficam em `visual-review.json`, na pasta do projeto. O
+arquivo é persistente e versionado. Não há interface gráfica nesta fase (Fase 6): as
+correções são feitas pela CLI ou pela API, e o resultado é conferido nas camadas de
+diagnóstico (`--layers compare,masks`).
+
+```powershell
+translate-img visual list  Obra-PTBR\ [--json]
+translate-img visual set   Obra-PTBR\ p1a2b3c4d5e6/g001 --font-size 22 --color "#204080"
+translate-img visual set   Obra-PTBR\ p1a2b3c4d5e6/g001 --lines "não,\neu ganharia." --mark approved
+translate-img visual set   Obra-PTBR\ p1a2b3c4d5e6/g003 --mark preserve_original
+translate-img visual clear Obra-PTBR\ p1a2b3c4d5e6/g001
+translate-img project render Obra-PTBR\      # refaz só as páginas com correções novas
+```
+
+## Campos
+
+| Campo | Efeito |
+|---|---|
+| `--font` | fonte da unidade (id embutido, `system:ARQ` ou `file:CAMINHO`) |
+| `--font-size` | tamanho fixo (sem busca automática); não cabe → `overflow` |
+| `--color`, `--stroke auto\|none\|always` | cor do texto e contorno |
+| `--rotation`, `--offset DX DY` | ângulo e deslocamento do bloco |
+| `--lines` | quebras exatas com `\n`. **Só a posição das quebras pode mudar.** Se o texto (sem os espaços) for diferente da tradução, a correção não é aplicada (`visual_lines_mismatch`) |
+| `--letter-spacing`, `--line-spacing` | espaçamentos |
+| `--clean-method` | método de limpeza da unidade (`preserve` mantém o original) |
+| `--area`, `--bubble` | polígono da área de texto ou do balão, quando a detecção errou |
+| `--removal-add`, `--removal-subtract` | polígonos somados ou retirados da máscara de remoção, sempre dentro da autorizada |
+
+## Marcas
+
+| Marca | Efeito na renderização |
+|---|---|
+| `approved` | uma pessoa conferiu a unidade. A tradução deixa de contar como pendente, e os motivos "brandos" de revisão (`no_bubble_found`, `ai_inpainting`, `translation_not_reviewed`) não são adicionados. Falhas de segurança continuam valendo: fundo inseguro, *overflow*, máscara vazia, glifos ausentes |
+| `pending` | a unidade não é desenhada (`visual_review_pending`) |
+| `preserve_original` | o original é mantido, sem pedir revisão |
+| `do_not_translate` | igual a `preserve_original`, para texto que não deve ser traduzido (nomes, placas) |
+| `locked` | execuções automáticas não mudam a unidade. Os pixels do **resultado anterior** íntegro da mesma imagem (conferido por SHA-256) são mantidos, só dentro da área da unidade. Sem resultado anterior, o original é mantido. O resto da página é renderizado normalmente |
+
+## Validade e versões
+
+Cada correção fica vinculada:
+
+- **à página**, pelo SHA-256 da imagem;
+- **à unidade**, pela impressão digital da geometria (regiões, retângulos, polígonos) e
+  do texto traduzido usado (`basis`).
+
+Se a imagem, a geometria ou a tradução mudarem, a correção **não é apagada nem
+aplicada**. A unidade fica `preserved` com `stale_visual_review`, e a correção continua
+no arquivo para a pessoa decidir.
+
+Cada `set` cria uma nova versão (`version`), e as anteriores ficam em `history` (até
+50). O `render.json` registra a versão aplicada em cada unidade
+(`visual_review_version`). A versão das correções da página entra na chave de cache,
+então só as páginas corrigidas são refeitas.
+
+Os comandos `visual` adquirem a trava do projeto antes de ler o arquivo e gravam de
+forma atômica.

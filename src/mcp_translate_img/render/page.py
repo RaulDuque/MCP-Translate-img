@@ -84,11 +84,15 @@ class UnitOutcome:
     override_version: int | None = None
     layer: Image.Image | None = None
     composition: Mask | None = None
+    #: Unidade travada (``locked``): região copiada do resultado anterior.
+    locked_region: Mask | None = None
 
     @property
     def needs_review(self) -> bool:
         return self.state in ("review", "blocked", "failed") or (
-            self.state == "preserved" and bool(self.reasons) and self.reasons != ["manual_mark"]
+            self.state == "preserved"
+            and bool(self.reasons)
+            and self.reasons not in (["manual_mark"], ["locked"])
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -224,7 +228,10 @@ def render_page(
     fonts: FontManager,
     overrides: PageOverrides | None = None,
     analysis_regions: Mapping[str, Mapping[str, Any]] | None = None,
+    previous: PreviousRender | None = None,
 ) -> PageRender:
+    """Renderiza uma página. ``previous``: resultado anterior íntegro da mesma imagem,
+    usado só por unidades travadas (``locked``)."""
     started = time.perf_counter()
     height, width = raster.height, raster.width
     rgb = raster.rgb()
@@ -260,6 +267,11 @@ def render_page(
     for geom in valid:
         raw = by_id[geom.id]
         ov = overrides.units.get(geom.id) if overrides else None
+        if ov is not None and ov.mark == "locked" and _basis_ok(ov, overrides, raw):
+            outcome = _locked_unit(raw, geom, bubble_of[geom.id], composition_of.get(geom.id),
+                                   ov, work, rgb, previous)  # fmt: skip
+            outcomes.append(outcome)
+            continue
         outcome = _render_unit(
             raw, geom, bubble_of[geom.id], composition_of.get(geom.id), ov, overrides,
             work, rgb, raster, options, fonts,
@@ -291,6 +303,8 @@ def render_page(
     removal = empty_mask(height, width)
     authorized = empty_mask(height, width)
     for o in outcomes:
+        if o.locked_region is not None:
+            authorized |= o.locked_region
         if o.state in DRAWN and o.layer is not None and o.masks is not None:
             text_layer.alpha_composite(o.layer)
             removal |= o.masks.removal
@@ -316,6 +330,56 @@ def render_page(
         authorized=authorized, outcomes=outcomes, bubbles=detected, geometry=geometry,
         check=check, seconds=time.perf_counter() - started, state=state, alerts=page_alerts,
     )  # fmt: skip
+
+
+@dataclass
+class PreviousRender:
+    """Resultado anterior verificado (mesma imagem): pixels finais e estados por unidade."""
+
+    pixels: Pixels
+    unit_states: dict[str, str]
+
+
+def _basis_ok(
+    ov: UnitVisualOverride, overrides: PageOverrides | None, raw: Mapping[str, Any]
+) -> bool:
+    text = unit_text(raw)
+    return (
+        overrides is not None and overrides.image_matches and text is not None
+        and ov.basis == unit_basis(raw, text)
+    )  # fmt: skip
+
+
+def _locked_unit(
+    raw: Mapping[str, Any],
+    geom: UnitGeom,
+    bubble: bubble_mod.BubbleResult,
+    composition: Mask | None,
+    ov: UnitVisualOverride,
+    work: Pixels,
+    rgb: Pixels,
+    previous: PreviousRender | None,
+) -> UnitOutcome:
+    """``locked``: execuções automáticas não mudam a unidade. Mantém o resultado
+    anterior (só dentro da área autorizada da unidade) ou, sem ele, o original."""
+    outcome = UnitOutcome(geom.id, "preserved", ["locked"], unit_text(raw), bubble.id)
+    outcome.override_version = ov.version
+    previous_state = previous.unit_states.get(geom.id) if previous is not None else None
+    if previous is None or previous_state not in DRAWN:
+        return outcome
+    height, width = work.shape[:2]
+    area = polygon_mask(height, width, ov.area) if ov.area else (
+        composition if composition is not None else bubble.usable
+    )  # fmt: skip
+    masks = build_masks(rgb, geom, bubble)
+    region = (area | masks.authorized) & np.any(previous.pixels != work, axis=2)
+    work[region] = previous.pixels[region]
+    outcome.locked_region = region
+    outcome.state = previous_state
+    outcome.reasons = ["locked"] + (
+        ["locked_previous_review"] if previous_state == "review" else []
+    )
+    return outcome
 
 
 def _revert(work: Pixels, original: Pixels, outcome: UnitOutcome) -> None:
@@ -401,9 +465,10 @@ def _render_unit(
         if ov.mark == "pending":
             outcome.reasons.append("visual_review_pending")
             return outcome
-    pending = bool(raw.get("needs_review")) or raw.get("status") not in (
+    approved = ov is not None and ov.mark == "approved"
+    pending = not approved and (bool(raw.get("needs_review")) or raw.get("status") not in (
         "translated", "reviewed", "approved",
-    )  # fmt: skip
+    ))  # fmt: skip
     if pending and not options.include_unreviewed:
         outcome.reasons.append("translation_pending_review")
         return outcome
@@ -415,7 +480,14 @@ def _render_unit(
         area = polygon_mask(height, width, ov.area)
     outcome.composition = area
 
-    display = ov.lines if ov is not None and ov.lines else text
+    display = text
+    if ov is not None and ov.lines:
+        # Quebras manuais só mudam ONDE o texto quebra; o texto em si não pode mudar.
+        if " ".join(ov.lines.split()) == " ".join(text.split()):
+            display = ov.lines
+        else:
+            outcome.reasons.append("visual_lines_mismatch")
+            return outcome
     display, marker = strip_markers(display, profile.strip_markers)
     display = apply_case(display, profile.case)
     kind = speech_kind(raw, bubble, marker)
@@ -521,12 +593,13 @@ def _render_unit(
         return outcome
     outcome.layer = layer
     outcome.state = "rendered"
-    # Desenhado, mas sinalizado para revisão humana.
-    if bubble.kind == "no_bubble":
+    # Desenhado, mas sinalizado para revisão humana (a marca ``approved`` registra
+    # que uma pessoa já conferiu esta unidade com esta geometria e esta tradução).
+    if bubble.kind == "no_bubble" and not approved:
         outcome.reasons.append("no_bubble_found")
     if pending:
         outcome.reasons.append("translation_not_reviewed")
-    if cleaned.method == "ai":
+    if cleaned.method == "ai" and not approved:
         # Preenchimento gerado por IA: aprovado pelo portão automático, mas sempre
         # conferido por uma pessoa.
         outcome.reasons.append("ai_inpainting")

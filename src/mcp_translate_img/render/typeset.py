@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
+from numpy.typing import NDArray
 from PIL import Image, ImageDraw, ImageFont
 
 from mcp_translate_img.render.fonts import FontManager, FontSource
@@ -107,7 +108,7 @@ def _row_span(area: Mask, y1: int, y2: int, cx: int) -> tuple[int, int] | None:
     band = area[max(y1, 0) : max(y2, 0)]
     if band.shape[0] == 0 or band.shape[0] < (y2 - y1):
         return None
-    cols = band.all(axis=0)
+    cols: NDArray[np.bool_] = np.asarray(band.all(axis=0), dtype=bool)
     if not cols[cx]:
         idx = np.flatnonzero(cols)
         if not len(idx):

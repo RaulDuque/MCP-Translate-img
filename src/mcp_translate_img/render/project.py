@@ -28,8 +28,6 @@ demais.
 from __future__ import annotations
 
 import fnmatch
-import hashlib
-import io
 import json
 import logging
 import os
@@ -465,7 +463,8 @@ def _export_folder(
     return {"format": "images", "destination": str(destination), "images": len(items)}
 
 
-def _write_zip(target: Path, members: Sequence[tuple[str, bytes]], overwrite: bool) -> None:
+def _write_zip(target: Path, members: Sequence[tuple[str, Path | bytes]], overwrite: bool) -> None:
+    """ZIP sem compressão (PNG já é comprimido), lido um membro por vez."""
     if path_kind(target) not in ("missing", "file") or (
         path_kind(target) == "file" and not overwrite
     ):
@@ -475,12 +474,11 @@ def _write_zip(target: Path, members: Sequence[tuple[str, bytes]], overwrite: bo
     tmp = Path(tmp_name)
     try:
         with os.fdopen(fd, "wb") as handle:
-            buffer = io.BytesIO()
-            with zipfile.ZipFile(buffer, "w", zipfile.ZIP_STORED) as zf:
-                for name, data in members:
+            # Grava direto no arquivo temporário (sem montar o pacote inteiro na memória).
+            with zipfile.ZipFile(handle, "w", zipfile.ZIP_STORED) as zf:
+                for name, source in members:
                     validate_relative_name(name)
-                    zf.writestr(name, data)
-            handle.write(buffer.getvalue())
+                    zf.writestr(name, source if isinstance(source, bytes) else source.read_bytes())
             handle.flush()
             os.fsync(handle.fileno())
         tmp.replace(target)
@@ -503,7 +501,7 @@ def _export_archives(
         target = (
             destination if destination.suffix.lower() == suffix else destination.with_suffix(suffix)
         )
-        members = [(inner, path.read_bytes()) for inner, path, _ in items]
+        members: list[tuple[str, Path | bytes]] = [(inner, path) for inner, path, _ in items]
         if fmt == "zip":
             members.append(("render-report.md", report.encode("utf-8")))
         _write_zip(target, members, overwrite)
@@ -519,9 +517,11 @@ def _export_archives(
             label = "obra" if chapter == "." else chapter.replace("/", "_")
             validate_relative_name(label + suffix)
             prefix = "" if chapter == "." else chapter + "/"
-            data = [(name.removeprefix(prefix), file.read_bytes()) for name, file in files]
+            data: list[tuple[str, Path | bytes]] = [
+                (name.removeprefix(prefix), file) for name, file in files
+            ]
             target = destination / (label + suffix)
             _write_zip(target, data, overwrite)
             written.append(str(target))
-    digests = {Path(w).name: hashlib.sha256(Path(w).read_bytes()).hexdigest() for w in written}
+    digests = {Path(w).name: sha256_of(Path(w)) for w in written}
     return {"format": fmt, "files": written, "images": len(items), "sha256": digests}

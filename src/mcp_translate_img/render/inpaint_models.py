@@ -198,7 +198,8 @@ class MiganProvider:
         result = np.asarray(out)
         if result.ndim == 4:
             result = result[0].transpose(1, 2, 0)
-        return np.clip(result, 0, 255).astype(np.uint8)
+        clipped: Pixels = np.clip(result, 0, 255).astype(np.uint8)
+        return clipped
 
     def describe(self) -> dict[str, Any]:
         model = CATALOG["migan"]

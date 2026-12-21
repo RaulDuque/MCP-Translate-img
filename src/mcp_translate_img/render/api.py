@@ -51,7 +51,7 @@ from mcp_translate_img.render.fonts import FontManager
 from mcp_translate_img.render.geometry import validate_units
 from mcp_translate_img.render.inpaint import InpaintingProvider
 from mcp_translate_img.render.masks import UnitMasks, build_masks
-from mcp_translate_img.render.page import RenderOptions, render_page
+from mcp_translate_img.render.page import PreviousRender, RenderOptions, render_page
 from mcp_translate_img.render.profile import load_profile
 from mcp_translate_img.render.raster import Raster, load_raster
 from mcp_translate_img.render.review import (
@@ -197,6 +197,24 @@ def make_options(
     )
 
 
+def load_previous(root: Path, out_name: str, doc_rel: str, raster: Raster) -> PreviousRender | None:
+    """Resultado anterior para unidades travadas: só se for da MESMA imagem e íntegro."""
+    try:
+        doc = read_render(root / doc_rel)
+        if doc is None:
+            return None
+        output = doc.get("output") or {}
+        if doc.get("page", {}).get("sha256") != raster.sha256 or output.get("file") != out_name:
+            return None
+        image = load_raster(root / out_name, expected_sha256=str(output.get("sha256")))
+        if image.pixels.shape != raster.pixels.shape:
+            return None
+    except (OSError, ValueError, InputValidationError):
+        return None
+    states = {str(u.get("unit_id")): str(u.get("state")) for u in doc.get("units", [])}
+    return PreviousRender(image.pixels, states)
+
+
 def render_one(
     *,
     root: Path,
@@ -220,13 +238,16 @@ def render_one(
     if spec.width is not None and (spec.width, spec.height) != (raster.width, raster.height):
         raise InputValidationError(f"{spec.path}: dimensões diferentes das da tradução")
     overrides = page_overrides(review, spec.id, raster.sha256)
+    stem = str(PurePosixPath(out_name).with_suffix(""))
+    previous = None
+    if overrides is not None and any(o.mark == "locked" for o in overrides.units.values()):
+        previous = load_previous(root, out_name, doc_rel or f"{stem}.render.json", raster)
     result = render_page(
         raster, spec.units, page_id=spec.id, options=options, fonts=fonts,
-        overrides=overrides, analysis_regions=regions,
+        overrides=overrides, analysis_regions=regions, previous=previous,
     )  # fmt: skip
     final_png, layer_bytes, problems = build_outputs(raster, result, options)
     failed = final_png is None
-    stem = str(PurePosixPath(out_name).with_suffix(""))
     output = None
     layers: dict[str, Any] = {}
     if not (failed and keep_previous_on_failure):

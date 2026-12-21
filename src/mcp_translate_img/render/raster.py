@@ -211,4 +211,5 @@ def mask_digest(mask: Mask) -> str:
 def color_distance(pixels: Pixels, color: NDArray[np.float64]) -> NDArray[np.float64]:
     """Distância euclidiana RGB de cada pixel a uma cor."""
     diff = pixels.astype(np.float64) - color.reshape(1, 1, 3)
-    return np.sqrt((diff**2).sum(axis=2))
+    distance: NDArray[np.float64] = np.sqrt((diff**2).sum(axis=2))
+    return distance
