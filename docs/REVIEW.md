@@ -28,10 +28,12 @@ nunca o JSON diretamente. Requisitos e contrato: [EDITOR_REQUIREMENTS.md](EDITOR
 
 ```python
 from mcp_translate_img import editor
-unit = editor.get_unit(projeto, "p1a2b3c4d5e6/g001")      # camadas + revisão + histórico
-editor.edit_translation(projeto, unit["id"], "cadê o jack?",
-                        expected_revision=unit["revision"])  # conflito → EditConflictError
-editor.refresh(projeto, ["p1a2b3c4d5e6"])                  # aplica (reaproveita a máquina)
+
+unit = editor.get_unit(projeto, "p1a2b3c4d5e6/g001")  # camadas + revisão + histórico
+editor.edit_translation(
+    projeto, unit["id"], "cadê o jack?", expected_revision=unit["revision"]
+)  # conflito → EditConflictError
+editor.refresh(projeto, ["p1a2b3c4d5e6"])  # aplica (reaproveita a máquina)
 ```
 
 - **Versões:** cada unidade do `review.json` tem `revision`, `updated_at` e `history` (até
