@@ -32,15 +32,27 @@ jobs:
       - name: Fontes para as imagens sintéticas (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq fonts-dejavu-core fonts-noto-cjk
-      - name: Instalar (modo desenvolvimento, com OCR)
-        run: python -m pip install --upgrade pip && python -m pip install -e ".[dev,ocr]"
+      - name: Instalar (modo desenvolvimento, com OCR e tradução)
+        run: python -m pip install --upgrade pip && python -m pip install -e ".[dev,ocr,translate]"
+      - name: Cache do pacote de tradução en_pb (OPUS-MT, CC-BY 4.0; fora do repositório)
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/mt-cache
+          key: argos-en_pb-1d1cd5e9540c6b38
+      - name: Preparar pacote de tradução en→pt-BR (SHA-256 conferido)
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/mt-cache"
+          F="$RUNNER_TEMP/mt-cache/translate-en_pb-1_9.argosmodel"
+          [ -f "$F" ] || curl -sSfL --retry 3 -o "$F" https://argos-net.com/v1/translate-en_pb-1_9.argosmodel
+          translate-img mt-models prepare --package en_pb --from-dir "$RUNNER_TEMP/mt-cache" --offline
       - name: Ruff (lint)
         run: ruff check .
       - name: Ruff (formatação)
         run: ruff format --check .
       - name: Mypy (strict)
         run: mypy
-      - name: Pytest (unitários + integração OCR real)
+      - name: Pytest (unitários + integração OCR e tradução reais)
         run: python -m pytest -v -rs
       - name: CLI smoke test
         run: |
@@ -48,6 +60,7 @@ jobs:
           translate-img --help
           translate-img --list-styles
           translate-img models status
+          translate-img mt-models list
 
   package:
     name: instalação limpa do wheel (${{ matrix.os }})

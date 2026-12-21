@@ -66,7 +66,11 @@ def batch_result(
     hashes = {p.name: sha256_file(p) for p in inputs.iterdir()}
     out = tmp_path_factory.mktemp("out") / "analysis"
     report = analyze_batch(
-        inputs, output=out, config=AppConfig(models_dir=models_dir), diagnostics=True
+        inputs,
+        output=out,
+        config=AppConfig(models_dir=models_dir),
+        diagnostics=True,
+        ocr_profile="multi",  # linha de base da Fase 2 (o padrão agora é "auto")
     )
     assert {p.name: sha256_file(p) for p in inputs.iterdir()} == hashes, "originais intocados"
     by_name = {Path(img["name"]).stem: img for img in report.data["images"]}
@@ -229,7 +233,10 @@ def test_korean_profile_if_prepared(tmp_path: Path) -> None:
         pytest.skip("sem fonte coreana no sistema")
     image = save_case(cases["korean"], tmp_path / "in")
     multi = analyze_image(
-        image, output=tmp_path / "multi", config=AppConfig(models_dir=models.models_dir)
+        image,
+        output=tmp_path / "multi",
+        ocr_profile="multi",
+        config=AppConfig(models_dir=models.models_dir),
     )
     korean = analyze_image(
         image,
@@ -243,6 +250,22 @@ def test_korean_profile_if_prepared(tmp_path: Path) -> None:
     # Documentado: o perfil multi (PP-OCRv6) não tem Hangul no dicionário.
     multi_text = " ".join(_blocks(multi.data["images"][0]))
     assert cer("지금 뭐 하는 거야?", multi_text) > 0.5
+    # Perfil auto (padrão, Fase 3): sem --from, a segunda leitura corrige o Hangul.
+    auto = analyze_image(
+        image, output=tmp_path / "auto", config=AppConfig(models_dir=models.models_dir)
+    )
+    assert auto.data["engine"]["ocr"]["name"] == "rapidocr-auto"
+    auto_text = " ".join(_blocks(auto.data["images"][0]))
+    assert cer("지금 뭐 하는 거야?", auto_text) <= 0.05
+    assert any("segunda leitura" in w for w in auto.data["images"][0]["warnings"])
+    # Com --from ko o perfil coreano é usado direto (sem segunda leitura).
+    direct = analyze_image(
+        image,
+        output=tmp_path / "direct",
+        source_language="ko",
+        config=AppConfig(models_dir=models.models_dir),
+    )
+    assert direct.data["engine"]["ocr"]["profile"] == "korean"
 
 
 REFERENCES = {

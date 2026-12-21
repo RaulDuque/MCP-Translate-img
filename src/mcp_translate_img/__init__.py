@@ -3,13 +3,27 @@
 Fase 2 (v0.2): ingestão segura (imagem, pasta, ZIP), OCR local
 (RapidOCR/ONNX Runtime CPU, extra ``[ocr]``), detecção local de idioma,
 agrupamento heurístico e análise em JSON (``analyze_image``/``analyze_batch``).
-Tradução, limpeza e renderização **ainda não estão implementadas**.
+Fase 3 (v0.3): tradução local offline (CTranslate2 + pacotes OPUS-MT/Argos,
+extra ``[translate]``), glossários, perfis de estilo, obras com manifesto,
+retomada, memória de tradução e revisão manual. Limpeza e renderização
+(imagens traduzidas) **ainda não estão implementadas** (Fase 4).
 
 Importar este pacote não carrega OCR nem modelos.
 """
 
 from mcp_translate_img.analysis import AnalysisReport, analyze_batch, analyze_image
-from mcp_translate_img.api import plan_job, translate_batch, translate_image
+from mcp_translate_img.api import (
+    ProjectOptions,
+    ProjectReport,
+    export_translation,
+    plan_job,
+    resume_project,
+    translate_analysis,
+    translate_batch,
+    translate_image,
+    translate_project,
+    validate_translation,
+)
 from mcp_translate_img.config import AppConfig, StyleProfile, list_styles, load_style
 from mcp_translate_img.errors import (
     ConfigError,
@@ -32,7 +46,7 @@ from mcp_translate_img.models import (
     TranslationUnit,
 )
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 __all__ = [
     "AnalysisReport",
@@ -46,6 +60,8 @@ __all__ = [
     "NotImplementedStageError",
     "OcrResult",
     "OcrUnavailableError",
+    "ProjectOptions",
+    "ProjectReport",
     "RegionType",
     "RenderResult",
     "StyleProfile",
@@ -57,9 +73,14 @@ __all__ = [
     "__version__",
     "analyze_batch",
     "analyze_image",
+    "export_translation",
     "list_styles",
     "load_style",
     "plan_job",
+    "resume_project",
+    "translate_analysis",
     "translate_batch",
     "translate_image",
+    "translate_project",
+    "validate_translation",
 ]

@@ -83,3 +83,20 @@ class AnalysisFailedError(TranslateImgError):
     """Nenhuma página foi analisada; o resultado anterior foi preservado."""
 
     exit_code = 4
+
+
+class TranslationUnavailableError(TranslateImgError):
+    """Dependências de tradução ausentes ou pacotes de tradução não preparados.
+
+    Corrija com ``pip install -e ".[translate]"`` e ``translate-img mt-models prepare``.
+    """
+
+    exit_code = 6
+
+
+class LanguagePairUnavailableError(TranslationUnavailableError):
+    """Não há rota de tradução (direta ou via inglês) para o par pedido."""
+
+
+class TranslationInputError(InputValidationError):
+    """Entrada de tradução inválida (``analysis.json``, glossário, revisão ou projeto)."""

@@ -85,7 +85,17 @@ def main() -> int:
         raise SystemExit(f"idioma inesperado: {data['images'][0]['language']}")
     if hashlib.sha256(source.read_bytes()).hexdigest() != before:
         raise SystemExit("o original foi alterado!")
-    print("smoke test OK:", data["engine"]["ocr"]["rapidocr_version"], data["tool"]["version"])
+    # Fase 3: o comando translate e o perfil v9 embutido funcionam a partir do wheel
+    # (provedor simulado: sem pacotes de tradução no ambiente limpo).
+    translated = work / "translated"
+    run("translate", str(out / "analysis.json"), "--to", "pt-BR", "--provider", "mock",
+        "--style", "pt-BR-v9", "--output", str(translated))  # fmt: skip
+    result = json.loads((translated / "translation.json").read_text(encoding="utf-8"))
+    if result["summary"]["units"] < 1 or not (translated / "translation.script.txt").is_file():
+        raise SystemExit(f"tradução simulada inesperada: {result['summary']}")
+    ocr = data["engine"]["ocr"]
+    ocr = ocr.get("primary", ocr)  # perfil "auto" (padrão) descreve o leitor principal
+    print("smoke test OK:", ocr["rapidocr_version"], data["tool"]["version"])
     return 0
 
 

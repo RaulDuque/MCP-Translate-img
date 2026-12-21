@@ -1,9 +1,14 @@
 """CLI ``translate-img``.
 
 Formas de uso:
-  translate-img INPUT --to LANG --output DIR [...]   (tradução; Fase 3, ainda indisponível)
+  translate-img INPUT --to LANG --output DIR [...]   (imagem traduzida; Fase 4, indisponível)
   translate-img analyze INPUT --output DIR [...]     (OCR + idioma → analysis.json)
   translate-img models {prepare,status}              (modelos OCR, fora do repositório)
+  translate-img mt-models {list,prepare,status}      (pacotes de tradução, fora do repositório)
+  translate-img translate ANALYSIS --to LANG --output DIR   (analysis.json → translation.json)
+  translate-img project {run,resume,status,export,validate} (obras completas)
+  translate-img review {list,set,approve,flag,retranslate,clear,merge,split,order}
+  translate-img memory {stats,export,import}         (memória de tradução local)
 
 Códigos de saída:
   0  sucesso
@@ -45,7 +50,7 @@ EXIT_USAGE = 2
 EXIT_NOT_IMPLEMENTED = 3
 EXIT_PARTIAL = 4
 EXIT_OCR_UNAVAILABLE = 5
-SUBCOMMANDS = ("analyze", "models")
+SUBCOMMANDS = ("analyze", "models", "mt-models", "translate", "project", "review", "memory")
 
 _DESCRIPTION = """\
 Traduz imagens de mangás, manhwas e HQs preservando a arte.
@@ -217,7 +222,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             _emit({"dry_run": True, "job": job.to_dict()}, args.json, text, sys.stdout)
             return EXIT_OK
-        raise NotImplementedStageError("tradução", planned_phase=3)
+        logger.error(
+            "para o texto traduzido use: translate-img project run %s --to %s --output DIR",
+            args.input,
+            args.target,
+        )
+        raise NotImplementedStageError("imagem traduzida (renderização)", planned_phase=4)
     except TranslateImgError as exc:
         logger.error("%s", exc)
         return exc.exit_code
@@ -264,7 +274,8 @@ def build_analyze_parser() -> argparse.ArgumentParser:
         "--profile",
         default=None,
         metavar="NAME",
-        help="perfil de modelos OCR: multi (padrão) ou korean",
+        help="perfil OCR: auto (padrão: escolhe por evidência; --from ko usa korean), "
+        "multi ou korean",
     )
     parser.add_argument(
         "--diagnostics", action="store_true", help="gerar cópias com caixas numeradas"
@@ -319,7 +330,19 @@ def build_models_parser() -> argparse.ArgumentParser:
 
 def _main_subcommand(argv: list[str]) -> int:
     command, rest = argv[0], argv[1:]
-    parser = build_analyze_parser() if command == "analyze" else build_models_parser()
+    from mcp_translate_img import cli_translate
+
+    builders: dict[str, Any] = {
+        "analyze": (build_analyze_parser, _run_analyze),
+        "models": (build_models_parser, _run_models),
+        "mt-models": (cli_translate.build_mt_models_parser, cli_translate.run_mt_models),
+        "translate": (cli_translate.build_translate_parser, cli_translate.run_translate),
+        "project": (cli_translate.build_project_parser, cli_translate.run_project_cmd),
+        "review": (cli_translate.build_review_parser, cli_translate.run_review),
+        "memory": (cli_translate.build_memory_parser, cli_translate.run_memory),
+    }
+    build, run = builders[command]
+    parser = build()
     args = parser.parse_args(rest)
     try:
         config = AppConfig.from_env()
@@ -333,9 +356,7 @@ def _main_subcommand(argv: list[str]) -> int:
     if getattr(args, "models_dir", None) is not None:
         config = replace(config, models_dir=args.models_dir)
     try:
-        if command == "analyze":
-            return _run_analyze(args, config)
-        return _run_models(args, config)
+        return int(run(args, config))
     except TranslateImgError as exc:
         logger.error("%s", exc)
         return exc.exit_code
@@ -380,7 +401,7 @@ def _run_analyze(args: argparse.Namespace, config: AppConfig) -> int:
         return EXIT_OK
 
     from mcp_translate_img.analysis import analyze_batch
-    from mcp_translate_img.ocr.models import DEFAULT_PROFILE
+    from mcp_translate_img.ocr.auto import DEFAULT_ANALYSIS_PROFILE
 
     report = analyze_batch(
         args.input,
@@ -389,7 +410,7 @@ def _run_analyze(args: argparse.Namespace, config: AppConfig) -> int:
         reading_direction=args.reading_order,
         diagnostics=args.diagnostics,
         overwrite=args.overwrite,
-        ocr_profile=args.profile or DEFAULT_PROFILE,
+        ocr_profile=args.profile or DEFAULT_ANALYSIS_PROFILE,
         config=config,
         progress=lambda msg: logger.info("%s", msg),
     )
