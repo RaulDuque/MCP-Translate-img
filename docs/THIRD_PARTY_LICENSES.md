@@ -81,6 +81,28 @@ Modelos avaliados e **recusados**:
 
 Nenhum desses é usado. Decisão do proprietário: modelos sem licença declarada ficam só em caráter experimental, com autorização individual, e nenhum foi autorizado.
 
+## Motor contextual local (004-B, experimental e opcional)
+
+Nada aqui é dependência do pacote nem vai para o repositório. O usuário instala o
+servidor e o modelo por conta própria e informa os caminhos (`--llm-server`,
+`--llm-model`). Não há download automático. O catálogo de modelos avaliados
+(`translation/llm.py`, `LLM_MODELS`) fixa tamanho e SHA-256. Um modelo fora do
+catálogo só roda com `--accept-unverified-model`, que registra uma decisão do
+proprietário e **não** é prova de autorização jurídica.
+
+| Componente | Arquivo | Tamanho / SHA-256 | Origem (verificada em 21/12/2026) | Licença |
+|---|---|---|---|---|
+| llama.cpp `llama-server` b13581 | `llama-b13581-bin-win-cuda-13.5-x64.zip` / `…-win-cpu-x64.zip` | `aa26af619f0e…6324` / `9760b160c061…03a4` (digests da página de release no GitHub, conferidos localmente) | https://github.com/ggml-org/llama.cpp/releases/tag/b13581 | MIT |
+| CUDA runtime redistribuível (só para GPU) | `cudart-llama-bin-win-cuda-13.5-x64.zip` | `c2bf4cc202bf…9cba` | mesma release | NVIDIA CUDA EULA (componentes redistribuíveis) |
+| Qwen3.5-4B (Q4_K_M) | `Qwen3.5-4B-Q4_K_M.gguf` | 3.032.091.584 B, `217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14` | `ggml-org/Qwen3.5-4B-GGUF` @ `8d43d974efc4`; base `Qwen/Qwen3.5-4B` @ `851bf6e806ef` | **Apache-2.0** (cartão do GGUF e arquivo `LICENSE` do repositório base) |
+| Gemma 4 12B it, QAT Q4_0 | `gemma-4-12b-it-qat-q4_0.gguf` | 6.975.879.296 B, `93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b` | `google/gemma-4-12B-it-qat-q4_0-gguf` @ `29d097773436` (repositório oficial do Google, não restrito) | **Apache-2.0** (cartão: `license: apache-2.0`, `license_link` https://ai.google.dev/gemma/docs/gemma_4_license) |
+| Gemma 4 26B-A4B it (MoE), Q4_0 | `gemma-4-26B-A4B-it-Q4_0.gguf` | 14.618.145.824 B, `d208665ab1cd3a69f7a9a4bc59430e8448c8093d9b06334f566ac59d6d504a03` | `ggml-org/gemma-4-26B-A4B-it-GGUF` @ `1ca99aae748b`; base `google/gemma-4-26B-A4B-it` @ `4d7ae4984b7d` | **Apache-2.0** (cartão do GGUF e do modelo base) |
+
+Modelos vistos e **não usados**: Qwen2.5-3B (licença "other", Qwen Research), a família
+Gemma 3 (licença própria "gemma", com termos de uso adicionais), Ministral-3-8B e
+Qwen3-8B (não avaliados por falta de tempo, não por licença) e Qwen3.6-35B-A3B (19 GB,
+acima do orçamento de memória). A avaliação está em `docs/CONTEXTUAL_TRANSLATION.md`.
+
 ## Extra `[dev]`: só para desenvolvimento
 
 pytest (MIT), ruff (MIT), mypy (MIT), build 1.6.1 (MIT), psutil 7.2.2 (BSD-3-Clause, usado para medir memória no benchmark) e types-PyYAML (Apache-2.0).

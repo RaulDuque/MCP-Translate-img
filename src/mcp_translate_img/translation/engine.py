@@ -30,6 +30,7 @@ from mcp_translate_img.translation.base import TranslationProvider
 from mcp_translate_img.translation.casing import names_from_mixed_case, sentence_case
 from mcp_translate_img.translation.checks import check_translation
 from mcp_translate_img.translation.glossary import Glossary, Protected
+from mcp_translate_img.translation.llm import ContextItem, PageContext
 from mcp_translate_img.translation.reliability import MESSAGES, SUSPECT, source_alerts
 from mcp_translate_img.translation.style import apply_style
 
@@ -149,6 +150,9 @@ class UnitResult:
     checks: tuple[dict[str, str], ...] = ()
     #: Sinais de que o texto de origem pode ser arte lida pelo OCR (``reliability.py``).
     source_alerts: tuple[str, ...] = ()
+    #: Outras traduções automáticas consideradas (motor híbrido, 004-B §9). Nunca
+    #: substituem uma tradução revisada ou aprovada.
+    alternatives: tuple[dict[str, Any], ...] = ()
 
     @property
     def source_suspect(self) -> bool:
@@ -229,6 +233,7 @@ class UnitResult:
             "source_alerts": list(self.source_alerts),
             "source_suspect": self.source_suspect,
             "render_ready": self.render_ready,
+            "alternatives": [dict(a) for a in self.alternatives],
         }
 
 
@@ -309,8 +314,15 @@ def translate_units(
     overrides: Mapping[str, UnitOverride] | None = None,
     memory: MemoryLookup | None = None,
     previous: Mapping[str, PreviousMachine] | None = None,
+    context: PageContext | None = None,
+    reviser: TranslationProvider | None = None,
 ) -> list[UnitResult]:
-    """Traduz unidades na ordem recebida. Nunca lança por falha de uma unidade isolada."""
+    """Traduz unidades na ordem recebida. Nunca lança por falha de uma unidade isolada.
+
+    ``context``: contexto limitado (página anterior, glossário, aprovadas) para
+    provedores contextuais. ``reviser``: motor contextual que dá uma segunda
+    opinião só às unidades com problemas detectados (estratégia híbrida).
+    """
     overrides = overrides or {}
     previous = previous or {}
     if provider.is_remote:
@@ -374,11 +386,11 @@ def translate_units(
         work.result = replace(work.result, route=route)
 
         if memory is not None:
-            context = (
+            neighbours = (
                 texts[index - 1] if index > 0 else "",
                 texts[index + 1] if index + 1 < len(texts) else "",
             )
-            hit = memory.lookup(text, source, settings.target_language, context)
+            hit = memory.lookup(text, source, settings.target_language, neighbours)
             if hit is not None:
                 memo = {
                     "entry_id": hit.entry_id,
@@ -416,13 +428,16 @@ def translate_units(
                 work.machine_input = machine_text
                 work.warnings.append("caixa alta normalizada só na entrada do tradutor")
         glossary = settings.glossary.for_pair(source, settings.target_language)
-        if glossary.entries:
+        if glossary.entries and not getattr(provider, "contextual", False):
+            # O motor contextual recebe o glossário no pedido, sem marcadores.
             work.protected = glossary.protect(machine_text)
         pending.setdefault((source, settings.target_language), []).append(work)
 
     for (source, target), batch in pending.items():
-        _translate_batch(batch, provider, settings, source, target, results)
+        _translate_batch(batch, provider, settings, source, target, results, context)
 
+    if reviser is not None:
+        _second_opinion(ordered, results, reviser, settings, overrides, context)
     return [results[u.id] for u in ordered]
 
 
@@ -448,6 +463,142 @@ def _run_provider(
     return single
 
 
+def _run_contextual(
+    provider: TranslationProvider,
+    batch: list[_Work],
+    inputs: list[str],
+    source: str,
+    target: str,
+    context: PageContext | None,
+) -> list[str | Exception]:
+    """Uma chamada com a página inteira; unidade sem resposta válida vira falha isolada."""
+    items = [ContextItem(w.result.unit.id, text) for w, text in zip(batch, inputs, strict=True)]
+    ctx = context or PageContext()
+    translate = getattr(provider, "translate_in_context", None)
+    if translate is None:
+        return list(_run_provider(provider, inputs, source, target))
+    try:
+        found = translate(items, ctx, source, target)
+    except (TranslationUnavailableError, LanguagePairUnavailableError):
+        raise
+    except Exception as exc:
+        logger.warning("motor contextual falhou na página", exc_info=True)
+        return [exc for _ in items]
+    return [
+        found[i.id] if i.id in found else RuntimeError("motor contextual sem resposta válida")
+        for i in items
+    ]
+
+
+#: Achados que justificam a segunda opinião do motor contextual (estratégia híbrida).
+REVISABLE_CHECKS = frozenset(
+    {
+        "residual_language",
+        "possible_omission",
+        "possible_negation_loss",
+        "possible_person_shift",
+        "possible_repetition",
+        "possible_fragment",
+        "possible_addition",
+        "possible_incomplete",
+        "possible_garbage",
+        "possible_number_loss",
+        "possible_name_loss",
+        "possible_question_loss",
+        "possible_untranslated",
+    }
+)
+
+
+def needs_second_opinion(result: UnitResult) -> bool:
+    """Tradução automática (não revisada) com problema linguístico detectado."""
+    if result.origin != "machine" or result.source_suspect:
+        return False
+    if result.status not in ("translated", "needs_review"):
+        return False
+    codes = {str(c.get("code")) for c in result.checks}
+    return bool(codes & REVISABLE_CHECKS) or (
+        "tradução idêntica ao original" in result.review_reasons
+    )
+
+
+def _problems(result: UnitResult) -> int:
+    blocking = sum(1 for c in result.checks if c.get("severity") != "aviso")
+    identical = "tradução idêntica ao original" in result.review_reasons
+    return blocking + int(identical) + int(result.status == "failed")
+
+
+def _second_opinion(
+    ordered: Sequence[SourceUnit],
+    results: dict[str, UnitResult],
+    reviser: TranslationProvider,
+    settings: TranslationSettings,
+    overrides: Mapping[str, UnitOverride],
+    context: PageContext | None,
+) -> None:
+    """Estratégia híbrida (004-B §9): o motor contextual revisa só as unidades
+    sinalizadas. A tradução com menos problemas detectados é adotada; a outra
+    fica em ``alternatives``. Revisadas e aprovadas nunca são tocadas."""
+    flagged = [u for u in ordered if needs_second_opinion(results[u.id])]
+    if not flagged:
+        return
+    flagged_ids = {u.id for u in flagged}
+    base = context or PageContext()
+    first = min(u.reading_order for u in flagged)
+    before = base.before + tuple(
+        (results[u.id].source_text, results[u.id].text or "")
+        for u in ordered
+        if u.id not in flagged_ids and u.reading_order < first and results[u.id].text
+    )
+    after = tuple(
+        results[u.id].source_text
+        for u in ordered
+        if u.id not in flagged_ids and u.reading_order > first
+    )
+    ctx = replace(base, before=before[-12:], after=after[:6])
+    by_lang: dict[str, list[SourceUnit]] = {}
+    for unit in flagged:
+        by_lang.setdefault(results[unit.id].source_language, []).append(unit)
+    engine_name = str(getattr(reviser, "name", "contextual"))
+    for source, units in by_lang.items():
+        works = []
+        for unit in units:
+            work = _initial(unit, settings, overrides.get(unit.id))
+            text = _effective_text(work)
+            if settings.normalize_case:
+                machine, changed = sentence_case(text, source)
+                work.machine_input = machine if changed else None
+            work.result = replace(work.result, route=(source, settings.target_language))
+            works.append(work)
+        inputs = [w.machine_input or _effective_text(w) for w in works]
+        outputs = _run_contextual(reviser, works, inputs, source, settings.target_language, ctx)
+        for work, out in zip(works, outputs, strict=True):
+            uid = work.result.unit.id
+            current = results[uid]
+            if isinstance(out, Exception):
+                note = f"segunda opinião indisponível: {out}"
+                results[uid] = replace(current, warnings=(*current.warnings, note))
+                continue
+            alt = _post_process(work, out, reviser, settings)
+            if _problems(alt) < _problems(current):
+                record = {
+                    "engine": "motor rápido",
+                    "text": current.styled_translation,
+                    "checks": [c.get("code") for c in current.checks],
+                    "adopted": False,
+                }
+                note = f"tradução do motor contextual ({engine_name}) adotada: menos problemas"
+                results[uid] = replace(alt, alternatives=(record,), warnings=(*alt.warnings, note))
+            else:
+                record = {
+                    "engine": engine_name,
+                    "text": alt.styled_translation,
+                    "checks": [c.get("code") for c in alt.checks],
+                    "adopted": False,
+                }
+                results[uid] = replace(current, alternatives=(*current.alternatives, record))
+
+
 def _translate_batch(
     batch: list[_Work],
     provider: TranslationProvider,
@@ -455,11 +606,15 @@ def _translate_batch(
     source: str,
     target: str,
     results: dict[str, UnitResult],
+    context: PageContext | None = None,
 ) -> None:
     inputs = [
         w.protected.text if w.protected else (w.machine_input or _effective_text(w)) for w in batch
     ]
-    outputs = _run_provider(provider, inputs, source, target)
+    if getattr(provider, "contextual", False):
+        outputs = _run_contextual(provider, batch, inputs, source, target, context)
+    else:
+        outputs = _run_provider(provider, inputs, source, target)
     retry: list[int] = []
     raws: list[str | None] = [None] * len(batch)
     for i, (work, out) in enumerate(zip(batch, outputs, strict=True)):

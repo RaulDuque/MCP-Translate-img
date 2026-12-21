@@ -55,6 +55,7 @@ from typing import Any
 from mcp_translate_img.analysis import ANALYSIS_SCHEMA, SCHEMA_VERSION
 from mcp_translate_img.config import AppConfig, StyleProfile, load_style
 from mcp_translate_img.errors import (
+    ConfigError,
     InputValidationError,
     OutputSafetyError,
     TranslateImgError,
@@ -74,11 +75,12 @@ from mcp_translate_img.safe_output import (
     sha256_of,
 )
 from mcp_translate_img.translation import export as exporter
-from mcp_translate_img.translation.analysis_input import parse_analysis
+from mcp_translate_img.translation.analysis_input import SourceUnit, parse_analysis
 from mcp_translate_img.translation.base import TranslationProvider
 from mcp_translate_img.translation.engine import (
     PreviousMachine,
     TranslationSettings,
+    UnitOverride,
     translate_units,
 )
 from mcp_translate_img.translation.glossary import (
@@ -87,6 +89,7 @@ from mcp_translate_img.translation.glossary import (
     load_glossary_file,
     merge_layers,
 )
+from mcp_translate_img.translation.llm import LlmContextProvider, LlmSettings, PageContext
 from mcp_translate_img.translation.memory import TranslationMemory
 from mcp_translate_img.translation.review import (
     REVIEW_FILE,
@@ -163,6 +166,10 @@ def chapter_for(path: str, depth: int | None) -> str:
     return "/".join(parents[:depth]) or "."
 
 
+#: Modos do motor contextual local (004-B §9 a §11).
+CONTEXTUAL_MODES = ("off", "full", "hybrid")
+
+
 @dataclass(frozen=True)
 class ProjectOptions:
     target_language: str
@@ -183,8 +190,16 @@ class ProjectOptions:
     work_id: str | None = None
     #: Consentimento explícito, por execução (não é gravado no manifesto).
     accept_unverified_license: bool = False
+    #: Motor contextual local (004-B §9): ``off``, ``full`` (traduz tudo) ou ``hybrid``
+    #: (motor rápido em tudo; o contextual dá segunda opinião às unidades sinalizadas).
+    contextual: str = "off"
+    llm: LlmSettings | None = None
 
     def __post_init__(self) -> None:
+        if self.contextual not in CONTEXTUAL_MODES:
+            raise ConfigError(f"modo contextual inválido: {self.contextual!r}")
+        if self.contextual != "off" and self.llm is None:
+            raise ConfigError("o motor contextual exige o servidor e o modelo locais")
         object.__setattr__(self, "target_language", normalize_language_tag(self.target_language))
         if self.source_language:
             object.__setattr__(
@@ -207,6 +222,8 @@ class ProjectOptions:
             "pages": list(self.pages),
             "use_memory": self.use_memory,
             "memory": "project" if self.memory_path is None else "external",
+            "contextual": self.contextual,
+            "contextual_model": self.llm.model_path.name if self.llm else None,
         }
 
 
@@ -399,6 +416,10 @@ class _Context:
     memory: TranslationMemory | None
     make_provider: Callable[[], TranslationProvider]
     make_ocr: Callable[[], tuple[Any, Any]]
+    #: Motor contextual de segunda opinião (modo ``hybrid``), criado sob demanda.
+    reviser: TranslationProvider | None = None
+    #: Últimas falas traduzidas de cada capítulo (contexto; nunca cruza capítulos).
+    recent: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
 
 
 def _load_glossary(options: ProjectOptions) -> tuple[Glossary, list[str]]:
@@ -466,6 +487,7 @@ def machine_identity(ctx: _Context, languages: set[str]) -> str:
             "source": ctx.options.source_language,
             # O glossário protege termos na ENTRADA do tradutor: muda a saída da máquina.
             "glossary": ctx.glossary.sha256,
+            **_contextual_identity(ctx),
         }
     )
 
@@ -516,8 +538,58 @@ def translation_key(ctx: _Context, analysis_sha: str, page_id: str, languages: s
             "review": ctx.review.page_digest(page_id),
             "chapter_depth": ctx.options.chapter_depth,
             "min_language_confidence": ctx.config.language_min_confidence,
+            **_contextual_identity(ctx),
         }
     )
+
+
+def _contextual_identity(ctx: _Context) -> dict[str, Any]:
+    """Só entra na identidade com o motor contextual ligado (projetos antigos intactos)."""
+    if ctx.options.contextual == "off":
+        return {}
+    return {
+        "contextual": ctx.options.contextual,
+        "reviser": ctx.reviser.describe() if ctx.reviser is not None else None,
+    }
+
+
+#: Falas anteriores do mesmo capítulo enviadas como contexto ao motor contextual.
+CONTEXT_BEFORE = 8
+
+
+def _page_context(
+    ctx: _Context,
+    chapter: str,
+    path: str,
+    units: Sequence[SourceUnit],
+    overrides: Mapping[str, UnitOverride],
+) -> PageContext:
+    """Contexto limitado: capítulo atual, falas anteriores, glossário e aprovadas."""
+    pair = ctx.glossary.for_pair(ctx.options.source_language or "en", ctx.options.target_language)
+    glossary = tuple((e.source, e.rendered(e.source)) for e in pair.entries if e.verified)[:60]
+    approved = []
+    for unit in units:
+        override = overrides.get(unit.id)
+        if override is not None and override.approved and override.final_translation:
+            approved.append((override.source_text or unit.text, override.final_translation))
+    return PageContext(
+        chapter=chapter,
+        page=path,
+        before=tuple(ctx.recent.get(chapter, [])[-CONTEXT_BEFORE:]),
+        glossary=glossary,
+        approved=tuple(approved[:20]),
+    )
+
+
+def _remember(ctx: _Context, chapter: str, units: Sequence[Mapping[str, Any]]) -> None:
+    if ctx.options.contextual == "off":
+        return
+    lines = ctx.recent.setdefault(chapter, [])
+    for unit in sorted(units, key=lambda u: int(u.get("reading_order") or 0)):
+        text = unit.get("final_translation") or unit.get("styled_translation")
+        if text and unit.get("source_text") and not unit.get("source_suspect"):
+            lines.append((str(unit["source_text"]), str(text)))
+    del lines[:-CONTEXT_BEFORE]
 
 
 # --------------------------------------------------------------- processamento
@@ -591,9 +663,13 @@ def _translate_page(
     assert ctx.provider is not None
     identity = machine_identity(ctx, {u.language for u in units})
     reuse = {} if forced else _previous_machine(previous, identity)
+    context = (
+        _page_context(ctx, chapter, path, units, applied.overrides)
+        if ctx.options.contextual != "off" else None
+    )  # fmt: skip
     results = translate_units(
         units, ctx.provider, settings, overrides=applied.overrides, memory=ctx.memory,
-        previous=reuse,
+        previous=reuse, context=context, reviser=ctx.reviser,
     )  # fmt: skip
     results = [
         r.with_review(
@@ -725,6 +801,7 @@ def run_project(
     engine: Any = None,
     detector: Any = None,
     provider: TranslationProvider | None = None,
+    reviser: TranslationProvider | None = None,
     dry_run: bool = False,
     progress: Callable[[str], None] | None = None,
 ) -> ProjectReport:
@@ -746,6 +823,9 @@ def run_project(
     def make_provider() -> TranslationProvider:
         from mcp_translate_img.translation import make_provider as factory
 
+        if provider is None and options.contextual == "full":
+            assert options.llm is not None
+            return LlmContextProvider(options.llm)
         return provider or factory(
             options.provider,
             models_dir=config.models_dir,
@@ -803,7 +883,7 @@ def run_project(
                 memory = TranslationMemory(options.memory_path)
         ctx = _Context(
             options, config, style, style_digest, glossary, glossary_files, review,
-            None, None, None, memory, make_provider, make_ocr,
+            None, None, None, memory, make_provider, make_ocr, reviser,
         )  # fmt: skip
         try:
             _process(ctx, Path(source), out_dir, manifest, report, say)
@@ -815,6 +895,10 @@ def run_project(
             _finalize_manifest(ctx, out_dir, manifest, info, report)
             if memory is not None:
                 memory.close()
+            for engine_in_use in (ctx.provider, ctx.reviser):
+                closer = getattr(engine_in_use, "close", None)
+                if callable(closer):
+                    closer()  # encerra só o servidor local iniciado por este processo
         _write_exports(ctx, out_dir, manifest)
         _write_text(out_dir, LOCAL_FILE, json.dumps({"input_hint": str(Path(source).resolve())}))
     return report
@@ -971,6 +1055,9 @@ def _process_page(
     # 2. Tradução — refeita se a análise, o motor, o estilo, o glossário ou a revisão mudaram.
     if ctx.provider is None:
         ctx.provider = ctx.make_provider()
+    if ctx.options.contextual == "hybrid" and ctx.reviser is None:
+        assert ctx.options.llm is not None
+        ctx.reviser = LlmContextProvider(ctx.options.llm)
     languages = {
         str(g.get("language", {}).get("language") or "und") for g in analysis["images"][0]["groups"]
     }
@@ -983,12 +1070,14 @@ def _process_page(
         and entry.get("translation_analysis_sha256") == entry["analysis_sha256"]
         and entry.get("state") in ("translated", "needs_review")
     ):
+        _remember(ctx, chapter, previous_translation.get("units") or [])
         return "reused"
     entry["state"] = "translating"
     translation = _translate_page(
         ctx, analysis, pid, item.name, chapter, previous=previous_translation, forced=forced
     )
     digest = _write_json(out_dir, f"{rel}.translation.json", translation)
+    _remember(ctx, chapter, translation["units"])
     summary = translation["summary"]
     entry.update(
         translation_key=t_key,
@@ -1141,6 +1230,8 @@ def options_from_manifest(manifest: dict[str, Any], **overrides: Any) -> Project
         "pages": tuple(s.get("pages") or ()),
         "use_memory": bool(s.get("use_memory", True)),
         "work_id": (manifest.get("work") or {}).get("id"),
+        # O modo é retomado; servidor e modelo (caminhos locais) vêm da linha de comando.
+        "contextual": s.get("contextual", "off"),
     }
     base.update({k: v for k, v in overrides.items() if v is not None})
     if not base["target_language"]:

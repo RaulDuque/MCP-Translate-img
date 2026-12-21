@@ -285,6 +285,42 @@ def _project_selection(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--no-retry-failed", action="store_true", help="não refazer falhas")
     parser.add_argument("--ocr-profile", choices=["auto", "multi", "korean"], help="padrão: auto")
     parser.add_argument("--reading-order", choices=["ltr", "rtl"])
+    llm = parser.add_argument_group(
+        "motor contextual local (experimental; nada sai da máquina, sem download automático)"
+    )
+    llm.add_argument(
+        "--contextual",
+        choices=["off", "full", "hybrid"],
+        help="full: o modelo traduz tudo; hybrid: revisa só as sinalizadas",
+    )
+    llm.add_argument("--llm-server", type=Path, metavar="EXE", help="llama-server do llama.cpp")
+    llm.add_argument("--llm-model", type=Path, metavar="GGUF", help="modelo local (.gguf)")
+    llm.add_argument("--llm-gpu-layers", type=int, default=0, metavar="N",
+                     help="camadas na GPU (0 = só CPU, padrão)")  # fmt: skip
+    llm.add_argument("--llm-threads", type=int, default=0, metavar="N")
+    llm.add_argument("--llm-context", type=int, default=4096, metavar="TOKENS")
+    llm.add_argument(
+        "--accept-unverified-model",
+        action="store_true",
+        help="usar modelo fora do catálogo (decisão do proprietário)",
+    )
+
+
+def _llm_settings(args: argparse.Namespace) -> Any:
+    if args.llm_server is None and args.llm_model is None:
+        return None
+    if args.llm_server is None or args.llm_model is None:
+        raise InputValidationError("informe --llm-server e --llm-model juntos")
+    from mcp_translate_img.translation.llm import LlmSettings
+
+    return LlmSettings(
+        server_binary=args.llm_server,
+        model_path=args.llm_model,
+        gpu_layers=args.llm_gpu_layers,
+        threads=args.llm_threads,
+        context_tokens=args.llm_context,
+        accept_unverified_model=args.accept_unverified_model,
+    )
 
 
 def _progress(quiet: bool) -> Any:
@@ -356,6 +392,8 @@ def run_project_cmd(args: argparse.Namespace, config: AppConfig) -> int:
         "global_glossary": args.glossary,
         "work_glossary": args.work_glossary,
         "accept_unverified_license": True if args.accept_unverified_license else None,
+        "contextual": args.contextual,
+        "llm": _llm_settings(args),
     }
     if args.action == "resume":
         manifest = pj.load_manifest(args.project)
