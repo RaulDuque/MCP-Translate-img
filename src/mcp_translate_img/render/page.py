@@ -526,6 +526,10 @@ def _render_unit(
         outcome.reasons.append("no_bubble_found")
     if pending:
         outcome.reasons.append("translation_not_reviewed")
+    if cleaned.method == "ai":
+        # Preenchimento gerado por IA: aprovado pelo portão automático, mas sempre
+        # conferido por uma pessoa.
+        outcome.reasons.append("ai_inpainting")
     if outcome.reasons:
         outcome.state = "review"
     return outcome

@@ -511,3 +511,75 @@ def test_invalid_user_font_rejected(tmp_path: Any) -> None:
         fonts.load(source, 20)
     chosen, _missing, warnings = fonts.choose([f"file:{bad}", "noto-sans"], "olá")
     assert chosen is not None and chosen.ref == "noto-sans" and warnings
+
+
+def test_flood_detector_fulfils_phase3_contract() -> None:
+    from mcp_translate_img.bubbles import BubbleDetector, BubbleShape, assign_regions
+    from mcp_translate_img.models import BoundingBox, TextRegion
+    from mcp_translate_img.render.bubbles import FloodBubbleDetector
+
+    image, units = make_page((800, 600), [
+        NAH,
+        Bubble(["NARRATION"], (600, 450), "narração", shape="none", font_size=30),
+    ])  # fmt: skip
+    regions = []
+    for u in units:
+        for r in u["regions"]:
+            b = r["bbox"]
+            regions.append(TextRegion(id=r["id"], bbox=BoundingBox(b["x"], b["y"], b["width"],
+                                                                   b["height"]),
+                                      polygon=tuple(tuple(p) for p in r["polygon"]),  # type: ignore[misc]
+                                      text=r["text"]))  # fmt: skip
+    detector = FloodBubbleDetector()
+    assert isinstance(detector, BubbleDetector)
+    result = detector.detect(image, regions)
+    assert result.heuristic and result.method == "flood_v1"
+    assert len(result.bubbles) == 1 and result.bubbles[0].shape == BubbleShape.ROUND
+    assert result.unassigned_region_ids == (regions[1].id,)
+    assigned, loose = assign_regions(result.bubbles, regions)
+    assert assigned[result.bubbles[0].id] == [regions[0].id] and loose == [regions[1].id]
+    assert result.to_dict()["contract_version"] == "0.1"
+
+
+class _FakeAI:
+    """Provedor de teste (não é IA: declarado ``is_mock``) para o portão de qualidade."""
+
+    name = "fake"
+    is_mock = True
+
+    def __init__(self, answer: np.ndarray | None = None, flat: int | None = None) -> None:
+        self.answer, self.flat = answer, flat
+
+    def inpaint(self, rgb: np.ndarray, mask: np.ndarray) -> np.ndarray:
+        if self.flat is not None:
+            return np.full_like(rgb, self.flat)
+        assert self.answer is not None
+        return self.answer[: rgb.shape[0], : rgb.shape[1]].copy()
+
+    def describe(self) -> dict[str, Any]:
+        return {"model": "fake", "is_mock": True}
+
+
+def test_ai_quality_gate_rejects_ghosts_and_accepts_faithful_fill() -> None:
+    tone = np.full((120, 200, 3), 210, np.uint8)
+    tone[::5, ::5] = 60
+    clean_tone = tone.copy()
+    removal = np.zeros((120, 200), bool)
+    removal[50:60, 60:140] = True
+    authorized = np.zeros_like(removal)
+    authorized[40:70, 50:150] = True
+    tone[removal] = 255
+    snapshot = tone.copy()
+    # Mancha lisa sobre retícula ("fantasma" das letras): rejeitada, nada muda.
+    res = clean_unit(tone, authorized, removal, method="ai", provider=_FakeAI(flat=200))
+    assert not res.applied and "textura não reconstruída" in res.reason
+    assert np.array_equal(tone, snapshot)
+    res = clean_unit(tone, authorized, removal, method="ai", provider=_FakeAI(flat=40))
+    assert not res.applied and "cor média deslocada" in res.reason
+    # Preenchimento com a mesma retícula (estatisticamente fiel): aceito.
+    res = clean_unit(tone, authorized, removal, method="ai", provider=_FakeAI(answer=clean_tone))
+    assert res.applied and res.method == "ai"
+    # A IA recebe um buraco um pouco maior (franja de antialiasing), sempre dentro da
+    # área autorizada: fora dela nada muda.
+    assert np.array_equal(tone[~authorized], snapshot[~authorized])
+    assert res.pixels > int(removal.sum())

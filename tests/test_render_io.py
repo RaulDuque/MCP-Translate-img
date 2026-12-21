@@ -13,7 +13,6 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 import pytest
 from PIL import Image
 
@@ -369,27 +368,41 @@ def test_hundred_pages_five_chapters(tmp_path: Path) -> None:
     assert len(only.rendered) == 20
 
 
+def _migan_case(tmp_path: Path, name: str, art: str, options: Any) -> dict[str, Any]:
+    image, units = make_page((800, 600), [
+        Bubble(["WHAT?"], (300, 200), "o quê?", shape="none", ink=(255, 255, 255), font_size=40),
+    ], art=art)  # fmt: skip
+    src = tmp_path / name / "in" / "page.png"
+    src.parent.mkdir(parents=True)
+    src.write_bytes(png_bytes(image))
+    tr = tmp_path / name / "t.json"
+    tr.write_text(json.dumps(translation_doc(image, units, path="page.png")), encoding="utf-8")
+    render_image(src, tr, tmp_path / name / "out", options=options)
+    doc: dict[str, Any] = json.loads((tmp_path / name / "out/page.render.json").read_text("utf-8"))
+    assert doc["check"]["changed_outside_authorized"] == 0
+    assert doc["settings"]["inpainting"]["model"] == "migan"
+    return doc
+
+
 @pytest.mark.inpaint
 def test_migan_inpainting_real(tmp_path: Path) -> None:
+    """MI-GAN real (CPU). Na retícula regular ele deixa o "fantasma" das letras:
+    o portão de qualidade rejeita e o original é preservado. Em fundo suave, o
+    resultado é aceito e sempre sinalizado para revisão humana."""
     from mcp_translate_img.render.inpaint_models import InpaintModelError, load_provider
 
     try:
         provider = load_provider("migan", None)
     except InpaintModelError:
         pytest.skip("modelo MI-GAN não preparado (translate-img inpaint-models prepare migan)")
-    image, units = make_page((800, 600), [
-        Bubble(["WHAT?"], (300, 200), "o quê?", shape="none", ink=(255, 255, 255), font_size=40),
-    ], art="screentone")  # fmt: skip
-    src = tmp_path / "in" / "page.png"
-    src.parent.mkdir()
-    src.write_bytes(png_bytes(image))
-    tr = tmp_path / "t.json"
-    tr.write_text(json.dumps(translation_doc(image, units, path="page.png")), encoding="utf-8")
-    options = make_options(profile="pt-BR-v9", inpainting=provider)
-    render_image(src, tr, tmp_path / "out", options=options)
-    doc = json.loads((tmp_path / "out/page.render.json").read_text(encoding="utf-8"))
-    assert doc["units"][0]["clean"]["method"] == "ai"
-    assert doc["check"]["changed_outside_authorized"] == 0
-    assert doc["settings"]["inpainting"]["model"] == "migan"
-    final = np.array(Image.open(tmp_path / "out/page.png"))
-    assert final.shape == (600, 800, 3)
+    tone = _migan_case(tmp_path, "tone", "screentone",
+                       make_options(profile="pt-BR-v9", inpainting=provider))  # fmt: skip
+    unit = tone["units"][0]
+    assert unit["state"] == "preserved"
+    assert any("resultado da IA rejeitado" in r for r in unit["reasons"]), unit["reasons"]
+    soft = _migan_case(tmp_path, "soft", "gradient",
+                       make_options(profile="pt-BR-v9", inpainting=provider,
+                                    clean_method="ai"))  # fmt: skip
+    unit = soft["units"][0]
+    assert unit["clean"]["method"] == "ai", unit["reasons"]
+    assert unit["state"] == "review" and "ai_inpainting" in unit["reasons"]

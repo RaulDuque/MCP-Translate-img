@@ -120,10 +120,19 @@ class MtPackage:
     rank: int = 50  # preferência entre pacotes do mesmo par (menor = preferido)
     license_sources: tuple[str, ...] = ()  # fontes oficiais consultadas (2026-12-21)
     license_note: str = ""
+    #: Token de idioma alvo exigido por modelos multilíngues (ex.: ``>>por<<``).
+    source_prefix: str = ""
+    #: Nome sugerido da pasta de conversão (``scripts/convert_opus_mt.py <modelo>``).
+    convert_as: str = ""
 
     @property
     def allowed(self) -> re.Pattern[str]:
         return _ALLOWED_CT2 if self.kind == "opus-ct2" else _ALLOWED
+
+    @property
+    def converted_dir(self) -> str:
+        """Pasta gerada por ``scripts/convert_opus_mt.py`` (= nome do repositório HF)."""
+        return self.url.split("/resolve/")[0].rsplit("/", 1)[1]
 
     @property
     def supported(self) -> bool:
@@ -149,6 +158,8 @@ class MtPackage:
             "rank": self.rank,
             "license_sources": list(self.license_sources),
             "license_note": self.license_note,
+            "source_prefix": self.source_prefix,
+            "convert_as": self.convert_as,
         }
 
 
@@ -240,6 +251,70 @@ def _opus_hf(src: str, revision: str, sha: str, size: int, note: str) -> MtPacka
             "(atribuição obrigatória)"
         ),
     )
+
+
+_TC_ATTRIBUTION = (
+    "OPUS-MT/Tatoeba-MT (Helsinki-NLP; Tiedemann et al., 'Democratizing neural machine "
+    "translation with OPUS-MT', Language Resources and Evaluation, 2023; Tiedemann, 'The "
+    "Tatoeba Translation Challenge', WMT 2020), CC-BY 4.0; convertido localmente para "
+    "CTranslate2 int8 por scripts/convert_opus_mt.py"
+)
+
+
+def _opus_tc(
+    key: str,
+    pair: tuple[str, str],
+    repo: str,
+    revision: str,
+    weights: tuple[str, str, int],
+    upstream: str,
+    note: str,
+    *,
+    convert_as: str,
+    prefix: str = "",
+) -> MtPackage:
+    """Modelo OPUS-MT *tc-big* (Fase 4, espanhol), convertido localmente pelo usuário."""
+    file, sha, size = weights
+    return MtPackage(
+        key=key,
+        source=pair[0],
+        target=pair[1],
+        version=revision[:12],
+        url=f"{_HF}/{repo}/resolve/{revision}/{file}",
+        sha256=sha,
+        size=size,
+        license="CC-BY-4.0",
+        license_verified=True,
+        attribution=_TC_ATTRIBUTION,
+        tokenizer="sentencepiece",
+        quality_note=note,
+        kind="opus-ct2",
+        rank=10,
+        license_sources=(
+            f"{_HF}/{repo}/raw/{revision}/README.md (cartão: cc-by-4.0)",
+            f"{upstream} (LICENSE dentro do zip: CC-BY 4.0)",
+        ),
+        license_note="cartão e LICENSE dos pesos originais concordam: CC-BY 4.0",
+        source_prefix=prefix,
+        convert_as=convert_as,
+    )
+
+
+_ITC = (
+    "opus-mt-tc-big-itc-itc",
+    "a185ba7b3cac07bbd692dd517577b8c2dc7abb2c",
+    (
+        "model.safetensors",
+        "cba1cffd937f8e492097a15d07442edfe00b7cfadecd881c353dfe67d26debb5",
+        425_074_422,
+    ),
+    "https://object.pouta.csc.fi/Tatoeba-MT-models/itc-itc/"
+    "opusTCv20210807_transformer-big_2022-08-10.zip",
+)
+_ITC_NOTE = (
+    "multilíngue (itálicas); Tatoeba BLEU por→spa 64,8 e spa→por 59,1 (cartão do modelo); "
+    "variante do português não controlada; exige conversão local"
+)
 
 
 def _argos(key: str, version: str, sha: str, size: int, note: str) -> MtPackage:
@@ -358,8 +433,44 @@ CATALOG: dict[str, MtPackage] = {
             303_294_189,
             "boa em falas curtas (8/8 no teste da Fase 3); exige conversão local",
         ),
+        _opus_tc(
+            "opus_tc_en_es",
+            ("en", "es"),
+            "opus-mt-tc-big-en-es",
+            "8f4d4924189681076e9c642b2fd85278d793fd4d",
+            (
+                "model.safetensors",
+                "1cc0d454aed713ccd07b4cb7801f08f72c1f885c79c6fd76d2b0d99ea0d3cd2b",
+                465_549_630,
+            ),
+            "https://object.pouta.csc.fi/Tatoeba-MT-models/eng-spa/"
+            "opusTCv20210807+bt_transformer-big_2022-03-13.zip",
+            "ver relatório da Fase 4; exige conversão local",
+            convert_as="en_es",
+        ),
+        _opus_tc(
+            "opus_tc_es_en",
+            ("es", "en"),
+            "opus-mt-tc-big-cat_oci_spa-en",
+            "bf61da0ad53492bb780ec0b2c52981b9c95332e9",
+            (
+                "pytorch_model.bin",
+                "cbd1e70a9eb5ec95aaf1407319e91acfbe0e1b0d5f7855b3e4f3cfd2422ba7e3",
+                577_085_891,
+            ),
+            "https://object.pouta.csc.fi/Tatoeba-MT-models/cat+oci+spa-eng/"
+            "opusTCv20210807+bt_transformer-big_2022-03-13.zip",
+            "ver relatório da Fase 4; checkpoint pickle inspecionado; exige conversão local",
+            convert_as="es_en",
+        ),
+        _opus_tc("opus_itc_es_pt", ("es", "pt"), *_ITC, _ITC_NOTE, convert_as="itc",
+                 prefix=">>por<<"),
+        _opus_tc("opus_itc_pt_es", ("pt", "es"), *_ITC, _ITC_NOTE, convert_as="itc",
+                 prefix=">>spa<<"),
+        _opus_tc("opus_itc_pb_es", ("pt-BR", "es"), *_ITC, _ITC_NOTE, convert_as="itc",
+                 prefix=">>spa<<"),
     )
-}
+}  # fmt: skip
 
 
 def translation_dir(models_dir: Path | None = None) -> Path:
@@ -634,6 +745,7 @@ def install_package(
             if from_file is None:
                 raise TranslationUnavailableError(
                     f"{package.key} exige conversão local: execute scripts/convert_opus_mt.py "
+                    f"{package.convert_as or package.source} SAIDA/ "
                     f"e depois translate-img mt-models prepare --package {package.key} "
                     "--from-dir <pasta com a saída da conversão>"
                 )
@@ -715,11 +827,7 @@ def prepare_packages(
         package = get_package(key)
         local = None
         if from_dir is not None:
-            name = (
-                f"opus-mt-{package.source}-en"
-                if package.kind == "opus-ct2"
-                else Path(package.url).name
-            )
+            name = package.converted_dir if package.kind == "opus-ct2" else Path(package.url).name
             candidate = from_dir / name
             local = candidate if path_kind(candidate) in ("file", "dir") else None
         results.append(

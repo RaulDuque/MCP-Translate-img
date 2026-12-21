@@ -29,13 +29,17 @@ from mcp_translate_img.render.inpaint import InpaintingProvider
 from mcp_translate_img.render.raster import Mask, Pixels, dilate, mask_bbox
 
 FLAT_STD = 2.0  # fundo praticamente liso: cor mediana
-UNIFORM_MAX_STD = 7.0
 GRADIENT_MAX_RMS = 6.0
 CV_INPAINT_MAX_STD = 24.0
 CV_INPAINT_MAX_PIXELS = 60_000
 AI_MAX_STD = 80.0
 MAX_TEXTURE_UNIFORM = 0.01  # até 1% do contexto fora da cor mediana
 MAX_TEXTURE_CV = 0.02
+#: Portão de qualidade do resultado da IA (comparado ao contexto em volta).
+AI_MAX_MEAN_SHIFT = 14.0  # distância RGB entre a média preenchida e a do contexto
+AI_MIN_TEXTURE_RATIO = 0.5  # textura preenchida / textura do contexto (fundo texturizado)
+AI_TEXTURED_CONTEXT_STD = 8.0  # contexto acima disso é considerado texturizado
+AI_HOLE_GROW = 4  # px de folga do buraco entregue à IA (cobre a franja de antialiasing)
 
 
 @dataclass
@@ -176,8 +180,41 @@ def clean_unit(
     elif chosen == "ai":
         if provider is None:
             return CleanResult("preserve", False, "nenhum provedor de IA configurado", std, 0)
-        _ai_inpaint(work, removal, provider)
+        # Buraco um pouco maior que a tinta (sempre dentro da autorizada): sem isso a
+        # franja clara do antialiasing fica como "conhecida" e a IA a propaga.
+        hole = dilate(removal, AI_HOLE_GROW) & authorized
+        trial = work.copy()
+        _ai_inpaint(trial, hole, provider)
+        around = work[context & ~hole].astype(np.float64)
+        problem = ai_fill_problem(trial[hole].astype(np.float64), around)
+        if problem:
+            return CleanResult("preserve", False, f"resultado da IA rejeitado: {problem}", std, 0)
+        work[hole] = trial[hole]
+        return CleanResult(chosen, True, "", std, int(hole.sum()))
     return CleanResult(chosen, True, "", std, count)
+
+
+def ai_fill_problem(filled: np.ndarray, context: np.ndarray) -> str:
+    """Portão de qualidade: o preenchimento precisa parecer com o fundo em volta.
+
+    Rejeita (1) cor média deslocada e (2) textura apagada: fundo texturizado
+    (retícula, hachura) reconstruído como mancha lisa deixa o "fantasma" das letras.
+    """
+    if not len(filled) or not len(context):
+        return "sem amostras"
+    shift = float(np.sqrt(((filled.mean(axis=0) - context.mean(axis=0)) ** 2).sum()))
+    if shift > AI_MAX_MEAN_SHIFT:
+        return f"cor média deslocada ({shift:.1f})"
+    if filled.shape[1] >= 3:
+        # Cor inventada: contexto em tons de cinza, preenchimento com croma visível.
+        context_chroma = np.ptp(context[:, :3], axis=1)
+        filled_chroma = np.ptp(filled[:, :3], axis=1)
+        if np.percentile(context_chroma, 99) <= 12 and np.mean(filled_chroma > 24) > 0.003:
+            return "cor inventada em fundo sem cor"
+    context_std, filled_std = _std(context), _std(filled)
+    if context_std > AI_TEXTURED_CONTEXT_STD and filled_std < AI_MIN_TEXTURE_RATIO * context_std:
+        return f"textura não reconstruída ({filled_std:.1f} vs {context_std:.1f})"
+    return ""
 
 
 def _crop_box(removal: Mask, pad: int) -> tuple[int, int, int, int]:

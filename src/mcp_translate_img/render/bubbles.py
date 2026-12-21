@@ -209,9 +209,13 @@ def detect_bubbles(
             interior, polygon, page_edge = found
             result = _bubble(unit, text_area, interior, polygon, bg, std, margin_ratio)
             if page_edge:
-                # Balão cortado pela borda da página: comum, mas a forma fica incerta.
-                result.alerts.append("touches_page_edge")
-                result.confidence = max(0.05, result.confidence - 0.15)
+                # Balão cortado pela borda da página: comum, mas também é como um vão
+                # da arte (entre hachuras) se parece. Só aceita com evidência limpa.
+                if {"busy_ring", "ambiguous_shape"} & set(result.alerts):
+                    result = _no_bubble(unit, text_area, bg, std)
+                else:
+                    result.alerts.append("touches_page_edge")
+                    result.confidence = max(0.05, result.confidence - 0.15)
         result.background_share = share
         key = result.id if result.kind == "no_bubble" else mask_digest(result.interior)
         if key in results:
@@ -328,3 +332,70 @@ def _no_bubble(unit: UnitGeom, text_area: Mask, bg: np.ndarray, std: float) -> B
         confidence=0.3,
         alerts=["no_bubble_found", *(["textured_background"] if std > 12 else [])],
     )
+
+
+class FloodBubbleDetector:
+    """Detector convencional (``flood_v1``) no contrato ``BubbleDetector`` da Fase 3.
+
+    Cada região do OCR semeia uma busca; regiões que caem no mesmo interior viram
+    um único balão. Regiões sem balão fechado ficam em ``unassigned_region_ids``.
+    É heurístico (sem modelo treinado): ``heuristic=True``, exige revisão.
+    """
+
+    name = METHOD
+    is_remote = False
+
+    def detect(self, image: Any, regions: Sequence[Any]) -> Any:
+        from PIL import Image
+
+        from mcp_translate_img.bubbles import Bubble, BubbleDetection
+        from mcp_translate_img.models import BoundingBox
+        from mcp_translate_img.render.geometry import RegionGeom
+
+        if not isinstance(image, Image.Image):
+            raise TypeError("detect espera uma PIL.Image")
+        rgb = np.asarray(image.convert("RGB"))
+        units = []
+        for index, region in enumerate(regions):
+            b = region.bbox
+            box = {"x": int(b.x), "y": int(b.y), "width": int(b.width), "height": int(b.height)}
+            polygon = tuple((round(x), round(y)) for x, y in region.polygon)
+            geom = RegionGeom(region.id, box, polygon, getattr(region, "text", ""))
+            units.append(UnitGeom(region.id, region.id, box, (geom,), index))
+        found = detect_bubbles(rgb, units)
+        bubbles = []
+        loose: list[str] = []
+        warnings: list[str] = []
+        for result in found:
+            if result.kind != "bubble":
+                loose.extend(result.region_ids)
+                continue
+            bbox = mask_bbox(result.interior) or {"x": 0, "y": 0, "width": 1, "height": 1}
+            bg = tuple(int(v) for v in result.background[:3]) if result.background else None
+            bubbles.append(Bubble(
+                id=result.id,
+                bbox=BoundingBox(bbox["x"], bbox["y"], bbox["width"], bbox["height"]),
+                shape=result.shape,
+                polygon=tuple(result.polygon) if len(result.polygon) >= 3 else (),
+                confidence=round(float(result.confidence), 3),
+                region_ids=tuple(result.region_ids),
+                background=bg,  # type: ignore[arg-type]
+            ))  # fmt: skip
+            warnings.extend(f"{result.id}: {a}" for a in result.alerts)
+        return BubbleDetection(
+            bubbles=tuple(bubbles),
+            method=METHOD,
+            heuristic=True,
+            unassigned_region_ids=tuple(loose),
+            warnings=tuple(warnings),
+        )
+
+    def describe(self) -> dict[str, Any]:
+        from mcp_translate_img.bubbles import BUBBLE_CONTRACT_VERSION
+
+        return {
+            "name": self.name,
+            "contract_version": BUBBLE_CONTRACT_VERSION,
+            "schema_version": BUBBLE_SCHEMA_VERSION,
+            "heuristic": True,
+        }
