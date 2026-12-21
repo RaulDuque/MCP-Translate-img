@@ -215,10 +215,10 @@ def test_models_status_json(tmp_path: Path) -> None:
     assert data["profiles"]["multi"]["ready"] is False
 
 
-def test_legacy_translate_now_points_to_phase_3(png: Path, out_dir: Path) -> None:
+def test_legacy_translate_points_to_project_and_phase_4(png: Path, out_dir: Path) -> None:
     result = run_cli(str(png), "--to", "pt-BR", "--output", str(out_dir))
     assert result.returncode == 3
-    assert "Fase 3" in result.stderr
+    assert "Fase 4" in result.stderr and "project run" in result.stderr
     assert not out_dir.exists()
 
 

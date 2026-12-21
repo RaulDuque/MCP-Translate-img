@@ -54,6 +54,7 @@ class UnitOverride:
     approved: bool = False
     needs_review: bool = False
     note: str = ""
+    retranslate: bool = False  # nova tradução automática pedida: memória só como sugestão
 
 
 @dataclass(frozen=True, slots=True)
@@ -290,7 +291,8 @@ def translate_units(
                     "reused": hit.reusable,
                     "alternatives": list(hit.alternatives),
                 }
-                if hit.reusable:
+                retranslate = override is not None and override.retranslate
+                if hit.reusable and not retranslate:
                     results[unit.id] = _finish(
                         work,
                         styled_translation=hit.translation,
@@ -299,7 +301,11 @@ def translate_units(
                         memory=memo,
                     )
                     continue
-                work.warnings.append("memória com traduções divergentes: usada só como sugestão")
+                work.warnings.append(
+                    "retradução pedida: memória usada só como sugestão"
+                    if retranslate
+                    else "memória com traduções divergentes: usada só como sugestão"
+                )
                 work.result = replace(work.result, memory=memo)
 
         glossary = settings.glossary

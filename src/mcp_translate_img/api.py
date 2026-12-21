@@ -3,21 +3,51 @@
 ``plan_job`` é funcional: valida entrada, saída, idioma e perfil de estilo e
 devolve um ``ImageJob`` pronto para o pipeline, sem gravar nada.
 
-``translate_image`` e ``translate_batch`` validam tudo e então falham com
-``NotImplementedStageError``: a análise (OCR e idioma) já existe em
-``mcp_translate_img.analysis``, mas tradução e renderização são das Fases 3 e
-4, e esta biblioteca não produz resultados falsos.
+Tradução de texto (Fase 3): ``translate_analysis`` (um ``analysis.json``),
+``translate_project`` / ``resume_project`` (obras completas com manifesto,
+retomada e processamento incremental), ``validate_translation`` e
+``export_translation``.
+
+``translate_image`` e ``translate_batch`` produziriam **imagens traduzidas**
+(limpeza e composição, Fase 4): validam tudo e então falham com
+``NotImplementedStageError``; esta biblioteca não produz resultados falsos.
 """
 
 from __future__ import annotations
 
 import logging
 from pathlib import Path
+from typing import Any
 
 from mcp_translate_img.config import AppConfig, load_style
 from mcp_translate_img.errors import InputValidationError, NotImplementedStageError
 from mcp_translate_img.models import ImageJob, InputKind, normalize_language_tag
+from mcp_translate_img.translation.pipeline import (
+    export_translation,
+    translate_analysis,
+    validate_translation,
+)
+from mcp_translate_img.translation.project import (
+    ProjectOptions,
+    ProjectReport,
+    load_manifest,
+    options_from_manifest,
+    run_project,
+)
 from mcp_translate_img.validation import inspect_input, sha256_file, validate_output
+
+__all__ = [
+    "ProjectOptions",
+    "ProjectReport",
+    "export_translation",
+    "plan_job",
+    "resume_project",
+    "translate_analysis",
+    "translate_batch",
+    "translate_image",
+    "translate_project",
+    "validate_translation",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -80,7 +110,10 @@ def translate_image(
     source_language: str | None = None,
     config: AppConfig | None = None,
 ) -> None:
-    """Traduz uma imagem. **Ainda não implementado** — valida e levanta erro explícito."""
+    """Imagem traduzida (renderizada): Fase 4. Valida e levanta erro explícito.
+
+    Para o texto traduzido use ``translate_project`` (aceita uma imagem).
+    """
     job = plan_job(
         source,
         target_language=target_language,
@@ -91,7 +124,7 @@ def translate_image(
     )
     if job.input_kind is not InputKind.IMAGE:
         raise InputValidationError("translate_image aceita uma imagem; use translate_batch")
-    raise NotImplementedStageError("tradução", planned_phase=3)
+    raise NotImplementedStageError("imagem traduzida (renderização)", planned_phase=4)
 
 
 def translate_batch(
@@ -103,7 +136,7 @@ def translate_batch(
     source_language: str | None = None,
     config: AppConfig | None = None,
 ) -> None:
-    """Traduz pasta ou ZIP. **Ainda não implementado** — valida e levanta erro explícito."""
+    """Pasta ou ZIP renderizados: Fase 4. Para o texto use ``translate_project``."""
     plan_job(
         source,
         target_language=target_language,
@@ -112,4 +145,64 @@ def translate_batch(
         source_language=source_language,
         config=config,
     )
-    raise NotImplementedStageError("tradução em lote", planned_phase=3)
+    raise NotImplementedStageError("imagens traduzidas em lote (renderização)", planned_phase=4)
+
+
+def translate_project(
+    source: str | Path,
+    output: str | Path,
+    *,
+    target_language: str,
+    source_language: str | None = None,
+    provider: str = "argos",
+    style: str | None = None,
+    config: AppConfig | None = None,
+    **options: object,
+) -> ProjectReport:
+    """OCR + tradução de uma obra (imagem, pasta, ZIP, capítulos aninhados).
+
+    Retoma automaticamente se ``output`` já for um projeto. ``options`` aceita
+    os demais campos de ``ProjectOptions`` (glossários, seleção, memória...).
+    """
+    opts = ProjectOptions(
+        target_language=target_language,
+        source_language=source_language,
+        provider=provider,
+        style_id=style,
+        **options,  # type: ignore[arg-type]
+    )
+    return run_project(Path(source), Path(output), opts, config=config)
+
+
+def resume_project(
+    output: str | Path,
+    *,
+    source: str | Path | None = None,
+    config: AppConfig | None = None,
+    engine: Any = None,
+    detector: Any = None,
+    provider: Any = None,
+    **overrides: object,
+) -> ProjectReport:
+    """Retoma um projeto com as opções gravadas no ``project.json``.
+
+    ``engine``/``detector``/``provider`` permitem injetar motores (testes, integração).
+    """
+    from mcp_translate_img.translation.project import input_hint
+
+    out = Path(output)
+    manifest = load_manifest(out)
+    if manifest is None:
+        raise InputValidationError(f"{out} não contém project.json")
+    location = Path(source) if source is not None else input_hint(out)
+    if location is None:
+        raise InputValidationError("informe source: local atual da obra")
+    return run_project(
+        location,
+        out,
+        options_from_manifest(manifest, **overrides),
+        config=config,
+        engine=engine,
+        detector=detector,
+        provider=provider,
+    )

@@ -111,3 +111,442 @@ def run_mt_models(args: argparse.Namespace, config: AppConfig) -> int:
     )
     emit(results, args.json, f"pacotes prontos: {', '.join(keys)}")
     return 0
+
+
+# ------------------------------------------------------------------- translate
+
+
+def _translation_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--to", dest="target", required=True, metavar="LANG", help="ex.: pt-BR")
+    parser.add_argument("--from", dest="source", metavar="LANG", help="idioma de origem")
+    parser.add_argument(
+        "--provider", default="argos", help="argos (local, real) ou mock (simulado, só testes)"
+    )
+    parser.add_argument("--style", metavar="ID", help="perfil de estilo (ex.: pt-BR-v9) ou neutral")
+    parser.add_argument(
+        "--glossary", type=Path, metavar="ARQ", help="glossário global (menor precedência)"
+    )
+    parser.add_argument(
+        "--work-glossary", type=Path, metavar="ARQ", help="glossário da obra (precede o global)"
+    )
+
+
+def build_translate_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="translate-img translate",
+        description="Traduz um analysis.json (de 'translate-img analyze') → translation.json.",
+    )
+    parser.add_argument("analysis", type=Path, help="caminho do analysis.json")
+    parser.add_argument("--output", type=Path, required=True, metavar="DIR")
+    parser.add_argument("--overwrite", action="store_true", help="substituir tradução anterior")
+    parser.add_argument(
+        "--dry-run", action="store_true", help="só validar; não carrega modelos nem grava"
+    )
+    _translation_options(parser)
+    _common(parser)
+    return parser
+
+
+def run_translate(args: argparse.Namespace, config: AppConfig) -> int:
+    from mcp_translate_img.translation.analysis_input import load_analysis
+    from mcp_translate_img.translation.pipeline import translate_analysis
+
+    glossaries = tuple(p for p in (args.glossary, args.work_glossary) if p is not None)
+    if args.dry_run:
+        from mcp_translate_img.config import load_style
+        from mcp_translate_img.translation.glossary import load_glossary_file
+
+        parsed = load_analysis(args.analysis)
+        if args.style and args.style != "neutral":
+            load_style(args.style, args.target, config)
+        for path in glossaries:
+            load_glossary_file(path)
+        units = sum(len(p.units) for p in parsed.pages)
+        plan = {"pages": len(parsed.pages), "units": units, "dry_run": True}
+        emit(
+            plan, args.json, f"válido: {len(parsed.pages)} páginas, {units} unidades (nada gravado)"
+        )
+        return 0
+    data = translate_analysis(
+        args.analysis,
+        output=args.output,
+        target_language=args.target,
+        source_language=args.source,
+        provider=args.provider,
+        style=args.style,
+        glossaries=glossaries,
+        overwrite=args.overwrite,
+        config=config,
+    )
+    summary = data["summary"]
+    emit(
+        summary,
+        args.json,
+        f"traduzidas {summary['units']} unidades; {summary['needs_review']} precisam de revisão; "
+        f"resultado em {args.output}",
+    )
+    return 0
+
+
+# --------------------------------------------------------------------- project
+
+
+def build_project_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="translate-img project",
+        description=(
+            "Obras completas: OCR + tradução por página, com manifesto, retomada e "
+            "processamento incremental. Os originais nunca são alterados."
+        ),
+    )
+    actions = parser.add_subparsers(dest="action", required=True)
+    runp = actions.add_parser("run", help="processar (ou continuar) uma obra")
+    runp.add_argument("input", type=Path, help="imagem, pasta ou ZIP da obra")
+    runp.add_argument("--output", type=Path, required=True, metavar="DIR")
+    _translation_options(runp)
+    _project_selection(runp)
+    runp.add_argument("--dry-run", action="store_true", help="mostrar o plano; não grava nada")
+    _common(runp)
+    resume = actions.add_parser("resume", help="retomar com as opções gravadas no manifesto")
+    resume.add_argument("project", type=Path)
+    resume.add_argument("--input", type=Path, help="local atual da obra (se mudou)")
+    resume.add_argument("--provider", help="substituir o provedor gravado")
+    resume.add_argument("--glossary", type=Path)
+    resume.add_argument("--work-glossary", type=Path)
+    _project_selection(resume)
+    _common(resume)
+    status = actions.add_parser("status", help="estado do projeto")
+    status.add_argument("project", type=Path)
+    _common(status, models=False)
+    exp = actions.add_parser("export", help="ZIP com os resultados textuais")
+    exp.add_argument("project", type=Path)
+    exp.add_argument("--zip", type=Path, required=True, metavar="ARQ")
+    _common(exp, models=False)
+    validate = actions.add_parser("validate", help="validar translation.json")
+    validate.add_argument("file", type=Path)
+    _common(validate, models=False)
+    return parser
+
+
+def _project_selection(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--chapters", action="append", metavar="PADRÃO", help="ex.: 'Cap-0*'")
+    parser.add_argument("--pages", action="append", metavar="PADRÃO", help="ex.: 'Cap-01/00*'")
+    parser.add_argument("--force", action="append", metavar="PADRÃO", help="refazer páginas")
+    parser.add_argument(
+        "--chapter-depth", type=int, metavar="N", help="0 = sem capítulos; N = níveis de pasta"
+    )
+    parser.add_argument("--no-memory", action="store_true", help="desativar memória de tradução")
+    parser.add_argument("--memory", type=Path, metavar="ARQ", help="memória compartilhada (SQLite)")
+    parser.add_argument("--no-retry-failed", action="store_true", help="não refazer falhas")
+    parser.add_argument("--ocr-profile", choices=["multi", "korean"])
+    parser.add_argument("--reading-order", choices=["ltr", "rtl"])
+
+
+def _progress(quiet: bool) -> Any:
+    def say(msg: str) -> None:
+        if not quiet:
+            print(msg, flush=True)
+
+    return say
+
+
+def _report_text(report: Any) -> str:
+    return (
+        f"páginas processadas: {len(report.processed)}, reaproveitadas: {len(report.reused)}, "
+        f"com falha: {len(report.failed)}, ausentes: {len(report.missing)}; "
+        f"unidades: {report.units} ({report.needs_review_units} para revisão); "
+        f"{report.seconds:.1f}s"
+    )
+
+
+def run_project_cmd(args: argparse.Namespace, config: AppConfig) -> int:
+    from mcp_translate_img.translation import pipeline
+    from mcp_translate_img.translation import project as pj
+
+    if args.action == "status":
+        status = pj.project_status(args.project)
+        summary = status["summary"] or {}
+        lines = [
+            f"obra: {(status['work'] or {}).get('id')} → "
+            f"{(status['languages'] or {}).get('target')}",
+            f"páginas: {summary.get('pages')} {summary.get('states')}",
+            f"unidades: {summary.get('units')} ({summary.get('needs_review_units')} para revisão)",
+            f"capítulos: {len(status['chapters'])}; pendentes/falhas: "
+            f"{len(status['pending_or_failed'])}",
+        ]
+        emit(status, args.json, "\n".join(lines))
+        return 0
+    if args.action == "export":
+        result = pipeline.export_translation(args.project, args.zip)
+        emit(result, args.json, f"{result['files']} arquivos em {result['zip']}")
+        return 0
+    if args.action == "validate":
+        result = pipeline.validate_translation(args.file)
+        text = "válido" if result["valid"] else "INVÁLIDO:\n  " + "\n  ".join(result["problems"])
+        emit(result, args.json, f"{text}\n{result['stats']}")
+        return 0 if result["valid"] else 2
+
+    selection: dict[str, Any] = {
+        "chapters": tuple(args.chapters) if args.chapters else None,
+        "pages": tuple(args.pages) if args.pages else None,
+        "force": tuple(args.force) if args.force else None,
+        "chapter_depth": args.chapter_depth,
+        "use_memory": False if args.no_memory else None,
+        "memory_path": args.memory,
+        "retry_failed": False if args.no_retry_failed else None,
+        "ocr_profile": args.ocr_profile,
+        "reading_direction": args.reading_order,
+        "global_glossary": args.glossary,
+        "work_glossary": args.work_glossary,
+    }
+    if args.action == "resume":
+        manifest = pj.load_manifest(args.project)
+        if manifest is None:
+            from mcp_translate_img.errors import InputValidationError
+
+            raise InputValidationError(f"{args.project} não contém project.json")
+        options = pj.options_from_manifest(manifest, provider=args.provider, **selection)
+        source = args.input or pj.input_hint(args.project)
+        if source is None:
+            from mcp_translate_img.errors import InputValidationError
+
+            raise InputValidationError("informe --input com o local da obra")
+        output = args.project
+    else:
+        options = pj.ProjectOptions(
+            target_language=args.target,
+            source_language=args.source,
+            provider=args.provider,
+            style_id=args.style,
+            **{k: v for k, v in selection.items() if v is not None},
+        )
+        source, output = args.input, args.output
+    report = pj.run_project(
+        source,
+        output,
+        options,
+        config=config,
+        dry_run=getattr(args, "dry_run", False),
+        progress=_progress(args.json),
+    )
+    if report.dry_run:
+        lines = [f"{p['chapter']}\t{p['page']}" for p in report.plan]
+        emit(
+            report.to_dict(), args.json, "\n".join(lines) + f"\n{len(lines)} páginas (nada gravado)"
+        )
+        return 0
+    emit(report.to_dict(), args.json, _report_text(report))
+    return 4 if report.failed else 0
+
+
+# ---------------------------------------------------------------------- review
+
+
+def build_review_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="translate-img review",
+        description=(
+            "Revisão manual (edita review.json do projeto). As mudanças valem na próxima "
+            "'project resume'. Traduções aprovadas nunca são sobrescritas automaticamente."
+        ),
+    )
+    actions = parser.add_subparsers(dest="action", required=True)
+    listing = actions.add_parser("list", help="listar unidades")
+    listing.add_argument("project", type=Path)
+    listing.add_argument("--needs-review", action="store_true")
+    listing.add_argument("--page", metavar="CAMINHO")
+    _common(listing, models=False)
+    setp = actions.add_parser("set", help="corrigir OCR, idioma ou tradução de uma unidade")
+    setp.add_argument("project", type=Path)
+    setp.add_argument("unit", help="id da unidade (ex.: p1a2b3c4d5e6/g001)")
+    setp.add_argument("--source-text")
+    setp.add_argument("--language")
+    setp.add_argument("--translation")
+    setp.add_argument("--approve", action="store_true")
+    setp.add_argument("--note")
+    _common(setp, models=False)
+    for name, help_text in (
+        ("approve", "aprovar a tradução atual"),
+        ("flag", "marcar para revisão"),
+        ("retranslate", "pedir nova tradução automática (autoriza sobrescrever)"),
+        ("clear", "remover as correções da unidade"),
+    ):
+        sub = actions.add_parser(name, help=help_text)
+        sub.add_argument("project", type=Path)
+        sub.add_argument("unit")
+        _common(sub, models=False)
+    merge = actions.add_parser("merge", help="unir grupos do mesmo balão")
+    merge.add_argument("project", type=Path)
+    merge.add_argument("page_id")
+    merge.add_argument("groups", nargs="+")
+    _common(merge, models=False)
+    split = actions.add_parser("split", help="dividir grupo por regiões: --part r001 --part r002")
+    split.add_argument("project", type=Path)
+    split.add_argument("page_id")
+    split.add_argument("group")
+    split.add_argument("--part", action="append", required=True, metavar="R1,R2")
+    _common(split, models=False)
+    order = actions.add_parser("order", help="nova ordem de leitura dos grupos")
+    order.add_argument("project", type=Path)
+    order.add_argument("page_id")
+    order.add_argument("groups", nargs="+")
+    _common(order, models=False)
+    return parser
+
+
+def _find_unit(project: Path, unit_id: str) -> dict[str, Any]:
+    from mcp_translate_img.errors import TranslationInputError
+    from mcp_translate_img.translation import project as pj
+
+    manifest = pj.load_manifest(project) or {}
+    page_id = unit_id.split("/")[0]
+    entry = (manifest.get("pages") or {}).get(page_id)
+    if entry is None:
+        raise TranslationInputError(f"página {page_id!r} não existe no projeto")
+    path = project / f"pages/{entry['path']}.translation.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for unit in data["units"]:
+        if unit["id"] == unit_id:
+            return dict(unit)
+    raise TranslationInputError(f"unidade {unit_id!r} não encontrada em {entry['path']}")
+
+
+_REVIEW_COLUMNS = (
+    "id",
+    "status",
+    "source_text",
+    "styled_translation",
+    "final_translation",
+    "review_reasons",
+)
+
+
+def run_review(args: argparse.Namespace, config: AppConfig) -> int:
+    from mcp_translate_img.translation import project as pj
+    from mcp_translate_img.translation.review import REVIEW_FILE, load_review, save_review
+
+    project: Path = args.project
+    if args.action == "list":
+        manifest = pj.load_manifest(project) or {}
+        rows = []
+        for entry in (manifest.get("pages") or {}).values():
+            if args.page and entry["path"] != args.page:
+                continue
+            path = project / f"pages/{entry['path']}.translation.json"
+            if not path.is_file():
+                continue
+            for unit in json.loads(path.read_text(encoding="utf-8"))["units"]:
+                if args.needs_review and not unit["needs_review"]:
+                    continue
+                rows.append({k: unit.get(k) for k in _REVIEW_COLUMNS})
+        lines = [
+            f"{r['id']}\t{r['status']}\t{r['source_text']}\t→ "
+            f"{r['final_translation'] or r['styled_translation']}"
+            for r in rows
+        ]
+        emit(rows, args.json, "\n".join(lines) or "nenhuma unidade")
+        return 0
+
+    from mcp_translate_img.safe_output import OutputLock
+
+    with OutputLock(project):
+        review = load_review(project / REVIEW_FILE)
+        if args.action in ("merge", "split", "order"):
+            page = review.pages.setdefault(args.page_id, {})
+            if args.action == "merge":
+                page.setdefault("merge", []).append(list(args.groups))
+            elif args.action == "split":
+                parts = [p.split(",") for p in args.part]
+                page.setdefault("split", {})[args.group] = parts
+            else:
+                page["order"] = list(args.groups)
+            message = f"página {args.page_id}: {args.action} registrado"
+        else:
+            unit = _find_unit(project, args.unit)
+            if args.action == "clear":
+                review.units.pop(args.unit, None)
+                message = f"{args.unit}: correções removidas"
+            else:
+                current = review.units.setdefault(
+                    args.unit, {"expected_source": unit["source_text"]}
+                )
+                if args.action == "set":
+                    for field_name, value in (
+                        ("source_text", args.source_text),
+                        ("source_language", args.language),
+                        ("final_translation", args.translation),
+                        ("note", args.note),
+                    ):
+                        if value is not None:
+                            current[field_name] = value
+                    if args.approve:
+                        current["approved"] = True
+                elif args.action == "approve":
+                    text = (
+                        current.get("final_translation")
+                        or unit.get("final_translation")
+                        or unit.get("styled_translation")
+                    )
+                    if not text:
+                        from mcp_translate_img.errors import TranslationInputError
+
+                        raise TranslationInputError("não há tradução para aprovar")
+                    current.update(final_translation=text, approved=True)
+                    current.pop("retranslate", None)
+                elif args.action == "flag":
+                    current["needs_review"] = True
+                elif args.action == "retranslate":
+                    current.update(retranslate=True, approved=False)
+                if current.get("approved") and not current.get("final_translation"):
+                    from mcp_translate_img.errors import TranslationInputError
+
+                    raise TranslationInputError("--approve exige --translation")
+                message = f"{args.unit}: {args.action} registrado"
+        save_review(project / REVIEW_FILE, load_review_from(review))
+    emit({"ok": True, "message": message}, args.json, message + " (aplique com 'project resume')")
+    return 0
+
+
+def load_review_from(review: Any) -> Any:
+    """Revalida o conteúdo antes de gravar (mesmas regras da leitura)."""
+    from mcp_translate_img.translation.review import ReviewFile, _check_page, _check_unit
+
+    return ReviewFile(
+        units={k: _check_unit(k, v) for k, v in review.units.items()},
+        pages={k: _check_page(k, v) for k, v in review.pages.items()},
+    )
+
+
+# ---------------------------------------------------------------------- memory
+
+
+def build_memory_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="translate-img memory",
+        description="Memória de tradução local (SQLite). Nada é enviado para fora.",
+    )
+    actions = parser.add_subparsers(dest="action", required=True)
+    for name, help_text in (("stats", "contagens"), ("export", "exportar JSONL"),
+                            ("import", "importar JSONL")):  # fmt: skip
+        sub = actions.add_parser(name, help=help_text)
+        sub.add_argument("memory", type=Path, help="arquivo .sqlite")
+        if name != "stats":
+            sub.add_argument("file", type=Path)
+        _common(sub, models=False)
+    return parser
+
+
+def run_memory(args: argparse.Namespace, config: AppConfig) -> int:
+    from mcp_translate_img.translation.memory import TranslationMemory
+
+    with TranslationMemory(args.memory) as tm:
+        if args.action == "stats":
+            stats = tm.stats()
+            emit(stats, args.json, ", ".join(f"{k}: {v}" for k, v in stats.items()))
+        elif args.action == "export":
+            count = tm.export_jsonl(args.file)
+            emit({"exported": count}, args.json, f"{count} entradas exportadas")
+        else:
+            count = tm.import_jsonl(args.file)
+            emit({"imported": count}, args.json, f"{count} entradas importadas")
+    return 0

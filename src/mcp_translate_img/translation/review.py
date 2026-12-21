@@ -265,5 +265,6 @@ def overrides_for(units: Sequence[SourceUnit], review: ReviewFile) -> AppliedRev
             approved=bool(raw.get("approved")) and not raw.get("retranslate"),
             needs_review=bool(raw.get("needs_review")),
             note=str(raw.get("note") or ""),
+            retranslate=bool(raw.get("retranslate")),
         )
     return AppliedReview(overrides, tuple(sorted(orphans)), tuple(sorted(retranslate)))
