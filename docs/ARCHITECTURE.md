@@ -1,9 +1,9 @@
-# Arquitetura — v0.2 (Fase 2)
+# Arquitetura — v0.3 (Fase 3)
 
 ## Objetivos e interfaces
 
-- Biblioteca Python pip-installable e API pública `translate_image` / `translate_batch`.
-- CLI com `translate-img INPUT --to pt-BR --output OUTPUT [--style pt-BR-v9]` (contrato proposto, ainda não implementado).
+- Biblioteca Python pip-installable. API pública: `analyze_*` (Fase 2); `translate_analysis`, `translate_project`, `resume_project`, `validate_translation` e `export_translation` (Fase 3); `translate_image` / `translate_batch` para as imagens traduzidas (Fase 4).
+- CLI: `analyze`, `models`, `mt-models`, `translate`, `project`, `review` e `memory`. A forma `translate-img INPUT --to pt-BR --output OUTPUT` fica reservada para as imagens traduzidas (Fase 4).
 - Servidor MCP separado que expõe ferramentas para analisar imagem, traduzir imagem e traduzir lote, usando caminhos acessíveis ao servidor ou recursos autorizados.
 - UI gráfica/web somente após estabilidade do núcleo; não acoplar pipeline ao frontend.
 
@@ -18,11 +18,13 @@
 7. **Qualidade:** detectar estouro, contraste ruim, OCR duvidoso, texto restante, alteração fora da máscara, erros de tradução e falta de regiões; gerar JSON e imagem comparativa.
 8. **Exportação:** arquivos finais com nomes previsíveis e ZIP opcional; manifesto JSON contendo versões dos modelos, parâmetros, status e resultados por imagem.
 
-## Estrutura implementada (v0.2.0)
+## Estrutura implementada (v0.3.0)
 
 ```text
 src/mcp_translate_img/
-  api.py            # plan_job / translate_* (tradução: Fase 3)
+  api.py            # plan_job, translate_analysis/project, resume_project, validate/export
+  bubbles.py        # contratos de detecção de balões (Fase 4) + associação geométrica
+  cli_translate.py  # mt-models | translate | project | review | memory
   analysis.py       # analyze_image / analyze_batch -> analysis.json (esquema 1.0)
   cli.py            # translate-img [legado] | analyze | models {prepare,status}
   config.py         # AppConfig + variáveis MCP_TRANSLATE_IMG_*
@@ -38,13 +40,47 @@ src/mcp_translate_img/
   ocr/
     models.py       # catálogo com SHA-256, perfis, prepare_models, manifest.json
     rapid.py        # RapidOcrEngine (CPU, faixas para webtoon, deduplicação)
+    auto.py         # perfil "auto": segunda leitura coreana por evidência
+  translation/
+    base.py         # TranslationProvider (Protocol) + MockTranslationProvider
+    packages.py     # catálogo de pacotes (SHA-256, licença, rank), rotas, instalação segura
+    argos.py        # ArgosTranslationProvider: CTranslate2 + sentencepiece, pivô en
+    analysis_input.py # validação rigorosa do analysis.json -> SourceUnit/PageInput
+    glossary.py     # camadas, proteção ZXQn, artigos, validação
+    style.py        # perfis de estilo (pt-BR-v9) e modo neutro
+    engine.py       # translate_units: idioma, memória, glossário, estilo, revisão
+    memory.py       # memória SQLite (approved/reviewed/machine), JSONL
+    review.py       # review.json: correções, aprovação, merge/split/order, órfãs
+    export.py       # texto, roteiro v9, relatório de revisão
+    project.py      # obras: manifesto, chaves de validade, retomada, incremental
+    pipeline.py     # translate_analysis (transacional), validate, export ZIP
   language/detect.py  # scripts Unicode + py3langid, "und", agregação
   layout/grouping.py  # heuristic_proximity_v1, ordem ltr/rtl, join_lines
-scripts/benchmark_ocr.py, scripts/smoke_clean_install.py
+scripts/benchmark_ocr.py, scripts/smoke_clean_install.py,
+scripts/convert_opus_mt.py (conversão local OPUS-MT -> CTranslate2), scripts/eval_phase3.py
 tests/ (unitários com motor falso; integração com OCR real: marcador "ocr")
 ```
 
-Módulos planejados para as próximas fases: `detection/` (balões), `translation/`, `rendering/`, `quality/`, `export/` e `mcp_server/`.
+Módulos planejados para as próximas fases: detecção de balões (implementações de `bubbles.BubbleDetector`), `rendering/`, `quality/` e `mcp_server/`.
+
+## Fase 3: fluxo de tradução
+
+1. **Entrada:** um `analysis.json` (`translate`) ou uma obra (`project`, que roda a análise da Fase 2 por página). `analysis_input` valida tudo antes de traduzir.
+2. **Unidades:** cada grupo de texto vira uma `SourceUnit` (id `<página>/<grupo>`). A revisão (`review.json`) pode unir, dividir e reordenar grupos e trazer correções de OCR, idioma e tradução, aplicadas só se `expected_source` conferir.
+3. **`translate_units`**, para cada unidade:
+   - aplica a correção manual, que se for final pula a máquina;
+   - pula a unidade vazia;
+   - trata o idioma: `und` ou igual ao destino vai para revisão; frase curta herda o idioma da página;
+   - procura a rota (sem rota, `failed`);
+   - consulta a memória (aprovada e única é reutilizada);
+   - protege o glossário (`ZXQn`) e traduz em lote por par, com uma unidade por vez se o lote falhar;
+   - restaura o glossário e ajusta artigos;
+   - aplica o estilo e valida o glossário;
+   - verifica proporções e texto idêntico.
+4. **Projeto:** o manifesto é regravado após cada página. As chaves de validade decidem entre reaproveitar ou refazer. Ver `docs/PROJECTS.md`.
+5. **Saídas:** `translation.json` por página; texto, roteiro e relatório; ZIP só com resultados textuais.
+
+Provedores e modelos: `docs/TRANSLATION_PROVIDERS.md`. Formatos: `docs/JSON_FORMATS.md`.
 
 ## Fase 2: fluxo de `analyze`
 
@@ -81,7 +117,7 @@ Decisões detalhadas e limites: `docs/LIMITATIONS.md` e `reports/2026-12-20_fase
 - Python 3.11+; `pyproject.toml` com build e CLI; Pillow, OpenCV.
 - ✅ OCR local: RapidOCR 3.10 + ONNX Runtime 1.32 (CPU), atrás do Protocol `OcrEngine`; trocável. Não prometer cobertura perfeita de texto vertical/japonês/coreano.
 - ✅ Detecção de idioma: scripts Unicode (ja/ko/zh) + py3langid (latim), por grupo e agregada; `und` quando incerto; `--from` manual.
-- Tradução: interface `Translator`, implementação mock e provedores opt-in de tradução online/local; glossário e cache com opção de desativar.
+- ✅ Tradução local: CTranslate2 4.9 + sentencepiece (extra `[translate]`) com pacotes OPUS-MT/Argos; Protocol `TranslationProvider`; mock determinístico; provedores remotos recusados (`is_remote`). Glossário e memória SQLite com opção de desativar.
 - Renderização: Pillow/OpenCV; fontes configuráveis e licenciadas, respeitando sistema operacional; algoritmos avançados de inpainting como plugin posterior.
 - MCP: SDK oficial `mcp`, integração separada da biblioteca; validar contratos e transporte compatível.
 - ✅ Testes: pytest (unitários + marcador `ocr`), Ruff, mypy strict, CI GitHub Actions em Linux e Windows, instalação limpa do wheel.

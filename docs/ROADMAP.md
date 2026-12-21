@@ -19,12 +19,17 @@
 - [x] Testes com amostras sintéticas próprias. Referências do proprietário testadas só localmente.
 - [x] Licença MIT e inventário de licenças de terceiros e modelos.
 
-## Fase 3 — Tradução e glossário
-- [ ] Provedores mock e real configurável.
-- [ ] Glossários preservam nomes próprios e substituições aprovadas.
-- [ ] Perfis de estilo por idioma, incluindo PT-BR v9.
-- [ ] Manter textos do mesmo balão no mesmo grupo sem fundir balões distintos. Hoje há só a heurística da Fase 2; falta detecção real de balões.
-- [ ] Consumir o `analysis.json` da Fase 2 como entrada da tradução.
+## Fase 3 — Tradução, obras e revisão (v0.3.0)
+- [x] Provedor mock e provedor real **offline** (CTranslate2 + OPUS-MT/Argos), pacotes com SHA-256, licença e preparo explícito; Argos e alternativas avaliados (`docs/TRANSLATION_PROVIDERS.md`).
+- [x] Consumir o `analysis.json` da Fase 2 com validação rigorosa.
+- [x] Glossários global e da obra; nomes preservados; consistência entre capítulos medida.
+- [x] Perfil PT-BR v9 só para pt-BR; modo neutro para os demais.
+- [x] Obras: imagem, pasta, ZIP, capítulos aninhados, ordem natural, seleção, manifesto, retomada, incremental, invalidação.
+- [x] Memória de tradução local; revisão manual que preserva aprovadas; exportações e ZIP textual.
+- [x] Seleção do OCR coreano (perfil `auto`).
+- [x] Contratos de detecção de balões para a Fase 4. Os grupos continuam heurísticos e são corrigíveis na revisão.
+- [ ] Decisão do proprietário sobre os pacotes Argos sem licença declarada (en_es, ja, ko).
+- [ ] Avaliação humana de qualidade em páginas reais (categoria B, local).
 
 ## Fase 4 — Remoção, tipografia e renderização
 - [ ] Limpar texto sem apagar contornos do balão.
@@ -33,8 +38,8 @@
 - [ ] Teste comparativo com as imagens de referência sem prometer resultado pixel-perfect.
 
 ## Fase 5 — Lote, exportação e MCP
-- [ ] Processar todas as imagens de pasta/ZIP com erros isolados por página.
-- [ ] Manifesto JSON, ZIP exportado e relatório por execução.
+- [x] Processar todas as imagens de pasta/ZIP com erros isolados por página (antecipado na Fase 3, para texto).
+- [x] Manifesto JSON e relatório por execução (Fase 3); ZIP de imagens traduzidas fica para depois da Fase 4.
 - [ ] MCP com ferramentas documentadas e testes de integração.
 - [ ] Exemplo de instalação via `pip install git+https://github.com/RaulDuque/MCP-Translate-img.git` após pacote pronto.
 
