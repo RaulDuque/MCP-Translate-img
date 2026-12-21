@@ -284,10 +284,10 @@ def avoid_foreign_art(
     """
     margin = max(2, line // 3)
     others = page_text & ~own_text
-    if others.any():
-        area = area & ~dilate(others, margin)
+    obstacles = dilate(others, margin) if others.any() else np.zeros_like(area)
+    area = area & ~obstacles
     if bubble.kind != "bubble" or bubble.background is None:
-        return area
+        return _block_bands(area, obstacles, own_text)
     box = mask_bbox(area)
     if box is None:
         return area
@@ -297,7 +297,7 @@ def avoid_foreign_art(
     text_zone = dilate(page_text[ys, xs], margin)
     foreign = (color_distance(rgb[ys, xs], bg) > FOREIGN_ART_DISTANCE) & area[ys, xs] & ~text_zone
     if not foreign.any():
-        return area
+        return _block_bands(area, obstacles, own_text)
     count, labels, stats, _ = cv2.connectedComponentsWithStats(
         foreign.astype(np.uint8), connectivity=8
     )
@@ -305,10 +305,44 @@ def avoid_foreign_art(
     keep[1:] = np.asarray(stats)[1:, cv2.CC_STAT_AREA] >= FOREIGN_ART_MIN_PIXELS
     art: Mask = keep[np.asarray(labels, dtype=np.int32)]
     if not art.any():
-        return area
+        return _block_bands(area, obstacles, own_text)
+    grown = dilate(art, margin)
     out = area.copy()
-    out[ys, xs] &= ~dilate(art, margin)
-    return out
+    out[ys, xs] &= ~grown
+    obstacles = obstacles.copy()
+    obstacles[ys, xs] |= grown
+    return _block_bands(out, obstacles, own_text)
+
+
+def _block_bands(area: Mask, obstacles: Mask, own_text: Mask) -> Mask:
+    """Bloqueia a faixa horizontal de cada obstáculo e mantém a parte da área do texto.
+
+    Tirar só os pixels do obstáculo deixa fatias estreitas ao lado de títulos,
+    assinaturas e separadores, e o texto novo se encaixava nelas (linha solta ao
+    lado do título, palavras escorrendo para os lados da assinatura). Linhas da
+    imagem que têm texto da própria unidade nunca são bloqueadas (balões lado a
+    lado continuam com a exclusão só por colunas). Se nada da área continuar
+    ligado ao texto da unidade, a área anterior é mantida.
+    """
+    box = mask_bbox(area)
+    if box is None or not obstacles.any():
+        return area
+    xs = slice(box["x"], box["x"] + box["width"])
+    blocked = obstacles[:, xs].any(axis=1) & ~own_text.any(axis=1)
+    if not blocked.any():
+        return area
+    banded = area.copy()
+    banded[blocked, :] = False
+    count, labels = cv2.connectedComponents(banded.astype(np.uint8), connectivity=8)
+    if count <= 1:
+        return area
+    label_map = np.asarray(labels, dtype=np.int32)
+    hit = np.unique(label_map[own_text & banded])
+    hit = hit[hit > 0]
+    if hit.size == 0:
+        return area
+    kept: Mask = np.isin(label_map, hit)
+    return kept
 
 
 def shared_containers(

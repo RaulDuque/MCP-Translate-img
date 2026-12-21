@@ -185,3 +185,34 @@ def test_text_touching_outline_does_not_make_white_bubble_textured() -> None:
     outline = dilate(bubble.interior, 3) & ~bubble.interior
     assert np.array_equal(result.final[outline], raster.pixels[outline]), "contorno intacto"
     assert_preserved_outside(raster, result)
+
+
+def test_area_never_slides_beside_a_title_or_signature() -> None:
+    from mcp_translate_img.render.page import _block_bands
+
+    # Área de 200x100; um "título" (obstáculo) na faixa de cima, à esquerda, e uma
+    # "assinatura" na faixa de baixo. O texto da unidade fica no meio.
+    area = np.zeros((120, 220), dtype=bool)
+    area[10:110, 10:210] = True
+    obstacles = np.zeros_like(area)
+    obstacles[12:28, 20:90] = True  # título
+    obstacles[92:108, 80:140] = True  # assinatura
+    own = np.zeros_like(area)
+    own[40:80, 30:190] = True
+    out = _block_bands(area & ~obstacles, obstacles, own)
+    assert not out[12:28].any(), "nada de linha solta ao lado do título"
+    assert not out[92:108].any(), "nada escorrendo para os lados da assinatura"
+    assert out[40:80, 30:190].all(), "o espaço do próprio texto continua"
+
+
+def test_side_by_side_units_keep_their_rows() -> None:
+    from mcp_translate_img.render.page import _block_bands
+
+    area = np.zeros((100, 300), dtype=bool)
+    area[10:90, 160:290] = True
+    obstacles = np.zeros_like(area)
+    obstacles[20:80, 10:150] = True  # outra unidade na mesma altura
+    own = np.zeros_like(area)
+    own[25:75, 170:280] = True
+    out = _block_bands(area, obstacles, own)
+    assert out[25:75, 170:280].all()
