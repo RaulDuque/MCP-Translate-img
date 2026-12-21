@@ -248,8 +248,10 @@ Garantias:
 - **nenhum pixel fora das máscaras autorizadas muda** (verificado em cada página);
 - unidades sem limpeza segura, sem glifos ou que não cabem ficam com o original e são
   sinalizadas; o texto nunca é encurtado para caber;
-- traduções pendentes de revisão não são desenhadas, a menos que se use
-  `--include-unreviewed`.
+- unidades que a tradução marcou para revisão não são desenhadas, a menos que se use
+  `--include-unreviewed`. Traduções automáticas sem alerta **são** desenhadas e podem
+  ter erros de sentido (por exemplo, a perda de uma negação), então revise antes de
+  publicar.
 
 Detalhes:
 - `docs/RENDERING.md`, `docs/QUALITY_CONTROL.md` e `docs/VISUAL_REVIEW.md`;
