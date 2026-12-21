@@ -3,9 +3,8 @@
 Balões de quadrinhos costumam vir inteiramente em MAIÚSCULAS. Os modelos de
 tradução automática foram treinados com texto em caixa normal e erram muito mais
 com caixa alta: na avaliação em obra real, a mesma frase em maiúsculas perdeu
-palavras ("NO MANA INTERFERENCE" → "não houvesse interferência"), trocou
-significados ("DEFEAT" → "defender") ou voltou sem tradução ("DEMON" → "DEMON").
-Em caixa de frase, o mesmo modelo acertou.
+substantivos, trocou o sentido de verbos ou voltou sem tradução. Em caixa de
+frase, o mesmo modelo acertou.
 
 Esta normalização muda **só o texto enviado ao tradutor**. O texto de origem
 (OCR), a correção humana e a tradução continuam como estão, e o estilo de saída

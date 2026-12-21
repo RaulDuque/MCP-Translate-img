@@ -331,10 +331,11 @@ def test_residual_language_other_pairs_and_no_auto_fix() -> None:
 @pytest.mark.parametrize(
     ("source", "target", "code"),
     [
-        ("ONE MISTAKE COULD SEND YOU TO THE AFTERLIFE.", "um erro mandaria ele para o além.",
+        ("ONE WRONG STEP AND YOU FALL INTO THE RIVER.", "um passo errado e ele cai no rio.",
          "possible_person_shift"),
         ("I SAW HIM YESTERDAY.", "eu vi ela ontem.", "possible_gender_shift"),
-        ("NOT ONLY THE MAGIC IS DISRUPTED.", "não, não, não, não.", "possible_repetition"),
+        ("THE BRIDGE IS OLD AND THE ROPES ARE WEAK.", "a ponte, a ponte, a ponte, a ponte.",
+         "possible_repetition"),
         ("WAIT.", "espere um pouco porque nós vamos todos juntos para a cidade grande amanhã "
          "cedo de manhã.", "possible_addition"),
         ("HELLO THERE.", "olá 안녕 amigo.", "possible_mixed_script"),
@@ -351,7 +352,7 @@ def test_extended_checks_flag(source: str, target: str, code: str) -> None:
 @pytest.mark.parametrize(
     ("source", "target"),
     [
-        ("ONE MISTAKE COULD SEND YOU TO THE AFTERLIFE.", "um erro poderia te mandar para o além."),
+        ("ONE WRONG STEP AND YOU FALL INTO THE RIVER.", "um passo errado e você cai no rio."),
         ("THANK YOU, SIR!", "obrigado, senhor!"),
         ("HE SAID HE WOULD COME.", "ele disse que viria."),
         ("HAHAHA! HAHAHA!", "hahaha! hahaha!"),
