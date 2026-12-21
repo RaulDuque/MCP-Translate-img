@@ -396,7 +396,14 @@ def _check_db_file(path: Path, *, auxiliary: bool = False) -> tuple[int, int] | 
         return None
     if kind != "file":
         raise TranslationInputError(f"{what} {path} não é arquivo comum (links recusados)")
-    st = os.lstat(path)
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        # O SQLite de outro processo apaga o ``-journal`` ao fim de cada transação:
+        # um auxiliar que some entre a verificação e o ``lstat`` está, de fato, ausente.
+        if auxiliary:
+            return None
+        raise TranslationInputError(f"memória {path} sumiu durante a verificação") from None
     if st.st_nlink > 1:
         raise TranslationInputError(f"{what} {path} tem mais de um nome (hard link recusado)")
     if not auxiliary:

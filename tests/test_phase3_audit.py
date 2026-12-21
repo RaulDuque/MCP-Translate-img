@@ -309,6 +309,41 @@ def test_memory_import_is_validated_and_atomic(tmp_path: Path) -> None:
         tm.import_jsonl(huge)
 
 
+def test_memory_aux_file_vanishing_during_check_is_absent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Corrida vista no CI: o ``-journal`` de outro processo some entre a checagem e o lstat."""
+    from mcp_translate_img.translation import memory as mem
+
+    db = tmp_path / "m.sqlite"
+    TranslationMemory(db).close()
+    journal = db.with_name(db.name + "-journal")
+    journal.write_bytes(b"")
+    real_lstat = os.lstat
+    calls: dict[Path, int] = {}
+
+    def second_call_fails(target: Path) -> Any:
+        """A 1ª consulta (``path_kind``) vê o arquivo; a 2ª (``lstat`` do check) não."""
+
+        def fake(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+            if Path(path) == target:
+                calls[target] = calls.get(target, 0) + 1
+                if calls[target] >= 2:
+                    raise FileNotFoundError(2, "sumiu", str(path))
+            return real_lstat(path, *args, **kwargs)
+
+        return fake
+
+    monkeypatch.setattr(mem.os, "lstat", second_call_fails(journal))
+    assert mem._check_db_file(journal, auxiliary=True) is None
+    assert calls[journal] >= 2, "o lstat do check foi exercitado"
+    main = db.with_name("x.sqlite")
+    main.write_bytes(b"")
+    monkeypatch.setattr(mem.os, "lstat", second_call_fails(main))
+    with pytest.raises(TranslationInputError, match="sumiu"):
+        mem._check_db_file(main)
+
+
 def test_memory_concurrent_processes(tmp_path: Path) -> None:
     db = tmp_path / "compartilhada.sqlite"
     TranslationMemory(db).close()
