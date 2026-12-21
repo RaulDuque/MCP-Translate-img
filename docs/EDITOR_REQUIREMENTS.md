@@ -62,6 +62,17 @@ Desfazer e refazer: a interface mantém a pilha local da sessão. No disco, desf
   reprocessa só as páginas indicadas. A tradução automática anterior é reaproveitada
   quando a origem efetiva, o provedor, as rotas, o idioma e o glossário são os mesmos.
 - **Prévia:** `preview_page` não grava nada e respeita a mesma checagem de pixels.
+- **Estado vinculado ao conteúdo (004-B):** cada unidade expõe `translation_state`
+  (`current`, `obsolete`, `pending_refresh`, `none`) e `approval_state` (`valid`,
+  `invalidated`, `legacy`, `none`). Aprovar uma tradução obsoleta é recusado.
+  `approve_page` e `approve_chapter` devolvem `done`, `skipped` e `conflicts` por
+  unidade e nunca abortam no meio. As leituras (`list_pages`, `list_units`,
+  `get_unit`) são consistentes: se um arquivo mudar durante a leitura, ela é refeita
+  ou falha com conflito, sem misturar estados.
+- **Destaques (004-B):** `linguistic_checks[].spans` traz as posições do idioma
+  residual na tradução, para o editor destacar. `alternatives` traz as outras
+  traduções automáticas consideradas (estratégia híbrida), para o editor oferecer
+  como sugestão. Nenhuma delas substitui o texto sozinha.
 
 ## 4. O que fica para a Fase 6
 

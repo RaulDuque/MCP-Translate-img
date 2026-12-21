@@ -51,7 +51,11 @@ src/mcp_translate_img/
     analysis_input.py # validação rigorosa do analysis.json -> SourceUnit/PageInput
     glossary.py     # camadas, proteção ZXQn, artigos, validação
     style.py        # perfis de estilo (pt-BR-v9) e modo neutro
-    engine.py       # translate_units: idioma, memória, glossário, estilo, revisão
+    engine.py       # translate_units: idioma, memória, glossário, estilo, revisão; híbrido (004-B)
+    casing.py       # caixa de frase só na entrada do tradutor (004-B)
+    checks.py       # verificações linguísticas conservadoras (sinalizam, não corrigem)
+    residual.py     # idioma residual com posições (004-B)
+    llm.py          # motor contextual local: llama-server em loopback, resposta validada (004-B)
     memory.py       # memória SQLite (approved/reviewed/machine), JSONL
     review.py       # review.json: correções, aprovação, merge/split/order, órfãs
     export.py       # texto, roteiro v9, relatório de revisão
@@ -65,7 +69,7 @@ src/mcp_translate_img/
     raster.py       # leitura fiel (modos, ICC, EXIF), PNG sem perdas, máscaras
     bubbles.py      # flood_v1 + FloodBubbleDetector (contrato da Fase 3)
     masks.py        # máscaras autorizada / remoção / composição; tinta por cor
-    clean.py        # uniforme, degradê, Telea/NS, IA com portão de qualidade
+    clean.py        # uniforme, degradê, suave, Telea/NS, IA com portão de qualidade
     inpaint.py      # InpaintingProvider (Protocol) + NoInpainting
     inpaint_models.py # catálogo MI-GAN (MIT), prepare explícito, MiganProvider (ONNX CPU)
     fonts.py        # FontManager: embutidas (OFL, SHA-256), usuário, sistema/CJK; cmap

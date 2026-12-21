@@ -61,7 +61,8 @@ Documentação:
 | Detecção de balões convencional (`flood_v1`: forma, cor, confiança, balões conectados, texto fora de balão) | ✅ testado (sintético); heurística, sem modelo treinado |
 | Validação geométrica antes de qualquer alteração na imagem | ✅ testado |
 | Máscaras por pixel (autorizada, remoção, composição): o retângulo do OCR nunca é usado, e contornos e retícula são preservados | ✅ testado |
-| Limpeza uniforme, degradê ou Telea/NS; fundo inseguro → original preservado e sinalizado | ✅ testado |
+| Limpeza uniforme, degradê, suave ou Telea/NS; fundo inseguro → original preservado e sinalizado | ✅ testado |
+| Contêineres compartilhados (painéis com vários parágrafos) divididos entre as unidades; a composição evita ornamentos e texto alheio | ✅ testado (sintético + piloto privado) |
 | Inpainting por IA local opcional (MI-GAN, MIT), com portão de qualidade e sempre com revisão | 🟡 funciona, mas a qualidade em retícula/hachura é fraca (`docs/INPAINTING.md`); desligado por padrão |
 | Tipografia com métricas reais, contorno do balão, rotação, vertical CJK; *overflow* sinalizado, texto nunca reescrito | ✅ testado (latim; CJK com fonte do sistema) |
 | Perfis visuais `neutral` e `pt-BR-v9` (`#…#`/`&…&` como metadados, minúsculas) | ✅ testado |
@@ -71,7 +72,11 @@ Documentação:
 | Exportação de imagens: pasta, ZIP ou CBZ, sem originais nem dados internos; só renderizações íntegras **e atuais**; parcial só explícita (`-PARCIAL`) | ✅ testado |
 | Modos de trabalho `automatic` / `assisted` (padrão) / `professional` | ✅ testado |
 | API de edição para o futuro editor (camadas de texto, revisões, histórico, aprovações separadas, prévia) | ✅ testado (sem GUI; editor gráfico na Fase 6) |
-| Verificações linguísticas conservadoras (negação, números, nomes, links…) e detecção de arte/SFX lida pelo OCR | ✅ testado (sinalizam; não corrigem) |
+| Verificações linguísticas conservadoras (negação, números, nomes, links, pessoa, idioma residual com posições, repetição, frase incompleta…) e detecção de arte/SFX lida pelo OCR | ✅ testado (sinalizam; não corrigem; `docs/TRANSLATION_QUALITY.md`) |
+| Caixa alta normalizada só na entrada do tradutor (corrige omissões do OPUS-MT em texto todo em maiúsculas) | ✅ testado; medido na obra de teste |
+| Aprovação vinculada ao conteúdo (editar origem ou tradução invalida a aprovação) | ✅ testado |
+| Tradução contextual com modelo **local** (llama.cpp + GGUF fornecido pelo usuário), modos `full` e `hybrid` | 🟡 experimental, desligado por padrão (`docs/CONTEXTUAL_TRANSLATION.md`) |
+| União virtual de imagens consecutivas (balão cortado entre arquivos) | ❌ projetada, não implementada (`docs/VIRTUAL_PAGES.md`) |
 | Espanhol: en↔es e es↔pt (OPUS-MT tc-big, CC-BY 4.0, conversão local) | ✅ testado com modelos reais convertidos |
 | Servidor MCP | ❌ Fase 5 |
 

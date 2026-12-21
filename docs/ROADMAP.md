@@ -60,6 +60,15 @@
 - [x] Sinais de confiabilidade da origem (arte/SFX lida pelo OCR): não desenhada sem decisão humana.
 - [x] Avaliação em obra real privada (Conjunto B, local; só métricas agregadas no repositório).
 
+### Checkpoint 004-B (qualidade linguística, cobertura visual e tradução contextual)
+- [x] Integridade: aprovação vinculada ao conteúdo, tradução revisada obsoleta, modo profissional, componentes não verificáveis, leituras consistentes e lotes sem aborto.
+- [x] Caixa alta normalizada na entrada do tradutor (causa da omissão vista pelo proprietário).
+- [x] Idioma residual com posições e verificações ampliadas (pessoa, gênero, repetição, frase incompleta, adição, mistura de escritas).
+- [x] Motor contextual local opcional (llama.cpp), modos `full` e `hybrid`, com resposta validada e contexto limitado ao capítulo.
+- [x] Contêiner compartilhado, composição que evita arte e texto alheio, limpeza suave e halo do JPEG em fundo liso.
+- [ ] União virtual de imagens consecutivas (projeto em `docs/VIRTUAL_PAGES.md`).
+- [ ] Segunda passada de OCR (§16) e meta de 90% de cobertura: veja o relatório da Fase 4, seção 004-B.
+
 ## Fase 5 — Lote, exportação e MCP
 - [x] Processar todas as imagens de pasta/ZIP com erros isolados por página (antecipado na Fase 3, para texto).
 - [x] Manifesto JSON e relatório por execução (Fase 3); ZIP/CBZ de imagens traduzidas (Fase 4).

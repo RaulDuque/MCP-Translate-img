@@ -82,6 +82,14 @@ editor.refresh(projeto, ["p1a2b3c4d5e6"])  # aplica (reaproveita a máquina)
 - `expected_source`, `source_text`, `source_language`
 - `final_translation`, `approved`, `needs_review`
 - `retranslate`, `note`
+- `approved_basis` (004-B): 16 hexadecimais, digest de (origem efetiva, tradução) no
+  momento da aprovação. Se a origem ou a tradução mudarem depois, a aprovação fica
+  **invalidada** (`approval_state: invalidated`) e a unidade volta para revisão.
+  Aprovações antigas, sem esse campo, aparecem como `legacy`.
+- `translation_source` (004-B): a origem efetiva em que a tradução revisada foi
+  escrita. Quando a origem muda, a tradução revisada fica **obsoleta**
+  (`translation_state: obsolete`). Ela é preservada, não é aprovada e volta para
+  revisão; nunca é substituída automaticamente.
 
 **Campos de página:** `merge`, `split`, `order`, `basis` (grupo → impressão digital de 16 hexadecimais, gravada pela CLI).
 

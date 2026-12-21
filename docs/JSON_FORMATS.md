@@ -53,7 +53,8 @@ A validação (`translation/analysis_input.py`) confere:
 | `glossary_terms`, `glossary_violations` | glossário |
 | `memory` | sugestão ou reaproveitamento da memória |
 | `note` | nota da revisão |
-| `linguistic_checks` | achados das verificações conservadoras (`code`, `message`; `docs/LIMITATIONS.md` L38) |
+| `linguistic_checks` | achados das verificações conservadoras (`code`, `message`, `severity`; `docs/LIMITATIONS.md` L38). `residual_language` traz `spans` (`start`, `end`, `text`, `reason`: `common`/`copied`) com as posições na tradução (004-B) |
+| `alternatives` | (004-B, estratégia híbrida) outras traduções automáticas consideradas: `engine`, `text`, `checks`, `adopted`. Nunca substituem tradução revisada ou aprovada |
 | `source_alerts`, `source_suspect` | sinais de que a origem é arte/SFX lida pelo OCR (L39) |
 
 O texto a usar é `final_translation`, senão `styled_translation`, senão `raw_translation`.

@@ -1,4 +1,4 @@
-# Controle de qualidade (Fase 4)
+# Controle de qualidade (Fase 4 e checkpoint 004-B)
 
 Toda página renderizada passa por verificações automáticas. O resultado fica no
 `render.json` (`check`, `state`, `units[].reasons`) e no `project.json` (`render`).
@@ -42,6 +42,23 @@ As verificações automáticas **não** substituem a revisão humana: a página 
 | `stale_visual_review: …`, `visual_lines_mismatch` | correção visual incompatível; não aplicada, mas mantida no arquivo |
 | `manual_mark`, `locked`, `visual_review_pending` | marcas da revisão visual |
 | geometria (`duplicate_unit`, `bad_polygon`, `analysis_mismatch`, …) | unidade `blocked` |
+
+Alertas de balão acrescentados no checkpoint 004-B (não bloqueiam sozinhos):
+
+| Alerta | Significado |
+|---|---|
+| `shared_container` | dois ou mais textos no mesmo balão; o espaço foi repartido pelo texto mais próximo (conferir a ordem de leitura) |
+
+Método de limpeza `smooth` (004-B): reconstrói painéis de gradiente suave grandes
+demais para o ajuste por plano. Passa pelo mesmo portão de problemas dos outros
+métodos e, em caso de dúvida, o original é mantido.
+
+## Qualidade linguística
+
+As verificações da tradução (negação, números, nomes, idioma residual, mudança de
+pessoa, repetição, acréscimo, texto incompleto, escrita misturada) e a taxonomia
+de falhas estão em [TRANSLATION_QUALITY.md](TRANSLATION_QUALITY.md). O motor
+contextual opcional está em [CONTEXTUAL_TRANSLATION.md](CONTEXTUAL_TRANSLATION.md).
 
 ## Métricas registradas
 
