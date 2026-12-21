@@ -105,9 +105,9 @@ PROJECT_SCHEMA = "mcp-translate-img/project"
 PROJECT_VERSION = "1.0"
 TRANSLATION_SCHEMA = "mcp-translate-img/translation"
 TRANSLATION_VERSION = "1.0"
-ENGINE_VERSION = "phase4-a4"
+ENGINE_VERSION = "phase4-b1"
 #: Lógica que altera a ENTRADA do tradutor automático (proteção do glossário etc.).
-MACHINE_INPUT_VERSION = "1"  # muda quando a lógica de tradução muda (invalida o cache)
+MACHINE_INPUT_VERSION = "2"  # muda quando a lógica de tradução muda (invalida o cache)
 PROJECT_FILE = "project.json"
 LOCAL_FILE = ".mcp-translate-img-local.json"
 MEMORY_FILE = "translation-memory.sqlite"

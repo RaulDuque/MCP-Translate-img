@@ -238,3 +238,128 @@ def test_bulk_reports_partial_and_conflicts(
     view = editor.get_unit(out, first["id"])
     assert view["layers"]["reviewed"] == "edição concorrente", "a edição concorrente vale"
     assert view["approval_state"] == "none"
+
+
+# ------------------------------------------------------------ §7/§8 linguística
+
+
+def test_sentence_case_only_changes_machine_input() -> None:
+    from mcp_translate_img.translation.casing import names_from_mixed_case, sentence_case
+
+    assert sentence_case("MR. KANG, I'M HERE. WHAT?", "en") == ("Mr Kang, I'm here. What?", True)
+    assert sentence_case("Already mixed Case", "en") == ("Already mixed Case", False)
+    assert sentence_case("123 !!", "en")[1] is False
+    known = names_from_mixed_case(["Then we met Kestrel at the gate."])
+    assert sentence_case("KESTREL IS HERE.", "en", known_terms=known)[0] == "Kestrel is here."
+    assert sentence_case("ПРИВЕТ, МИР.", "ru")[0] == "Привет, мир."
+
+
+def test_engine_sends_sentence_case_and_keeps_source() -> None:
+    from mcp_translate_img.translation.engine import TranslationSettings, translate_units
+    from tests.test_translation_core import units_of
+
+    seen: list[str] = []
+
+    class Spy:
+        name, is_remote, is_mock = "spy", False, False
+
+        def route(self, s: str, t: str) -> list[str]:
+            return [s, t]
+
+        def translate_texts(self, texts: Any, s: str, t: str) -> list[str]:
+            seen.extend(texts)
+            return ["eu vou te derrotar." for _ in texts]
+
+        def describe(self) -> dict[str, Any]:
+            return {"name": "spy"}
+
+    [res] = translate_units(units_of("I WILL DEFEAT YOU."), Spy(), TranslationSettings("pt-BR"))
+    assert seen == ["I will defeat you."]
+    assert res.source_text == "I WILL DEFEAT YOU.", "origem (OCR) intacta"
+    seen.clear()
+    off = TranslationSettings("pt-BR", normalize_case=False)
+    translate_units(units_of("I WILL DEFEAT YOU."), Spy(), off)
+    assert seen == ["I WILL DEFEAT YOU."], "desligável"
+
+
+@pytest.mark.parametrize(
+    ("source", "target", "fragment"),
+    [
+        ("I WILL DEFEAT YOU.", "eu vou defeat você.", "defeat"),
+        ("THE HEAVENLY DEMON HAS ARRIVED.", "o heavenly demon chegou.", "heavenly demon"),
+        ("WE CAN'T LET HIM ESCAPE.", "não podemos let him escape.", "let him escape"),
+        ("HE WENT INTO THE ROOM.", "ele entrou na room.", "room"),
+        ("IT HAS BEEN SLOWLY FADING.", "tem sido slowly fading.", "slowly fading"),
+    ],
+)
+def test_residual_language_with_positions(source: str, target: str, fragment: str) -> None:
+    from mcp_translate_img.translation.checks import check_translation
+
+    [finding] = [f for f in check_translation(source, target, "en", "pt-BR")
+                 if f.code == "residual_language"]  # fmt: skip
+    assert finding.blocking
+    start, end, text, _reason = finding.spans[0]
+    assert target[start:end] == text == fragment
+    assert finding.to_dict()["spans"][0][2] == fragment
+
+
+def test_residual_language_respects_names_glossary_and_shared_words() -> None:
+    from mcp_translate_img.translation.checks import check_translation
+
+    def codes(src: str, tgt: str, **kw: Any) -> set[str]:
+        return {f.code for f in check_translation(src, tgt, "en", "pt-BR", **kw)}
+
+    assert "residual_language" not in codes("Kestrel Vane waits.", "Kestrel Vane espera.")
+    assert "residual_language" not in codes("THE SKY DEMON ARRIVED.", "o sky demon chegou.",
+                                            known_terms=["Sky Demon"])  # fmt: skip
+    assert "residual_language" not in codes("IT IS A REAL HOTEL.", "é um hotel real.")
+    assert "residual_language" not in codes("VISIT EXAMPLE.COM", "visite example.com")
+    assert "residual_language" not in codes("GRRRR...", "grrrr...")
+
+
+def test_residual_language_other_pairs_and_no_auto_fix() -> None:
+    from mcp_translate_img.translation.checks import check_translation
+
+    text = "ele entrou na room."
+    found = check_translation("HE WENT INTO THE ROOM.", text, "en", "es")
+    assert any(f.code == "residual_language" for f in found)
+    assert text == "ele entrou na room.", "nada é corrigido"
+    assert not [f for f in check_translation("こんにちは", "olá", "ja", "pt-BR")
+                if f.code == "residual_language"]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("source", "target", "code"),
+    [
+        ("ONE MISTAKE COULD SEND YOU TO THE AFTERLIFE.", "um erro mandaria ele para o além.",
+         "possible_person_shift"),
+        ("I SAW HIM YESTERDAY.", "eu vi ela ontem.", "possible_gender_shift"),
+        ("NOT ONLY THE MAGIC IS DISRUPTED.", "não, não, não, não.", "possible_repetition"),
+        ("WAIT.", "espere um pouco porque nós vamos todos juntos para a cidade grande amanhã "
+         "cedo de manhã.", "possible_addition"),
+        ("HELLO THERE.", "olá 안녕 amigo.", "possible_mixed_script"),
+        ("WE WILL GO TO THE CASTLE.", "nós vamos ao castelo e", "possible_incomplete"),
+        ("I CAN'T DO IT.", "eu posso fazer isso.", "possible_negation_loss"),
+    ],
+)  # fmt: skip
+def test_extended_checks_flag(source: str, target: str, code: str) -> None:
+    from mcp_translate_img.translation.checks import check_translation
+
+    assert code in {f.code for f in check_translation(source, target, "en", "pt-BR")}
+
+
+@pytest.mark.parametrize(
+    ("source", "target"),
+    [
+        ("ONE MISTAKE COULD SEND YOU TO THE AFTERLIFE.", "um erro poderia te mandar para o além."),
+        ("THANK YOU, SIR!", "obrigado, senhor!"),
+        ("HE SAID HE WOULD COME.", "ele disse que viria."),
+        ("HAHAHA! HAHAHA!", "hahaha! hahaha!"),
+        ("NO, NO, NO!", "não, não, não!"),
+    ],
+)
+def test_extended_checks_accept(source: str, target: str) -> None:
+    from mcp_translate_img.translation.checks import check_translation
+
+    assert not [f.code for f in check_translation(source, target, "en", "pt-BR")
+                if f.blocking]  # fmt: skip

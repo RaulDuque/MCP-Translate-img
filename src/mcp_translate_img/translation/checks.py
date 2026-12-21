@@ -8,7 +8,10 @@ Sinalizam **possíveis** perdas de informação:
 - unidades de medida;
 - interrogações;
 - trechos inteiros (tradução curta demais);
-- endereços (domínios) e tradução sem letras, como "♪ ♪ ♪" gerado a partir de ruído.
+- endereços (domínios) e tradução sem letras, como "♪ ♪ ♪" gerado a partir de ruído;
+- (004-B) idioma residual com posições (``residual.py``), troca de pessoa verbal
+  (você → ele), troca de gênero de pronomes, repetição artificial, conteúdo
+  acrescentado, escrita misturada e frase incompleta.
 
 Não são prova de qualidade, nem positiva nem negativa. Nunca corrigem o texto: só
 produzem achados, que viram motivos de revisão. Não há exceção para nenhuma frase
@@ -32,8 +35,11 @@ import unicodedata
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import Any
 
-CHECKS_VERSION = "3"
+from mcp_translate_img.translation.residual import residual_spans
+
+CHECKS_VERSION = "4"
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,11 +49,15 @@ class CheckFinding:
     #: ``False``: só aviso (não põe a unidade em revisão), por ter muitos falsos
     #: positivos medidos na avaliação real (ex.: nomes próprios mantidos).
     blocking: bool = True
+    #: Trechos da tradução envolvidos: ``(início, fim, texto, motivo)``.
+    spans: tuple[tuple[int, int, str, str], ...] = ()
 
-    def to_dict(self) -> dict[str, str]:
-        out = {"code": self.code, "message": self.message}
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"code": self.code, "message": self.message}
         if not self.blocking:
             out["severity"] = "aviso"
+        if self.spans:
+            out["spans"] = [list(s) for s in self.spans]
         return out
 
 
@@ -244,6 +254,7 @@ def untranslated_words(source: str, target: str) -> list[str]:
     verificação só sinaliza, e uma pessoa decide.
     """
     names = {n.casefold() for n in names_in(source)}
+    names |= {part for d in domains_in(source) for part in re.split(r"[.\-]", d)}
     src = {w.casefold() for w in _words(source) if len(w) >= 5}
     tgt = {w.casefold() for w in _words(target)}
     kept = sorted(
@@ -325,9 +336,20 @@ def check_translation(
             "possible_question_loss", "a origem é pergunta e a tradução não tem interrogação"
         ))  # fmt: skip
     latin_pair = _base(source_language) in _LATIN_LANGS and _base(target_language) in _LATIN_LANGS
+    residual = residual_spans(source, target, source_language, target_language,
+                              allowed=known_terms, names=names_in(source))  # fmt: skip
+    if residual:
+        findings.append(CheckFinding(
+            "residual_language",
+            "trechos que parecem ter ficado no idioma de origem: "
+            + ", ".join(f"«{r.text}» (posição {r.start})" for r in residual),
+            spans=tuple((r.start, r.end, r.text, r.reason) for r in residual),
+        ))  # fmt: skip
+    reported = {r.text.casefold() for r in residual}
     if latin_pair and _base(source_language) != _base(target_language):
         known = {w.casefold() for term in known_terms for w in _words(term)}
-        kept = [w for w in untranslated_words(source, target) if w not in known]
+        kept = [w for w in untranslated_words(source, target)
+                if w not in known and not any(w in r.split() for r in reported)]  # fmt: skip
         if kept:
             findings.append(CheckFinding(
                 "possible_untranslated",
@@ -349,4 +371,92 @@ def check_translation(
                 "possible_omission",
                 f"tradução muito mais curta que a origem ({tgt_letters} de {src_letters} letras)",
             ))  # fmt: skip
+        if tgt_letters >= 40 and tgt_letters > ADDITION_RATIO * max(src_letters, 1):
+            findings.append(CheckFinding(
+                "possible_addition",
+                f"tradução muito mais longa que a origem ({tgt_letters} contra {src_letters} "
+                "letras): possível conteúdo inventado pelo tradutor",
+            ))  # fmt: skip
+    findings += _extended(source, target, source_language, target_language)
     return findings
+
+
+ADDITION_RATIO = 2.5
+_EN_SECOND = re.compile(r"\b(you|your|yours|yourself|yourselves|ya)\b", re.I)
+_EN_THIRD_M = re.compile(r"\b(he|him|his|himself)\b", re.I)
+_EN_THIRD_F = re.compile(r"\b(she|her|hers|herself)\b", re.I)
+_PT_SECOND = re.compile(
+    r"\b(você|vocês|voce|voces|te|ti|tu|teu|tua|teus|tuas|seu|sua|seus|suas|contigo|"
+    r"vos|lhe|lhes|senhor|senhora)\b|-(?:lo|la|los|las)\b",
+    re.I,
+)
+_PT_THIRD_EXPLICIT = re.compile(r"\b(ele|ela|eles|elas|dele|dela|deles|delas)\b", re.I)
+_PT_MASC = re.compile(r"\b(ele|dele|nele|eles|deles)\b", re.I)
+_PT_FEM = re.compile(r"\b(ela|dela|nela|elas|delas)\b", re.I)
+_REPEAT = re.compile(r"\b(\w+(?:\W+\w+){0,2}?)(?:\W+\1\b){2,}", re.I | re.U)
+_DANGLING_PT = {"e", "de", "do", "da", "que", "o", "a", "os", "as", "para", "com", "em",
+                "no", "na", "um", "uma", "mas", "ou", "por"}  # fmt: skip
+_SCRIPTS = {
+    "hangul": re.compile(r"[\uac00-\ud7af\u1100-\u11ff]"),
+    "kana": re.compile(r"[\u3040-\u30ff]"),
+    "han": re.compile(r"[\u4e00-\u9fff]"),
+    "cyrillic": re.compile(r"[\u0400-\u04ff]"),
+}
+_TARGET_SCRIPTS = {"ko": {"hangul", "han"}, "ja": {"kana", "han"}, "zh": {"han"},
+                   "ru": {"cyrillic"}, "uk": {"cyrillic"}}  # fmt: skip
+
+
+def _extended(
+    source: str, target: str, source_language: str, target_language: str
+) -> list[CheckFinding]:
+    """Verificações 004-B §8. Heurísticas explicáveis, nunca prova de equivalência."""
+    out: list[CheckFinding] = []
+    src, tgt = _base(source_language), _base(target_language)
+    if src == "en" and tgt == "pt":
+        if (
+            _EN_SECOND.search(source)
+            and not _PT_SECOND.search(target)
+            and _PT_THIRD_EXPLICIT.search(target)
+            and not (_EN_THIRD_M.search(source) or _EN_THIRD_F.search(source))
+        ):
+            out.append(CheckFinding(
+                "possible_person_shift",
+                "a origem fala com alguém (you) e a tradução fala de alguém (ele/ela): "
+                "confira a pessoa verbal",
+            ))  # fmt: skip
+        masc, fem = bool(_EN_THIRD_M.search(source)), bool(_EN_THIRD_F.search(source))
+        if masc != fem and (_PT_MASC.search(target) or _PT_FEM.search(target)):
+            if masc and _PT_FEM.search(target) and not _PT_MASC.search(target):
+                out.append(CheckFinding(
+                    "possible_gender_shift", "a origem usa he/him e a tradução, ela/dela",
+                    blocking=False))  # fmt: skip
+            if fem and _PT_MASC.search(target) and not _PT_FEM.search(target):
+                out.append(CheckFinding(
+                    "possible_gender_shift", "a origem usa she/her e a tradução, ele/dele",
+                    blocking=False))  # fmt: skip
+    rep = _REPEAT.search(target)
+    if rep and not _REPEAT.search(source) and not _ONOMATOPOEIA.search(rep.group(1)):
+        out.append(CheckFinding(
+            "possible_repetition",
+            f"repetição artificial na tradução: «{rep.group(0)}» (a origem não repete)",
+            spans=((rep.start(), rep.end(), rep.group(0), "repetition"),),
+        ))  # fmt: skip
+    allowed = _TARGET_SCRIPTS.get(tgt, set())
+    for name, pattern in _SCRIPTS.items():
+        if name in allowed:
+            continue
+        hit = pattern.search(target)
+        if hit and not pattern.search(source):
+            out.append(CheckFinding(
+                "possible_mixed_script",
+                f"a tradução contém escrita inesperada ({name}) que não está na origem",
+            ))  # fmt: skip
+            break
+    if tgt == "pt" and source.rstrip()[-1:] in ".!?…" and target.strip():
+        words = _words(target)
+        if words and words[-1].casefold() in _DANGLING_PT and len(words) >= 3:
+            out.append(CheckFinding(
+                "possible_incomplete",
+                f"a tradução termina em «{words[-1]}»: possível frase incompleta",
+            ))  # fmt: skip
+    return out

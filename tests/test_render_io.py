@@ -135,7 +135,9 @@ class DictProvider:
         return [source, target]
 
     def translate_texts(self, texts: Sequence[str], source: str, target: str) -> list[str]:
-        return [self.table.get(t, f"tradução: {t.lower()}") for t in texts]
+        # Sem diferenciar caixa: o motor normaliza texto em CAIXA ALTA antes do tradutor.
+        folded = {k.casefold(): v for k, v in self.table.items()}
+        return [folded.get(t.casefold(), f"tradução: {t.lower()}") for t in texts]
 
     def describe(self) -> dict[str, Any]:
         return {"name": self.name, "version": json.dumps(self.table, sort_keys=True), "models": []}

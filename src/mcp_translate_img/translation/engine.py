@@ -27,6 +27,7 @@ from mcp_translate_img.errors import LanguagePairUnavailableError, TranslationUn
 from mcp_translate_img.models import UNDETERMINED_LANGUAGE, normalize_language_tag
 from mcp_translate_img.translation.analysis_input import SourceUnit
 from mcp_translate_img.translation.base import TranslationProvider
+from mcp_translate_img.translation.casing import names_from_mixed_case, sentence_case
 from mcp_translate_img.translation.checks import check_translation
 from mcp_translate_img.translation.glossary import Glossary, Protected
 from mcp_translate_img.translation.reliability import MESSAGES, SUSPECT, source_alerts
@@ -99,6 +100,8 @@ class TranslationSettings:
     style: StyleProfile | None = None
     glossary: Glossary = field(default_factory=Glossary)
     min_language_confidence: float = 0.0
+    #: Normaliza texto em caixa alta antes do tradutor (004-B). Desligável.
+    normalize_case: bool = True
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "target_language", normalize_language_tag(self.target_language))
@@ -115,6 +118,7 @@ class TranslationSettings:
             "style_locale": None if self.style is None else self.style.locale,
             "glossary": self.glossary.to_dict(),
             "min_language_confidence": self.min_language_confidence,
+            "normalize_case": self.normalize_case,
         }
 
 
@@ -237,6 +241,7 @@ def _single(values: tuple[str, ...], default: str) -> str:
 class _Work:
     result: UnitResult
     protected: Protected | None = None
+    machine_input: str | None = None  # texto enviado ao tradutor (caixa normalizada)
     reasons: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
@@ -316,6 +321,11 @@ def translate_units(
     pending: dict[tuple[str, str], list[_Work]] = {}
     ordered = sorted(units, key=lambda u: (u.page_id, u.reading_order, u.group_id))
     texts = [u.text for u in ordered]
+    # Grafia conhecida para restaurar após normalizar a caixa: glossário e nomes
+    # vistos em frases de caixa mista do mesmo lote (004-B).
+    known_spellings = names_from_mixed_case(texts) | {
+        e.source for e in settings.glossary.entries if e.source.strip()
+    }
 
     for index, unit in enumerate(ordered):
         override = overrides.get(unit.id)
@@ -399,9 +409,15 @@ def translate_units(
             work.warnings.append("tradução automática anterior reaproveitada (mesma origem)")
             results[unit.id] = _post_process(work, before.raw_translation, provider, settings)
             continue
+        machine_text = text
+        if settings.normalize_case:
+            machine_text, normalized = sentence_case(text, source, known_terms=known_spellings)
+            if normalized:
+                work.machine_input = machine_text
+                work.warnings.append("caixa alta normalizada só na entrada do tradutor")
         glossary = settings.glossary.for_pair(source, settings.target_language)
         if glossary.entries:
-            work.protected = glossary.protect(text)
+            work.protected = glossary.protect(machine_text)
         pending.setdefault((source, settings.target_language), []).append(work)
 
     for (source, target), batch in pending.items():
@@ -440,7 +456,9 @@ def _translate_batch(
     target: str,
     results: dict[str, UnitResult],
 ) -> None:
-    inputs = [w.protected.text if w.protected else _effective_text(w) for w in batch]
+    inputs = [
+        w.protected.text if w.protected else (w.machine_input or _effective_text(w)) for w in batch
+    ]
     outputs = _run_provider(provider, inputs, source, target)
     retry: list[int] = []
     raws: list[str | None] = [None] * len(batch)
