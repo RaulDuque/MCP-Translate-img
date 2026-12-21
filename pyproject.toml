@@ -4,11 +4,12 @@ build-backend = "hatchling.build"
 
 [project]
 name = "mcp-translate-img"
-version = "0.1.0"
-description = "Tradução de imagens de mangás, manhwas e HQs (Andvarion Forge). Fase 1: fundação — o motor de tradução ainda não está implementado."
+version = "0.2.0"
+description = "Análise e (futuramente) tradução de imagens de mangás, manhwas e HQs (Andvarion Forge). v0.2: ingestão segura, OCR local e detecção de idioma; tradução ainda não implementada."
 readme = "README.md"
 requires-python = ">=3.11"
-# Licença pendente de decisão do proprietário (docs/ROADMAP.md, Fase 1).
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "Andvarion Forge" }]
 classifiers = [
     "Development Status :: 2 - Pre-Alpha",
@@ -25,7 +26,16 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# OCR local (CPU). Opcional para não impor modelos de IA a quem só usa a API básica.
+# Versões verificadas na Fase 2: rapidocr 3.10.1, onnxruntime 1.32.0, py3langid 0.4.0.
+ocr = [
+    "rapidocr>=3.10,<4",
+    "onnxruntime>=1.20",
+    "py3langid>=0.4,<0.5",
+]
 dev = [
+    "build>=1.2",
+    "psutil>=5.9",
     "pytest>=8.0",
     "ruff>=0.6",
     "mypy>=1.10",
@@ -45,11 +55,14 @@ packages = ["src/mcp_translate_img"]
 "config/styles" = "mcp_translate_img/_data/styles"
 
 [tool.hatch.build.targets.sdist]
-include = ["src", "config", "tests", "docs", "README.md", "pyproject.toml", ".env.example"]
+include = ["src", "config", "tests", "docs", "scripts", "README.md", "LICENSE", "pyproject.toml", ".env.example"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra --strict-markers"
+markers = [
+    "ocr: integração com OCR real (requer extra [ocr] e modelos preparados)",
+]
 
 [tool.ruff]
 line-length = 100
@@ -59,7 +72,15 @@ src = ["src", "tests"]
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "N", "PTH", "C4"]
 
+[tool.ruff.lint.per-file-ignores]
+# Textos de teste em japonês/chinês usam pontuação de largura total ("？") de propósito.
+"tests/**" = ["RUF001"]
+
 [tool.mypy]
 python_version = "3.11"
 strict = true
 files = ["src"]
+
+[[tool.mypy.overrides]]
+module = ["py3langid.*", "rapidocr.*"]
+ignore_missing_imports = true

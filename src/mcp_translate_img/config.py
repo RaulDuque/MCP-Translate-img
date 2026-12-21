@@ -60,9 +60,29 @@ def _env_int(env: Mapping[str, str], name: str, default: int, minimum: int = 1) 
     return value
 
 
+def _env_float(env: Mapping[str, str], name: str, default: float) -> float:
+    raw = env.get(ENV_PREFIX + name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        return float(raw.strip().replace(",", "."))
+    except ValueError as exc:
+        raise ConfigError(f"{ENV_PREFIX}{name} deve ser número, recebido {raw!r}") from exc
+
+
+READING_DIRECTIONS = ("ltr", "rtl")
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class AppConfig:
-    """Configuração global. Padrões seguros: tudo local, nenhum provedor remoto."""
+    """Configuração global. Padrões seguros: tudo local, nenhum provedor remoto.
+
+    Limites de ingestão:
+      * ``max_input_bytes``: por arquivo (imagem, ZIP ou membro extraído);
+      * ``max_total_bytes``: soma de um lote (pasta ou ZIP descompactado, bytes reais);
+      * ``max_files``: imagens por lote (e entradas no ZIP);
+      * ``max_image_pixels``: largura x altura por imagem.
+    """
 
     log_level: str = "INFO"
     styles_dir: Path | None = None
@@ -71,7 +91,13 @@ class AppConfig:
     max_image_pixels: int = 64_000_000
     max_input_bytes: int = 200 * 1024 * 1024
     max_files: int = 1000
-    max_uncompressed_bytes: int = 2 * 1024 * 1024 * 1024
+    max_total_bytes: int = 2 * 1024 * 1024 * 1024
+    models_dir: Path | None = None
+    ocr_min_score: float = 0.3
+    review_score: float = 0.75
+    language_min_confidence: float = 0.8
+    reading_direction: str = "ltr"
+    ocr_threads: int = 0  # 0 = automático: min(4, núcleos lógicos)
 
     def __post_init__(self) -> None:
         level = self.log_level.upper()
@@ -83,16 +109,32 @@ class AppConfig:
                 f"tradutor desconhecido: {self.translator!r}; disponíveis nesta versão: "
                 f"{', '.join(_KNOWN_TRANSLATORS)}"
             )
-        for name in ("max_image_pixels", "max_input_bytes", "max_files", "max_uncompressed_bytes"):
+        for name in ("max_image_pixels", "max_input_bytes", "max_files", "max_total_bytes"):
             if getattr(self, name) < 1:
                 raise ConfigError(f"{name} deve ser positivo")
+        for name in ("ocr_min_score", "review_score", "language_min_confidence"):
+            if not 0.0 <= getattr(self, name) <= 1.0:
+                raise ConfigError(f"{name} deve estar entre 0 e 1")
+        if self.ocr_threads < 0:
+            raise ConfigError("ocr_threads não pode ser negativo (0 = automático)")
+        if self.reading_direction not in READING_DIRECTIONS:
+            raise ConfigError(
+                f"reading_direction inválido: {self.reading_direction!r}; use ltr ou rtl"
+            )
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> AppConfig:
         """Constrói a configuração a partir de variáveis ``MCP_TRANSLATE_IMG_*``."""
         env = os.environ if env is None else env
         styles = env.get(ENV_PREFIX + "STYLES_DIR")
+        models = env.get(ENV_PREFIX + "MODELS_DIR")
         defaults = cls()
+        # MAX_UNCOMPRESSED_BYTES (v0.1) continua aceito como sinônimo de MAX_TOTAL_BYTES.
+        total_name = (
+            "MAX_TOTAL_BYTES"
+            if env.get(ENV_PREFIX + "MAX_TOTAL_BYTES") is not None
+            else "MAX_UNCOMPRESSED_BYTES"
+        )
         return cls(
             log_level=env.get(ENV_PREFIX + "LOG_LEVEL", defaults.log_level),
             styles_dir=Path(styles) if styles else None,
@@ -101,9 +143,17 @@ class AppConfig:
             max_image_pixels=_env_int(env, "MAX_IMAGE_PIXELS", defaults.max_image_pixels),
             max_input_bytes=_env_int(env, "MAX_INPUT_BYTES", defaults.max_input_bytes),
             max_files=_env_int(env, "MAX_FILES", defaults.max_files),
-            max_uncompressed_bytes=_env_int(
-                env, "MAX_UNCOMPRESSED_BYTES", defaults.max_uncompressed_bytes
+            max_total_bytes=_env_int(env, total_name, defaults.max_total_bytes),
+            models_dir=Path(models) if models else None,
+            ocr_min_score=_env_float(env, "OCR_MIN_SCORE", defaults.ocr_min_score),
+            review_score=_env_float(env, "REVIEW_SCORE", defaults.review_score),
+            language_min_confidence=_env_float(
+                env, "LANGUAGE_MIN_CONFIDENCE", defaults.language_min_confidence
             ),
+            ocr_threads=_env_int(env, "OCR_THREADS", defaults.ocr_threads, minimum=0),
+            reading_direction=env.get(ENV_PREFIX + "READING_DIRECTION", defaults.reading_direction)
+            .strip()
+            .lower(),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -115,7 +165,13 @@ class AppConfig:
             "max_image_pixels": self.max_image_pixels,
             "max_input_bytes": self.max_input_bytes,
             "max_files": self.max_files,
-            "max_uncompressed_bytes": self.max_uncompressed_bytes,
+            "max_total_bytes": self.max_total_bytes,
+            "models_dir": str(self.models_dir) if self.models_dir else None,
+            "ocr_min_score": self.ocr_min_score,
+            "review_score": self.review_score,
+            "language_min_confidence": self.language_min_confidence,
+            "reading_direction": self.reading_direction,
+            "ocr_threads": self.ocr_threads,
         }
 
 

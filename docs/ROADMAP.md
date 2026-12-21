@@ -1,24 +1,30 @@
 # Roadmap e critérios de aceite
 
 ## Fase 1 — Fundação reproduzível
-- [x] Inicializar projeto Python (src layout, pyproject.toml, README). Licença: **pendente de decisão do proprietário**.
+- [x] Inicializar projeto Python (src layout, pyproject.toml, README). Licença MIT aplicada na Fase 2 (titular: Andvarion Forge).
 - [x] CLI `--help` funcionando no Windows, API Python mínima e testes de importação.
 - [x] Definir modelos tipados e interfaces substituíveis, sem prometer tradução pronta.
 - [x] Configuração de provedores e estilos, exemplo sem segredos.
 - [x] Ruff e pytest funcionando; CI para Linux e Windows (resultado do CI: ver `reports/2026-12-20_fase-1.md`).
 - [x] Primeiro relatório real e push confirmado.
 
-## Fase 2 — Ingestão e análise
-- [ ] Imagem, pasta e ZIP com extração segura.
-- [ ] OCR CPU-first, coordenadas, confiança e ordem de leitura aproximada.
-- [ ] Detectar idioma com limiar de confiança e override manual.
-- [ ] Testes com amostras próprias autorizadas.
+## Fase 2 — Ingestão e análise (v0.2.0)
+- [x] Imagem, pasta e ZIP com extração segura: streaming, bytes reais, limites, temporário isolado e limpeza.
+- [x] Correções da auditoria da Fase 1, com regressão: nomes reservados, ADS, colisões Unicode e de capitalização, junctions no Python 3.11, limites de pasta, decodificação integral, contagem real no ZIP.
+- [x] OCR CPU-first (RapidOCR + ONNX Runtime) com coordenadas, polígonos, confiança, baixa confiança e imagens sem texto.
+- [x] Gerenciamento de modelos com SHA-256, manifesto e preparo explícito; OCR offline comprovado.
+- [x] Detectar idioma com limiar de confiança, `und` e override manual (`--from`).
+- [x] Agrupamento heurístico de linhas e ordem de leitura `ltr`/`rtl`; não é detecção de balões.
+- [x] `analyze_image`/`analyze_batch`, `translate-img analyze` e JSON versionado com diagnóstico opcional.
+- [x] Testes com amostras sintéticas próprias. Referências do proprietário testadas só localmente.
+- [x] Licença MIT e inventário de licenças de terceiros e modelos.
 
 ## Fase 3 — Tradução e glossário
 - [ ] Provedores mock e real configurável.
 - [ ] Glossários preservam nomes próprios e substituições aprovadas.
 - [ ] Perfis de estilo por idioma, incluindo PT-BR v9.
-- [ ] Manter textos do mesmo balão no mesmo grupo sem fundir balões distintos.
+- [ ] Manter textos do mesmo balão no mesmo grupo sem fundir balões distintos. Hoje há só a heurística da Fase 2; falta detecção real de balões.
+- [ ] Consumir o `analysis.json` da Fase 2 como entrada da tradução.
 
 ## Fase 4 — Remoção, tipografia e renderização
 - [ ] Limpar texto sem apagar contornos do balão.

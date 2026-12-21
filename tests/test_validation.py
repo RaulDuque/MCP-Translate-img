@@ -94,7 +94,7 @@ def test_directory_with_symlink_rejected(
         (tmp_path / "in" / "link.png").symlink_to(target)
     except (OSError, NotImplementedError):
         pytest.skip("criação de symlink indisponível neste sistema (Windows sem privilégio)")
-    with pytest.raises(InputValidationError, match="simbólicos"):
+    with pytest.raises(InputValidationError, match="links e junctions"):
         inspect_input(tmp_path / "in")
 
 
@@ -153,12 +153,12 @@ def test_zip_bomb_ratio_rejected(tmp_path: Path) -> None:
 def test_zip_uncompressed_limit(png: Path, tmp_path: Path) -> None:
     archive = _zip(tmp_path / "big.zip", {"a.png": png.read_bytes(), "b.png": png.read_bytes()})
     with pytest.raises(InputValidationError, match="descompactado"):
-        inspect_input(archive, AppConfig(max_uncompressed_bytes=png.stat().st_size + 1))
+        inspect_input(archive, AppConfig(max_total_bytes=png.stat().st_size + 1))
 
 
 def test_zip_duplicate_names_rejected(png: Path, tmp_path: Path) -> None:
     archive = _zip(tmp_path / "dup.zip", {"A.png": png.read_bytes(), "a.png": png.read_bytes()})
-    with pytest.raises(InputValidationError, match="duplicada"):
+    with pytest.raises(InputValidationError, match="colisão"):
         inspect_input(archive)
 
 

@@ -4,8 +4,9 @@
 devolve um ``ImageJob`` pronto para o pipeline, sem gravar nada.
 
 ``translate_image`` e ``translate_batch`` validam tudo e então falham com
-``NotImplementedStageError``: o pipeline (OCR → tradução → renderização) ainda
-não existe e esta biblioteca não produz resultados falsos.
+``NotImplementedStageError``: a análise (OCR e idioma) já existe em
+``mcp_translate_img.analysis``, mas tradução e renderização são das Fases 3 e
+4, e esta biblioteca não produz resultados falsos.
 """
 
 from __future__ import annotations
@@ -90,7 +91,7 @@ def translate_image(
     )
     if job.input_kind is not InputKind.IMAGE:
         raise InputValidationError("translate_image aceita uma imagem; use translate_batch")
-    raise NotImplementedStageError("detecção/OCR", planned_phase=2)
+    raise NotImplementedStageError("tradução", planned_phase=3)
 
 
 def translate_batch(
@@ -111,4 +112,4 @@ def translate_batch(
         source_language=source_language,
         config=config,
     )
-    raise NotImplementedStageError("ingestão em lote/OCR", planned_phase=2)
+    raise NotImplementedStageError("tradução em lote", planned_phase=3)

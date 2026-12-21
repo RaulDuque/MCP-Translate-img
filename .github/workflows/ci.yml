@@ -17,7 +17,7 @@ jobs:
   test:
     name: ${{ matrix.os }} / py${{ matrix.python }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -29,26 +29,34 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           cache: pip
-      - name: Instalar (modo desenvolvimento)
-        run: python -m pip install --upgrade pip && python -m pip install -e ".[dev]"
+      - name: Fontes para as imagens sintéticas (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq fonts-dejavu-core fonts-noto-cjk
+      - name: Instalar (modo desenvolvimento, com OCR)
+        run: python -m pip install --upgrade pip && python -m pip install -e ".[dev,ocr]"
       - name: Ruff (lint)
         run: ruff check .
       - name: Ruff (formatação)
         run: ruff format --check .
       - name: Mypy (strict)
         run: mypy
-      - name: Pytest
-        run: python -m pytest -v
+      - name: Pytest (unitários + integração OCR real)
+        run: python -m pytest -v -rs
       - name: CLI smoke test
         run: |
           translate-img --version
           translate-img --help
           translate-img --list-styles
+          translate-img models status
 
   package:
-    name: wheel instalável
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    name: instalação limpa do wheel (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -56,10 +64,23 @@ jobs:
           python-version: "3.12"
       - name: Construir sdist e wheel
         run: python -m pip install build && python -m build
-      - name: Instalar wheel fora do checkout e verificar perfis embutidos
+      - name: Instalar wheel[ocr] num venv limpo, fora do checkout
+        shell: bash
         run: |
-          python -m venv /tmp/wheelenv
-          /tmp/wheelenv/bin/pip install dist/*.whl
-          cd /tmp
-          /tmp/wheelenv/bin/translate-img --version
-          /tmp/wheelenv/bin/translate-img --list-styles --json | grep -q '"pt-BR-v9"'
+          python -m venv "$RUNNER_TEMP/wheelenv"
+          if [ "$RUNNER_OS" = "Windows" ]; then PY="$RUNNER_TEMP/wheelenv/Scripts/python.exe"; else PY="$RUNNER_TEMP/wheelenv/bin/python"; fi
+          WHEEL=$(ls dist/*.whl)
+          "$PY" -m pip install "${WHEEL}[ocr]"
+          echo "PY=$PY" >> "$GITHUB_ENV"
+      - name: Verificar licença e perfis embutidos no wheel
+        shell: bash
+        run: |
+          python -m zipfile -l dist/*.whl | grep -E "licenses/LICENSE|_data/styles/pt-BR-v9.yaml"
+      - name: Smoke test (modelos offline + OCR real)
+        shell: bash
+        env:
+          PYTHONIOENCODING: utf-8
+        run: |
+          cp scripts/smoke_clean_install.py "$RUNNER_TEMP/"
+          cd "$RUNNER_TEMP"
+          "$PY" smoke_clean_install.py --workdir "$RUNNER_TEMP/smoke"

@@ -45,3 +45,41 @@ class NotImplementedStageError(TranslateImgError):
             f"etapa '{stage}' ainda não implementada (prevista para a Fase {planned_phase} "
             "do roadmap); nenhum arquivo foi gerado ou alterado"
         )
+
+
+class OcrUnavailableError(TranslateImgError):
+    """Dependências do OCR ausentes ou modelos não preparados.
+
+    Corrija com ``pip install -e ".[ocr]"`` e ``translate-img models prepare``.
+    """
+
+    exit_code = 5
+
+
+class AnalysisOutputExistsError(InputValidationError):
+    """A pasta de saída já contém um resultado; use ``--overwrite`` para substituí-lo."""
+
+
+class OutputSafetyError(InputValidationError):
+    """Operação de saída recusada por segurança (link, junction, arquivo alheio).
+
+    Levantada antes de qualquer alteração na pasta de saída.
+    """
+
+
+class OutputRecoveryError(InputValidationError):
+    """Uma troca interrompida não pôde ser resolvida com segurança.
+
+    Os dados anteriores foram preservados na pasta de backup indicada; é
+    necessária conferência manual antes de novas análises nessa saída.
+    """
+
+
+class OutputLockedError(InputValidationError):
+    """Outra execução está usando a mesma pasta de saída."""
+
+
+class AnalysisFailedError(TranslateImgError):
+    """Nenhuma página foi analisada; o resultado anterior foi preservado."""
+
+    exit_code = 4

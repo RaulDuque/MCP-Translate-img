@@ -1,8 +1,9 @@
 """Interfaces substituíveis das etapas do pipeline.
 
 São ``typing.Protocol``: qualquer classe com os mesmos métodos serve, sem
-herança. Nenhuma implementação real existe ainda — OCR e detecção chegam na
-Fase 2, tradução na Fase 3, limpeza e renderização na Fase 4.
+herança. Implementações existentes (v0.2): ``ocr.rapid.RapidOcrEngine``
+(``OcrEngine``) e ``language.LanguageDetector`` (``LanguageDetector``).
+Tradução chega na Fase 3; limpeza e renderização, na Fase 4.
 
 Regra de privacidade: implementações que enviam dados para fora da máquina
 devem declarar ``is_remote = True``; o pipeline só as aceitará com
@@ -13,10 +14,12 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
+
+from PIL import Image
 
 from mcp_translate_img.config import StyleProfile
-from mcp_translate_img.models import RenderResult, TextRegion, TranslationUnit
+from mcp_translate_img.models import OcrResult, RenderResult, TextRegion, TranslationUnit
 
 
 @runtime_checkable
@@ -36,9 +39,16 @@ class TextDetector(Provider, Protocol):
 
 @runtime_checkable
 class OcrEngine(Provider, Protocol):
-    """Reconhece o texto de regiões, preenchendo ``text``, ``confidence`` e idioma."""
+    """Detecta e reconhece linhas de texto numa imagem já decodificada.
 
-    def recognize(self, image_path: Path, regions: Sequence[TextRegion]) -> list[TextRegion]: ...
+    As coordenadas de ``OcrResult.regions`` devem estar no espaço de pixels de
+    ``image`` (sem rotação EXIF implícita). ``describe`` informa o motor, as
+    versões e os modelos, para o manifesto.
+    """
+
+    def read(self, image: Image.Image) -> OcrResult: ...
+
+    def describe(self) -> dict[str, Any]: ...
 
 
 @runtime_checkable
