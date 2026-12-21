@@ -1,4 +1,4 @@
-# Arquitetura — proposta técnica v0.1
+# Arquitetura — v0.2 (Fase 2)
 
 ## Objetivos e interfaces
 
@@ -18,42 +18,63 @@
 7. **Qualidade:** detectar estouro, contraste ruim, OCR duvidoso, texto restante, alteração fora da máscara, erros de tradução e falta de regiões; gerar JSON e imagem comparativa.
 8. **Exportação:** arquivos finais com nomes previsíveis e ZIP opcional; manifesto JSON contendo versões dos modelos, parâmetros, status e resultados por imagem.
 
-## Estrutura planejada
+## Estrutura implementada (v0.2.0)
 
 ```text
 src/mcp_translate_img/
-  __init__.py
-  api.py
-  cli.py
-  config.py
-  models.py
+  api.py            # plan_job / translate_* (tradução: Fase 3)
+  analysis.py       # analyze_image / analyze_batch -> analysis.json (esquema 1.0)
+  cli.py            # translate-img [legado] | analyze | models {prepare,status}
+  config.py         # AppConfig + variáveis MCP_TRANSLATE_IMG_*
+  diagnostics.py    # cópia com caixas numeradas (nunca altera o original)
+  errors.py         # exceções com código de saída
+  interfaces.py     # Protocols: TextDetector, OcrEngine, LanguageDetector, Translator...
+  models.py         # dataclasses: TextRegion, TextGroup, LanguageGuess, OcrResult...
+  validation.py     # fachada da Fase 1 (dry-run) sobre ingestion/
   ingestion/
-  detection/
+    paths.py        # nomes seguros, colisões, links/junctions, confinamento
+    images.py       # cabeçalho -> limite de pixels -> decodificação integral
+    ingest.py       # ingest(): imagem | pasta | ZIP -> temporário isolado
   ocr/
-  language/
-  translation/
-  layout/
-  rendering/
-  quality/
-  export/
-  mcp_server/
-tests/
-config/styles/
-reference/
-reports/
-docs/
-.github/workflows/
+    models.py       # catálogo com SHA-256, perfis, prepare_models, manifest.json
+    rapid.py        # RapidOcrEngine (CPU, faixas para webtoon, deduplicação)
+  language/detect.py  # scripts Unicode + py3langid, "und", agregação
+  layout/grouping.py  # heuristic_proximity_v1, ordem ltr/rtl, join_lines
+scripts/benchmark_ocr.py, scripts/smoke_clean_install.py
+tests/ (unitários com motor falso; integração com OCR real: marcador "ocr")
 ```
 
-## Tecnologias propostas (validar versões antes de instalar)
+Módulos planejados para as próximas fases: `detection/` (balões), `translation/`, `rendering/`, `quality/`, `export/` e `mcp_server/`.
+
+## Fase 2: fluxo de `analyze`
+
+1. **Validação**, antes de qualquer gravação: entrada, pasta de saída (separada, fora da entrada, sem link) e opções (`--from`, `--reading-order`). O `--dry-run` termina aqui, sem importar o rapidocr, o onnxruntime ou o py3langid. Um teste em subprocesso confere isso.
+2. **Motor**: `resolve_models` confere os modelos por SHA-256. Se faltar algo, falha com código 5 e indica o comando `models prepare`, antes de criar a pasta de saída. Uma instância de `RapidOcrEngine` serve o lote inteiro.
+3. **Ingestão**: `ingest()` é um gerenciador de contexto. Os passos:
+   - Varre a pasta ou o diretório central do ZIP, sem extrair. Valida nomes, tipos, criptografia, colisões e limites declarados.
+   - Extrai cada membro em streaming para um nome gerado (`0001.png`), num `TemporaryDirectory` exclusivo, com `open("xb")` e contagem dos bytes reais (limite por arquivo e orçamento total).
+   - Decodifica cada imagem por inteiro.
+
+   Violação de segurança aborta a entrada toda. Imagem corrompida vira erro só daquela página. O temporário é removido em sucesso, erro ou `KeyboardInterrupt`.
+4. **Por página**:
+   - `load_rgb`: converte para RGB, compondo a transparência sobre branco, sem aplicar EXIF.
+   - OCR: os quadriláteros do RapidOCR viram `TextRegion`, com bbox e polígono limitados à imagem.
+   - `group_regions`: agrupa e define a ordem de leitura.
+   - Idioma por grupo e agregado.
+   - Alertas de revisão e diagnóstico opcional.
+5. **JSON** gravado de forma atômica (`.tmp` → `replace`). `--overwrite` remove só `analysis.json` e `diagnostics/img-*.png`.
+
+Decisões detalhadas e limites: `docs/LIMITATIONS.md` e `reports/2026-12-20_fase-2.md`.
+
+## Tecnologias (propostas; as marcadas com ✅ já estão em uso)
 
 - Python 3.11+; `pyproject.toml` com build e CLI; Pillow, OpenCV.
-- OCR local: protótipo RapidOCR/ONNX Runtime; trocar por outro motor via interface. Não prometer cobertura perfeita de texto vertical/japonês/coreano.
-- Detecção de idioma: usar saída OCR e heurística por região; permitir seleção manual quando confiança baixa.
+- ✅ OCR local: RapidOCR 3.10 + ONNX Runtime 1.32 (CPU), atrás do Protocol `OcrEngine`; trocável. Não prometer cobertura perfeita de texto vertical/japonês/coreano.
+- ✅ Detecção de idioma: scripts Unicode (ja/ko/zh) + py3langid (latim), por grupo e agregada; `und` quando incerto; `--from` manual.
 - Tradução: interface `Translator`, implementação mock e provedores opt-in de tradução online/local; glossário e cache com opção de desativar.
 - Renderização: Pillow/OpenCV; fontes configuráveis e licenciadas, respeitando sistema operacional; algoritmos avançados de inpainting como plugin posterior.
 - MCP: SDK oficial `mcp`, integração separada da biblioteca; validar contratos e transporte compatível.
-- Testes: pytest, Ruff, mypy opcional, CI GitHub Actions para Python e Windows.
+- ✅ Testes: pytest (unitários + marcador `ocr`), Ruff, mypy strict, CI GitHub Actions em Linux e Windows, instalação limpa do wheel.
 
 ## Modelos de dados mínimos
 

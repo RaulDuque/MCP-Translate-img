@@ -153,3 +153,70 @@ def test_console_script_installed() -> None:
     result = subprocess.run([str(exe), "--version"], capture_output=True, text=True, check=False)
     assert result.returncode == 0
     assert __version__ in result.stdout
+
+
+# --------------------------------------------------------------------------- Fase 2
+
+
+def test_analyze_and_models_help() -> None:
+    result = run_cli("analyze", "--help")
+    assert result.returncode == 0
+    assert "translate-img analyze" in result.stdout
+    assert "--reading-order" in result.stdout
+    result = run_cli("models", "--help")
+    assert result.returncode == 0
+    assert "prepare" in result.stdout
+
+
+def test_analyze_dry_run_loads_no_models_and_writes_nothing(png: Path, out_dir: Path) -> None:
+    code = (
+        "import sys, json\n"
+        "from mcp_translate_img.cli import main\n"
+        f"rc = main(['analyze', {str(png)!r}, '--output', {str(out_dir)!r},"
+        " '--dry-run', '--json'])\n"
+        "print(json.dumps({'rc': rc, 'rapidocr': 'rapidocr' in sys.modules,"
+        " 'onnxruntime': 'onnxruntime' in sys.modules, 'py3langid': 'py3langid' in sys.modules}))\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, encoding="utf-8",
+        timeout=60, check=False,
+    )  # fmt: skip
+    assert result.returncode == 0, result.stderr
+    status = json.loads(result.stdout.strip().splitlines()[-1])
+    assert status == {"rc": 0, "rapidocr": False, "onnxruntime": False, "py3langid": False}
+    plan = json.loads("\n".join(result.stdout.strip().splitlines()[:-1]))
+    assert plan["dry_run"] is True and plan["images"] == [png.name]
+    assert not out_dir.exists()
+
+
+def test_analyze_without_models_exits_5(png: Path, out_dir: Path, tmp_path: Path) -> None:
+    result = run_cli(
+        "analyze", str(png), "--output", str(out_dir),
+        env={"MCP_TRANSLATE_IMG_MODELS_DIR": str(tmp_path / "empty-models")},
+    )  # fmt: skip
+    assert result.returncode == 5, result.stderr
+    assert "models prepare" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert not out_dir.exists()
+
+
+def test_analyze_invalid_input_exits_2(tmp_path: Path, out_dir: Path) -> None:
+    bad = tmp_path / "bad.png"
+    bad.write_bytes(b"not an image")
+    result = run_cli("analyze", str(bad), "--output", str(out_dir))
+    assert result.returncode == 2
+    assert not out_dir.exists()
+
+
+def test_models_status_json(tmp_path: Path) -> None:
+    result = run_cli("models", "status", "--json", "--models-dir", str(tmp_path))
+    assert result.returncode == 0
+    data = json.loads(result.stdout)
+    assert data["profiles"]["multi"]["ready"] is False
+
+
+def test_legacy_translate_now_points_to_phase_3(png: Path, out_dir: Path) -> None:
+    result = run_cli(str(png), "--to", "pt-BR", "--output", str(out_dir))
+    assert result.returncode == 3
+    assert "Fase 3" in result.stderr
+    assert not out_dir.exists()

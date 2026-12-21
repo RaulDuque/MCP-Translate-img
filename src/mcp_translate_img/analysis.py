@@ -27,7 +27,7 @@ from PIL import Image
 from mcp_translate_img.config import AppConfig
 from mcp_translate_img.errors import AnalysisOutputExistsError, InputValidationError
 from mcp_translate_img.ingestion import IngestedImage, ingest, load_rgb
-from mcp_translate_img.layout import GROUPING_METHOD, group_regions
+from mcp_translate_img.layout import GROUPING_METHOD, group_regions, join_lines
 from mcp_translate_img.models import (
     InputKind,
     LanguageGuess,
@@ -200,7 +200,7 @@ def _analyze_one(
             }
             for r in grouping.regions
         ],
-        "groups": [g.to_dict() for g in groups],
+        "groups": [{**g.to_dict(), "text_joined": join_lines(g.text.splitlines())} for g in groups],
         "needs_review": bool(reasons),
         "review_reasons": reasons,
         "warnings": warnings,

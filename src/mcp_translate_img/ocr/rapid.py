@@ -6,8 +6,10 @@
   em ``ocr.models``. Com isso o RapidOCR nunca tenta baixar nada.
 * Recebe a imagem já decodificada como array BGR. Assim não há rotação EXIF
   implícita, e as coordenadas ficam no espaço de pixels do arquivo original.
-* Imagens muito alongadas (webtoon) são divididas em blocos sobrepostos ao
-  longo do eixo maior. Caixas duplicadas nas sobreposições são removidas.
+* Imagens muito altas (webtoon) são divididas em faixas horizontais
+  sobrepostas, de no mínimo 256 px. Caixas duplicadas nas sobreposições são
+  removidas. Imagens largas não são divididas, porque o corte vertical partiria
+  as linhas de texto.
 * Uma instância é reutilizada para todas as imagens de um lote.
 """
 
@@ -33,9 +35,10 @@ logger = logging.getLogger(__name__)
 # (todos os núcleos) foi ~2,3x mais lento que 4 threads; 4 foi o melhor valor.
 DEFAULT_THREADS = 4
 
-# Divisão em blocos: aplicada quando o lado maior passa de TILE_TRIGGER x lado menor.
+# Divisão em faixas: só para imagens altas (altura > TILE_TRIGGER x largura).
 TILE_TRIGGER = 2.5
 TILE_OVERLAP = 0.15
+MIN_OVERLAP_PX = 256
 _DEDUP_IOU = 0.5
 
 
@@ -72,18 +75,26 @@ def _iou(a: _RawBox, b: _RawBox) -> float:
     return inter / max(1e-6, min(area_a, area_b))
 
 
-def tile_spans(length: int, short_side: int) -> list[tuple[int, int]]:
-    """Intervalos ``[início, fim)`` ao longo do eixo maior, com sobreposição."""
-    if length <= TILE_TRIGGER * short_side:
-        return [(0, length)]
-    tile = int(2 * short_side)
-    step = max(1, int(tile * (1 - TILE_OVERLAP)))
+def tile_spans(height: int, width: int) -> list[tuple[int, int]]:
+    """Faixas horizontais ``[y0, y1)`` sobrepostas para imagens **altas** (webtoon).
+
+    Só o eixo vertical é dividido. Linhas horizontais atravessariam cortes
+    verticais, e isso foi observado num teste: "FROM" virou "FRO ROM". Por isso
+    imagens largas nunca são divididas. A sobreposição tem no mínimo
+    ``MIN_OVERLAP_PX``, para que uma linha cortada numa faixa apareça inteira
+    na vizinha.
+    """
+    if height <= TILE_TRIGGER * width:
+        return [(0, height)]
+    tile = int(2 * width)
+    overlap = max(int(tile * TILE_OVERLAP), MIN_OVERLAP_PX)
+    step = max(1, tile - overlap)
     spans: list[tuple[int, int]] = []
     start = 0
     while True:
-        end = min(length, start + tile)
+        end = min(height, start + tile)
         spans.append((start, end))
-        if end >= length:
+        if end >= height:
             break
         start += step
     return spans
@@ -134,7 +145,12 @@ class RapidOcrEngine:
             "profile": self.models.profile.name,
             "min_score": self.min_score,
             "models": self.models.describe(),
-            "tiling": {"trigger_aspect_ratio": TILE_TRIGGER, "overlap": TILE_OVERLAP},
+            "tiling": {
+                "axis": "vertical (somente imagens altas)",
+                "trigger_aspect_ratio": TILE_TRIGGER,
+                "overlap": TILE_OVERLAP,
+                "min_overlap_px": MIN_OVERLAP_PX,
+            },
         }
 
     def _run(self, bgr: Any) -> list[_RawBox]:
@@ -159,19 +175,19 @@ class RapidOcrEngine:
         rgb = image if image.mode == "RGB" else image.convert("RGB")
         width, height = rgb.size
         array = np.asarray(rgb)
-        vertical = height >= width
-        spans = tile_spans(height if vertical else width, width if vertical else height)
+        spans = tile_spans(height, width)
         raw: list[_RawBox] = []
         for start, end in spans:
-            crop = array[start:end, :, :] if vertical else array[:, start:end, :]
-            bgr = np.ascontiguousarray(crop[:, :, ::-1])
+            bgr = np.ascontiguousarray(array[start:end, :, ::-1])
             for box in self._run(bgr):
-                if vertical:
-                    quad = tuple((x, y + start) for x, y in box.quad)
-                else:
-                    quad = tuple((x + start, y) for x, y in box.quad)
+                quad = tuple((x, y + start) for x, y in box.quad)
                 raw.append(_RawBox(quad=quad, text=box.text, score=box.score))
         warnings: list[str] = []
+        if width > TILE_TRIGGER * height:
+            warnings.append(
+                "imagem muito larga: processada inteira (sem divisão), com redução interna "
+                "do RapidOCR se o lado maior passar de 2000 px; texto pequeno pode se perder"
+            )
         if len(spans) > 1:
             before = len(raw)
             raw = self._dedupe(raw)

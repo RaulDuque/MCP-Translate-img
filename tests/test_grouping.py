@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import itertools
+
 import pytest
 
 from mcp_translate_img.layout import GROUPING_METHOD, group_regions, join_lines, region_orientation
@@ -99,3 +101,14 @@ def test_invalid_direction() -> None:
 )
 def test_join_lines(lines: list[str], expected: str) -> None:
     assert join_lines(lines) == expected
+
+
+def test_tile_spans_only_split_tall_images() -> None:
+    from mcp_translate_img.ocr.rapid import MIN_OVERLAP_PX, tile_spans
+
+    assert tile_spans(1000, 800) == [(0, 1000)]
+    assert tile_spans(260, 1100) == [(0, 260)], "imagens largas nunca são divididas"
+    spans = tile_spans(5200, 720)
+    assert spans[0][0] == 0 and spans[-1][1] == 5200
+    for (_a0, a1), (b0, _b1) in itertools.pairwise(spans):
+        assert a1 - b0 >= MIN_OVERLAP_PX, "sobreposição mínima entre faixas"
