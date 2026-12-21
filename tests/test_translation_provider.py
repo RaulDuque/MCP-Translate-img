@@ -58,7 +58,7 @@ def test_make_provider() -> None:
 
 def test_routes_direct_pivot_and_unavailable() -> None:
     assert [p.key for p in pk.packages_for_pair("en", "pt-BR")] == ["en_pb"]
-    assert [p.key for p in pk.packages_for_pair("ko", "pt-BR")] == ["ko_en", "en_pb"]
+    assert [p.key for p in pk.packages_for_pair("ko", "pt-BR")] == ["opus_ko_en", "en_pb"]
     assert [p.key for p in pk.packages_for_pair("zh-Hans", "pt-BR")] == ["zh_en", "en_pb"]
     with pytest.raises(LanguagePairUnavailableError, match="nenhum pacote"):
         pk.packages_for_pair("es", "pt-BR")  # es_en é BPE (não suportado)
@@ -252,3 +252,76 @@ def test_real_offline_translation_en_ptbr(no_network: None) -> None:
     assert out[1].startswith("Huh?"), "interjeição preservada pela segmentação"
     assert out[2] == ""
     assert provider.describe()["runtime"]["ctranslate2"]
+
+
+# ------------------------------------------------- OPUS-MT convertido localmente
+
+
+def make_converted(path: Path, package: pk.MtPackage, **extra: bytes) -> Path:
+    path.mkdir(parents=True)
+    files = {
+        "model.bin": b"ct2" * 50,
+        "config.json": b"{}",
+        "shared_vocabulary.json": b"[]",
+        "source.spm": b"spm",
+        "target.spm": b"spm",
+        **extra,
+    }
+    for name, data in files.items():
+        (path / name).write_bytes(data)
+    record = {"source_sha256": package.sha256, "revision": "x"}
+    (path / pk.CONVERSION_RECORD).write_text(json.dumps(record), encoding="utf-8")
+    return path
+
+
+def test_converted_opus_model_install(tmp_path: Path, no_network: None) -> None:
+    package = pk.CATALOG["opus_ko_en"]
+    assert package.license == "Apache-2.0" and package.kind == "opus-ct2"
+    models = tmp_path / "models"
+    with pytest.raises(TranslationUnavailableError, match="convert_opus_mt"):
+        pk.install_package(package, models)
+    src = make_converted(tmp_path / "conv" / "opus-mt-ko-en", package)
+    result = pk.prepare_packages(["opus_ko_en"], models, from_dir=tmp_path / "conv")
+    assert result == [{"key": "opus_ko_en", "method": "local_conversion"}]
+    assert pk.check_package(package, models, verify=True).ok
+    assert (src / "model.bin").exists(), "a origem não é movida nem alterada"
+
+
+def test_converted_opus_model_rejections(tmp_path: Path, no_network: None) -> None:
+    package = pk.CATALOG["opus_ja_en"]
+    models = tmp_path / "models"
+    wrong = make_converted(tmp_path / "a", replace(package, sha256="1" * 64))
+    with pytest.raises(TranslationUnavailableError, match="não é o do catálogo"):
+        pk.install_package(package, models, from_file=wrong)
+    extra = make_converted(tmp_path / "b", package, **{"run.py": b"print()"})
+    with pytest.raises(TranslationUnavailableError, match="inesperado"):
+        pk.install_package(package, models, from_file=extra)
+    assert list(pk.translation_dir(models).iterdir()) == []
+
+
+def test_route_prefers_installed_opus_over_argos(tmp_path: Path) -> None:
+    keys = [p.key for p in pk.packages_for_pair("ko", "pt-BR")]
+    assert keys == ["opus_ko_en", "en_pb"], "preferido pelo rank mesmo sem instalação"
+    only_argos = [
+        p.key for p in pk.packages_for_pair("ko", "pt-BR", installed=lambda p: p.key == "ko_en")
+    ]
+    assert only_argos == ["ko_en", "en_pb"]
+
+
+def test_conversion_script_matches_catalog() -> None:
+    script = (Path(__file__).parents[1] / "scripts" / "convert_opus_mt.py").read_text("utf-8")
+    for key in ("opus_ko_en", "opus_ja_en"):
+        package = pk.CATALOG[key]
+        assert package.sha256 in script
+        assert package.url.split("/resolve/")[1].split("/")[0] in script
+
+
+def test_conversion_script_pickle_scanner(tmp_path: Path) -> None:
+    import pickle
+    import runpy
+
+    module = runpy.run_path(str(Path(__file__).parents[1] / "scripts" / "convert_opus_mt.py"))
+    scan = module["pickle_globals"]
+    assert scan(pickle.dumps({"a": 1})) == set()
+    evil = pickle.dumps(print)  # referencia builtins.print
+    assert "builtins.print" in scan(evil)

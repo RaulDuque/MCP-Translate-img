@@ -64,18 +64,28 @@ class _LoadedPackage:
                 'tradução local requer o extra [translate]: pip install -e ".[translate]"'
             ) from exc
         self.package = package
-        self.sp = sentencepiece.SentencePieceProcessor(model_file=str(path / "sentencepiece.model"))
-        self.translator = ctranslate2.Translator(
-            str(path / "model"), device="cpu", inter_threads=1, intra_threads=threads
+        converted = package.kind == "opus-ct2"
+        # Modelos Marian convertidos esperam o </s> explícito no fim da entrada.
+        self.suffix = ["</s>"] if converted else []
+        self.sp = sentencepiece.SentencePieceProcessor(
+            model_file=str(path / ("source.spm" if converted else "sentencepiece.model"))
         )
-        meta = json.loads((path / "metadata.json").read_text(encoding="utf-8"))
-        prefix = meta.get("target_prefix")
-        self.target_prefix = prefix if isinstance(prefix, str) and prefix else None
+        self.translator = ctranslate2.Translator(
+            str(path if converted else path / "model"),
+            device="cpu",
+            inter_threads=1,
+            intra_threads=threads,
+        )
+        self.target_prefix: str | None = None
+        if not converted:
+            meta = json.loads((path / "metadata.json").read_text(encoding="utf-8"))
+            prefix = meta.get("target_prefix")
+            self.target_prefix = prefix if isinstance(prefix, str) and prefix else None
 
     def translate(self, sentences: list[str]) -> list[str]:
         if not sentences:
             return []
-        tokens = [self.sp.encode(s, out_type=str) for s in sentences]
+        tokens = [self.sp.encode(s, out_type=str) + self.suffix for s in sentences]
         results = self.translator.translate_batch(
             tokens,
             target_prefix=[[self.target_prefix]] * len(tokens) if self.target_prefix else None,
@@ -110,6 +120,7 @@ class ArgosTranslationProvider:
         return packages_for_pair(
             canonical_tag(normalize_language_tag(source)),
             canonical_tag(normalize_language_tag(target)),
+            installed=lambda p: check_package(p, self.models_dir).ok,
         )
 
     def route(self, source: str, target: str) -> list[str]:

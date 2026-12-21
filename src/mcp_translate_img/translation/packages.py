@@ -69,6 +69,12 @@ _ALLOWED = re.compile(
     r"source_vocabulary\.(json|txt)|target_vocabulary\.(json|txt)))$"
 )
 _SKIPPED_PREFIX = "stanza/"
+#: Arquivos de um modelo OPUS-MT convertido localmente (``scripts/convert_opus_mt.py``).
+_ALLOWED_CT2 = re.compile(
+    r"^(README\.md|config\.json|model\.bin|shared_vocabulary\.json|source\.spm|"
+    r"target\.spm|conversion\.json)$"
+)
+CONVERSION_RECORD = "conversion.json"
 
 #: Códigos Argos → tags BCP 47 usadas pelo projeto.
 ARGOS_TO_TAG = {
@@ -103,6 +109,12 @@ class MtPackage:
     attribution: str
     tokenizer: str  # sentencepiece | bpe
     quality_note: str
+    kind: str = "argos"  # argos (.argosmodel) | opus-ct2 (convertido localmente)
+    rank: int = 50  # preferência entre pacotes do mesmo par (menor = preferido)
+
+    @property
+    def allowed(self) -> re.Pattern[str]:
+        return _ALLOWED_CT2 if self.kind == "opus-ct2" else _ALLOWED
 
     @property
     def supported(self) -> bool:
@@ -124,6 +136,8 @@ class MtPackage:
             "tokenizer": self.tokenizer,
             "supported": self.supported,
             "quality_note": self.quality_note,
+            "kind": self.kind,
+            "rank": self.rank,
         }
 
 
@@ -147,6 +161,35 @@ def _opus(
         attribution=OPUS_ATTRIBUTION,
         tokenizer=tok,
         quality_note=note,
+        rank=20,
+    )
+
+
+_HF = "https://huggingface.co/Helsinki-NLP"
+OPUS_HF_LICENSE = "Apache-2.0"
+OPUS_HF_ATTRIBUTION = (
+    "OPUS-MT (Helsinki-NLP; Tiedemann e Thottingal, EAMT 2020), Apache-2.0; convertido "
+    "localmente para CTranslate2 int8 por scripts/convert_opus_mt.py"
+)
+
+
+def _opus_hf(src: str, revision: str, sha: str, size: int, note: str) -> MtPackage:
+    """Modelo OPUS-MT do Hugging Face (``src→en``), convertido localmente pelo usuário."""
+    return MtPackage(
+        key=f"opus_{src}_en",
+        source=src,
+        target="en",
+        version=revision[:12],
+        url=f"{_HF}/opus-mt-{src}-en/resolve/{revision}/pytorch_model.bin",
+        sha256=sha,
+        size=size,
+        license=OPUS_HF_LICENSE,
+        license_verified=True,
+        attribution=OPUS_HF_ATTRIBUTION,
+        tokenizer="sentencepiece",
+        quality_note=note,
+        kind="opus-ct2",
+        rank=10,
     )
 
 
@@ -165,6 +208,7 @@ def _argos(key: str, version: str, sha: str, size: int, note: str) -> MtPackage:
         attribution=ARGOS_TRAINED_ATTRIBUTION,
         tokenizer="sentencepiece",
         quality_note=note,
+        rank=90,
     )
 
 
@@ -243,6 +287,20 @@ CATALOG: dict[str, MtPackage] = {
             120_789_009,
             "não avaliada",
         ),
+        _opus_hf(
+            "ko",
+            "e42d1f41b66194e6d10512f8a27bebc1f4f5097e",
+            "4b2209fbd0c58a05e9c4b818b49b6b7e54406cdee93acdccf840752a94fe34f4",
+            312_087_009,
+            "boa em falas curtas (8/8 no teste da Fase 3); exige conversão local",
+        ),
+        _opus_hf(
+            "ja",
+            "0770961a39ba6bd66305b149c3f4110bcafca2e6",
+            "ed649116c143fc2d7aea690246f4b2b7caa814e9e00a8d5bbe047822b18de022",
+            303_294_189,
+            "boa em falas curtas (8/8 no teste da Fase 3); exige conversão local",
+        ),
     )
 }
 
@@ -260,20 +318,37 @@ def get_package(key: str) -> MtPackage:
         ) from exc
 
 
-def packages_for_pair(source: str, target: str) -> list[MtPackage]:
+def packages_for_pair(
+    source: str, target: str, installed: Callable[[MtPackage], bool] | None = None
+) -> list[MtPackage]:
     """Pacotes do catálogo para ``source→target``: direto, senão via inglês.
+
+    Entre pacotes do mesmo par, escolhe o instalado de menor ``rank`` (se
+    ``installed`` for dado); sem nenhum instalado, o de menor ``rank``.
 
     Raises:
         LanguagePairUnavailableError: sem rota no catálogo.
     """
     src, tgt = canonical_tag(source), canonical_tag(target)
-    by_pair = {(p.source, p.target): p for p in CATALOG.values() if p.supported}
+    by_pair: dict[tuple[str, str], list[MtPackage]] = {}
+    for package in sorted(CATALOG.values(), key=lambda p: p.rank):
+        if package.supported:
+            by_pair.setdefault((package.source, package.target), []).append(package)
+
+    def best(pair: tuple[str, str]) -> MtPackage:
+        options = by_pair[pair]
+        if installed is not None:
+            ready = [p for p in options if installed(p)]
+            if ready:
+                return ready[0]
+        return options[0]
+
     if src == tgt:
         raise LanguagePairUnavailableError(f"origem e destino iguais ({src})")
     if (src, tgt) in by_pair:
-        return [by_pair[(src, tgt)]]
+        return [best((src, tgt))]
     if (src, "en") in by_pair and ("en", tgt) in by_pair:
-        return [by_pair[(src, "en")], by_pair[("en", tgt)]]
+        return [best((src, "en")), best(("en", tgt))]
     raise LanguagePairUnavailableError(
         f"nenhum pacote de tradução para {src}→{tgt} (nem via inglês). "
         f"Pares disponíveis: {', '.join(sorted(f'{a}→{b}' for a, b in by_pair))}"
@@ -323,7 +398,11 @@ def check_package(
     ):
         return PackageStatus(package, path, False, "registro de instalação ausente ou divergente")
     for rel, expected in record["files"].items():
-        if not isinstance(rel, str) or not _ALLOWED.match(rel) or not isinstance(expected, dict):
+        if (
+            not isinstance(rel, str)
+            or not package.allowed.match(rel)
+            or not isinstance(expected, dict)
+        ):
             return PackageStatus(package, path, False, f"registro inválido: {rel!r}")
         file_path = path / rel
         if path_kind(file_path) != "file":
@@ -422,6 +501,38 @@ def _extract(archive: Path, package: MtPackage, staging: Path) -> dict[str, dict
     return files
 
 
+def _obtain_archive(
+    package: MtPackage,
+    work: Path,
+    from_file: Path | None,
+    allow_download: bool,
+    say: Callable[[str], None],
+) -> tuple[dict[str, dict[str, Any]], str]:
+    """Obtém o ``.argosmodel`` (arquivo local ou download), confere e extrai em ``work/pkg``."""
+    if from_file is not None:
+        archive = from_file
+        method = "local_file"
+    elif allow_download:
+        archive = work / "download.argosmodel"
+        say(f"baixando {package.key} ({package.size // _CHUNK} MiB) de {package.url}")
+        try:
+            _download(package, archive, say)
+        except OSError as exc:
+            raise TranslationUnavailableError(f"falha ao baixar {package.url}: {exc}") from exc
+        method = "downloaded"
+    else:
+        raise TranslationUnavailableError(
+            f"{package.key} não está instalado e o download foi desativado (--offline)"
+        )
+    if path_kind(archive) != "file" or archive.stat().st_size != package.size:
+        raise TranslationUnavailableError(f"{archive}: tamanho diferente do catálogo")
+    if file_sha256(archive) != package.sha256:
+        raise TranslationUnavailableError(f"{archive}: SHA-256 diferente do catálogo")
+    staging = work / "pkg"
+    staging.mkdir()
+    return _extract(archive, package, staging), method
+
+
 def install_package(
     package: MtPackage,
     models_dir: Path | None = None,
@@ -454,29 +565,20 @@ def install_package(
     base = translation_dir(models_dir)
     base.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix=_TEMP_PREFIX, dir=base))
+    staging = work / "pkg"
     try:
-        if from_file is not None:
-            archive = from_file
-            method = "local_file"
-        elif allow_download:
-            archive = work / "download.argosmodel"
-            say(f"baixando {package.key} ({package.size // _CHUNK} MiB) de {package.url}")
-            try:
-                _download(package, archive, say)
-            except OSError as exc:
-                raise TranslationUnavailableError(f"falha ao baixar {package.url}: {exc}") from exc
-            method = "downloaded"
+        if package.kind == "opus-ct2":
+            if from_file is None:
+                raise TranslationUnavailableError(
+                    f"{package.key} exige conversão local: execute scripts/convert_opus_mt.py "
+                    f"e depois translate-img mt-models prepare --package {package.key} "
+                    "--from-dir <pasta com a saída da conversão>"
+                )
+            staging.mkdir()
+            files = _copy_converted(package, from_file, staging)
+            method = "local_conversion"
         else:
-            raise TranslationUnavailableError(
-                f"{package.key} não está instalado e o download foi desativado (--offline)"
-            )
-        if path_kind(archive) != "file" or archive.stat().st_size != package.size:
-            raise TranslationUnavailableError(f"{archive}: tamanho diferente do catálogo")
-        if file_sha256(archive) != package.sha256:
-            raise TranslationUnavailableError(f"{archive}: SHA-256 diferente do catálogo")
-        staging = work / "pkg"
-        staging.mkdir()
-        files = _extract(archive, package, staging)
+            files, method = _obtain_archive(package, work, from_file, allow_download, say)
         record = {
             "schema": INSTALL_SCHEMA,
             "schema_version": "1.0",
@@ -500,6 +602,41 @@ def install_package(
             safe_remove_tree(work)
 
 
+def _copy_converted(package: MtPackage, source_dir: Path, staging: Path) -> dict[str, Any]:
+    """Valida e copia um modelo OPUS-MT convertido. Recusa links e arquivos inesperados."""
+    if path_kind(source_dir) != "dir":
+        raise TranslationUnavailableError(f"{source_dir} não é uma pasta comum")
+    record_path = source_dir / CONVERSION_RECORD
+    if path_kind(record_path) != "file":
+        raise TranslationUnavailableError(
+            f"{source_dir} sem {CONVERSION_RECORD}: converta com scripts/convert_opus_mt.py"
+        )
+    conversion = json.loads(record_path.read_text(encoding="utf-8"))
+    if conversion.get("source_sha256") != package.sha256:
+        raise TranslationUnavailableError(
+            f"{source_dir}: o checkpoint convertido não é o do catálogo ({package.key})"
+        )
+    files: dict[str, dict[str, Any]] = {}
+    for entry in sorted(source_dir.iterdir()):
+        kind = path_kind(entry)
+        if kind != "file" or not package.allowed.match(entry.name):
+            raise TranslationUnavailableError(f"item inesperado no modelo convertido: {entry}")
+        digest = hashlib.sha256()
+        written = 0
+        with entry.open("rb") as src, (staging / entry.name).open("xb") as out:
+            while chunk := src.read(_CHUNK):
+                written += len(chunk)
+                digest.update(chunk)
+                out.write(chunk)
+            out.flush()
+            os.fsync(out.fileno())
+        files[entry.name] = {"sha256": digest.hexdigest(), "size": written}
+    missing = {"model.bin", "source.spm", "shared_vocabulary.json"} - set(files)
+    if missing:
+        raise TranslationUnavailableError(f"modelo convertido incompleto: {sorted(missing)}")
+    return files
+
+
 def prepare_packages(
     keys: list[str],
     models_dir: Path | None = None,
@@ -515,8 +652,13 @@ def prepare_packages(
         package = get_package(key)
         local = None
         if from_dir is not None:
-            candidate = from_dir / Path(package.url).name
-            local = candidate if path_kind(candidate) == "file" else None
+            name = (
+                f"opus-mt-{package.source}-en"
+                if package.kind == "opus-ct2"
+                else Path(package.url).name
+            )
+            candidate = from_dir / name
+            local = candidate if path_kind(candidate) in ("file", "dir") else None
         results.append(
             install_package(
                 package,
