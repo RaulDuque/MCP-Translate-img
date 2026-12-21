@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -98,10 +99,18 @@ def load_raster(path: Path, *, expected_sha256: str | None = None) -> Raster:
 
 
 def raster_from_bytes(data: bytes, digest: str | None = None) -> Raster:
-    Image.MAX_IMAGE_PIXELS = MAX_RENDER_PIXELS
+    # Limite conferido pelo cabeçalho, antes de decodificar, sem alterar o
+    # ``Image.MAX_IMAGE_PIXELS`` global do Pillow (estado do processo inteiro).
     try:
-        with Image.open(io.BytesIO(data)) as opened:
-            opened.load()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", Image.DecompressionBombWarning)
+            opened_cm = Image.open(io.BytesIO(data))
+        with opened_cm as opened:
+            if opened.width * opened.height > MAX_RENDER_PIXELS:
+                raise UnsupportedImageError("imagem grande demais para renderizar")
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", Image.DecompressionBombWarning)
+                opened.load()
             img: Image.Image = opened
             mode = img.mode
             icc = img.info.get("icc_profile")

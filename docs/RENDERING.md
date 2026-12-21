@@ -127,3 +127,25 @@ registrados. Uma saída adulterada é detectada e refeita.
 Gravação transacional (`atomic_replace_file`), com a trava da obra adquirida **antes**
 de ler o estado. Se a nova renderização falhar, o resultado anterior válido continua
 em disco.
+
+## Segurança (auditoria da Ordem 004, §24)
+
+| Ameaça | Proteção | Teste |
+|---|---|---|
+| *Path traversal*, caminho absoluto | `write_file` recusa `..`, absoluto e vazio; nomes de saída vêm de `output_names` (só caminhos validados na ingestão) | `test_phase4_audit.py::test_write_file_rejects_traversal_and_absolute` |
+| Link simbólico, *junction*, *reparse point* em `chapters/`, `layers/` ou `pages/` | `path_kind` em cada subpasta antes de gravar; a página falha isolada e nada é gravado fora | `test_output_through_link_or_junction_is_refused`, `test_project_render_with_linked_chapters_isolates_and_writes_nothing_outside` (junction no Windows, symlink no Linux) |
+| *Hard link* no arquivo de saída | troca atômica por renomeação: o outro nome do inode não é alterado | `test_hard_linked_output_is_replaced_not_written_through` |
+| Nomes reservados do Windows, Unicode, colisões, ZIP bomb | ingestão das Fases 2 e 3 (reutilizada pela renderização) | `test_ingest.py`, `test_paths.py`, `test_validation.py`, `test_images.py` |
+| Imagem grande demais ou truncada | limite de 120 Mpx conferido no **cabeçalho**, antes de decodificar, sem alterar o limite global do Pillow; erro controlado | `test_pixel_limit_checked_from_header_without_global_side_effect`, `test_truncated_image_is_a_controlled_error` |
+| Máscara excessiva | removal > 65% da área autorizada → `excessive_mask`, unidade preservada | `test_excessive_manual_mask_preserves_the_unit` |
+| Fonte inválida | `FontManager` abre e confere `cmap`; fontes embutidas com SHA-256; `system:` sem `..` | `test_render_core.py::test_invalid_user_font_rejected`, `test_profiles_and_fonts_are_validated` |
+| Modelo adulterado | SHA-256 conferido na instalação **e** antes de abrir com o ONNX Runtime | `test_tampered_inpainting_model_is_refused_before_loading` |
+| JSON malformado ou adulterado | `visual-review.json` validado inteiro (esquema, versão, tipos, polígonos, tamanho) antes de qualquer gravação; `render.json` adulterado é detectado pelo SHA-256 do manifesto e refeito | `test_malformed_visual_review_stops_before_writing`, `test_malformed_or_tampered_render_json_is_detected_and_redone`, `test_oversized_visual_review_is_refused` |
+| Concorrência | trava da obra (`OutputLock`) adquirida **antes** de ler o estado | `test_render_io.py::test_project_render_respects_lock` |
+| Interrupção | manifesto gravado após cada página e no `finally`; trava liberada; retomada reaproveita o que terminou | `test_interruption_keeps_finished_pages_and_resumes` |
+| Arquivos desconhecidos | nunca apagados nem exportados; a exportação usa só o manifesto | `test_unknown_files_are_preserved_and_never_exported` |
+| Código remoto em modelos | só ONNX (sem *pickle*) no inpainting; conversões de tradução inspecionam o *pickle* e usam `weights_only=True` | `test_translation_provider.py` |
+
+Limites residuais (TOCTOU com processo malicioso do mesmo usuário, SQLite, multiusuário,
+queda de energia): `docs/LIMITATIONS.md`, L14–L16, L24, L25 e L27. Valem igualmente para
+a renderização.

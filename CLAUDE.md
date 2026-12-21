@@ -24,4 +24,10 @@ Você é o desenvolvedor executor de **MCP Translate IMG**. O proprietário toma
 15. Antes de qualquer `checkout`, `switch`, `pull`, `merge` ou `rebase`, execute `python scripts/git_sync_guard.py <destino>` (ex.: `origin/main`). Se ele listar arquivos locais em risco, faça backup fora do repositório (`--backup <pasta>`) antes de prosseguir. O Git apaga ou sobrescreve sem aviso arquivos ignorados que o destino rastreia ou rastreou; foi assim que os atalhos de `reference/` foram apagados na Fase 2.
 16. Nunca execute `git clean` (qualquer variante, incluindo `-fdx`), `git reset --hard`, `git checkout -- <caminho>`, `git restore` sobre alterações do proprietário ou `git stash drop` sem autorização expressa do proprietário.
 
+## Renderização (Fase 4)
+
+17. A renderização nunca pode alterar pixels fora das máscaras autorizadas: `check_page` é obrigatório e uma página reprovada volta ao original. Sem limpeza segura, preserve o original e sinalize; nunca sacrifique a arte para parecer traduzida.
+18. Nunca reescreva a tradução para caber no balão: sinalize `overflow`. Inpainting por IA fica desligado por padrão, sem download automático e sem fallback externo. Modelos e fontes só entram com licença verificada e SHA-256 fixado.
+19. Imagens de obras (inclusive as referências em `reference/` e o Conjunto B) não vão para o repositório. Comparações visuais publicadas dependem de autorização do proprietário.
+
 **Sua primeira tarefa:** executar `docs/PROMPT_CLAUDE_01.md`.
