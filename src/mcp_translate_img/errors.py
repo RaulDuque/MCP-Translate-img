@@ -67,6 +67,14 @@ class OutputSafetyError(InputValidationError):
     """
 
 
+class OutputRecoveryError(InputValidationError):
+    """Uma troca interrompida não pôde ser resolvida com segurança.
+
+    Os dados anteriores foram preservados na pasta de backup indicada; é
+    necessária conferência manual antes de novas análises nessa saída.
+    """
+
+
 class OutputLockedError(InputValidationError):
     """Outra execução está usando a mesma pasta de saída."""
 

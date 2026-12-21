@@ -58,6 +58,12 @@ ANALYSIS_FILE = "analysis.json"
 DIAGNOSTICS_DIR = "diagnostics"
 _DIAGNOSTIC_NAME = re.compile(r"^img-\d{4}\.png$")
 _MAX_PREVIOUS_JSON = 512 * 1024 * 1024
+_MANAGED_DIAGNOSTIC = re.compile(r"^diagnostics/img-\d{4}\.png$")
+
+
+def is_managed(rel: str) -> bool:
+    """Caminhos (relativos à saída) que pertencem ao programa nesta etapa."""
+    return rel == ANALYSIS_FILE or _MANAGED_DIAGNOSTIC.match(rel) is not None
 
 
 class _Engine(Protocol):
@@ -327,8 +333,7 @@ def analyze_batch(
     # interrompida, ela é concluída ou desfeita aqui (sob a trava).
     if safe_output.path_kind(out_dir) == "dir":
         with safe_output.OutputLock(out_dir):
-            for note in safe_output.recover(out_dir):
-                logger.warning(note)
+            safe_output.raise_if_blocked(safe_output.recover(out_dir, is_managed))
             _check_previous(out_dir, overwrite)
     else:
         _check_previous(out_dir, overwrite)
@@ -354,8 +359,7 @@ def analyze_batch(
     out_dir.mkdir(parents=True, exist_ok=True)
     safe_output.require_real_dir(out_dir, "pasta de saída")
     with safe_output.OutputLock(out_dir):
-        for note in safe_output.recover(out_dir):
-            logger.warning(note)
+        safe_output.raise_if_blocked(safe_output.recover(out_dir, is_managed))
         previous = _check_previous(out_dir, overwrite)
         staging = safe_output.create_staging(out_dir)
         try:
@@ -378,9 +382,17 @@ def analyze_batch(
                     f"nenhuma das {summary['failed']} imagem(ns) foi analisada; "
                     "o resultado anterior foi preservado sem alterações"
                 )
-            safe_output.commit(out_dir, staging, old=previous, new=new_files, primary=ANALYSIS_FILE)
+            safe_output.commit(
+                out_dir,
+                staging,
+                old=previous,
+                new=new_files,
+                primary=ANALYSIS_FILE,
+                managed=is_managed,
+            )
         finally:
-            safe_output.safe_remove_tree(staging)
+            if not safe_output.discard_staging(staging, is_managed):
+                logger.warning("pasta de preparo preservada (conteúdo inesperado): %s", staging)
 
     errors = data["errors"]
     return AnalysisReport(

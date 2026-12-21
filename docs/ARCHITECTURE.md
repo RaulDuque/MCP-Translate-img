@@ -64,10 +64,10 @@ Módulos planejados para as próximas fases: `detection/` (balões), `translatio
    - Alertas de revisão e diagnóstico opcional.
 5. **Saída transacional** (`safe_output.py`, auditoria do PR #4):
    - **Trava:** `OutputLock` (`fcntl.flock` / `msvcrt.locking`), liberada se o processo morrer.
-   - **Recuperação:** trocas interrompidas são concluídas ou desfeitas pelo diário.
+   - **Recuperação:** trocas interrompidas são concluídas ou desfeitas pelo diário, com propriedade comprovada por marcador e token, diário validado por inteiro e estado final verificado por SHA-256. Na dúvida, preserva e bloqueia (`OutputRecoveryError`).
    - **Preparo:** tudo é gerado em `mkdtemp(".mcp-translate-img-staging-*")` dentro da saída, no mesmo volume.
    - **Validação:** o JSON relido precisa ser igual ao resultado, e cada diagnóstico referenciado precisa existir, sem arquivos extras.
-   - **Troca:** o backup exclusivo começa com `journal.json`. Os antigos são movidos para lá e os novos entram, com `analysis.json` por último. Qualquer exceção desfaz a troca.
+   - **Troca:** o backup exclusivo começa com o marcador e o `journal.json`, ambos com `fsync`. Os antigos são movidos para lá e os novos entram, com `analysis.json` por último. Qualquer exceção desfaz a troca.
    - **O que nunca acontece:**
      - links não são seguidos;
      - arquivos existentes não são abertos para escrita (hard links são inofensivos);

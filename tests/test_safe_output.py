@@ -241,10 +241,20 @@ def _crash_mid_commit(
         if current == "new:analysis.json":
             raise ProcessKilled
 
-    monkeypatch.setattr(safe_output, "_finish_or_rollback", lambda *_a: "killed")
+    monkeypatch.setattr(
+        safe_output,
+        "_finish_or_rollback",
+        lambda *_a: safe_output.RecoveryNote("x", "killed", "processo morto"),
+    )
     with pytest.raises(ProcessKilled):
         safe_output.commit(
-            out, staging, old=old, new=new, primary="analysis.json", _before_move=die
+            out,
+            staging,
+            old=old,
+            new=new,
+            primary="analysis.json",
+            managed=analysis.is_managed,
+            _before_move=die,
         )
     monkeypatch.undo()
 
@@ -270,8 +280,8 @@ def test_crash_before_primary_is_rolled_back_on_next_run(
     # Estado inconsistente no disco: sem analysis.json, diagnóstico novo no lugar.
     assert not (out / "analysis.json").exists()
     assert leftovers(out)
-    notes = safe_output.recover(out)
-    assert any("rolled_back" in n for n in notes)
+    notes = safe_output.recover(out, analysis.is_managed)
+    assert sorted(n.status for n in notes) == ["removed", "rolled_back"]
     assert snapshot(out) == before
 
 
@@ -293,10 +303,12 @@ def test_crash_after_primary_is_completed_on_next_run(
 
     monkeypatch.setattr(safe_output, "safe_remove_tree", die_on_backup_cleanup)
     with pytest.raises(ProcessKilled):
-        safe_output.commit(out, staging, old=old, new=new, primary="analysis.json")
+        safe_output.commit(
+            out, staging, old=old, new=new, primary="analysis.json", managed=analysis.is_managed
+        )
     monkeypatch.undo()
-    notes = safe_output.recover(out)
-    assert any("completed" in n for n in notes)
+    notes = safe_output.recover(out, analysis.is_managed)
+    assert sorted(n.status for n in notes) == ["completed", "removed"]
     assert json.loads((out / "analysis.json").read_text())["novo"] == 2
     assert (out / "diagnostics" / "img-0001.png").read_bytes() == b"diag 2"
     assert (out / "notas-do-usuario.txt").read_text(encoding="utf-8") == "não apagar"
@@ -394,19 +406,21 @@ def test_concurrent_run_on_same_output_blocked(
     assert snapshot(out) == before
 
 
-def test_staging_names_unpredictable_and_planted_links_removed_safely(tmp_path: Path) -> None:
+def test_staging_names_unpredictable_and_planted_link_preserved(tmp_path: Path) -> None:
     out = tmp_path / "out"
     out.mkdir()
     external = tmp_path / "externo"
     external.mkdir()
     (external / "precioso.txt").write_text("intocável", encoding="utf-8")
-    # Um "preparo" plantado como link para fora: a recuperação remove só o link.
-    make_dir_link(out / (safe_output.STAGING_PREFIX + "plantado"), external)
+    planted = out / (safe_output.STAGING_PREFIX + "plantado")
+    make_dir_link(planted, external)
     a, b = safe_output.create_staging(out), safe_output.create_staging(out)
     assert a != b and a.name.startswith(safe_output.STAGING_PREFIX)
     assert len(a.name) > len(safe_output.STAGING_PREFIX) + 4
-    safe_output.recover(out)
-    assert leftovers(out) == []
+    notes = {n.name: n.status for n in safe_output.recover(out, analysis.is_managed)}
+    # Os preparos reais (com marcador) são removidos; o link plantado é preservado.
+    assert notes == {a.name: "removed", b.name: "removed", planted.name: "preserved"}
+    assert safe_output.path_kind(planted) == "link"
     assert (external / "precioso.txt").read_text(encoding="utf-8") == "intocável"
 
 
@@ -428,9 +442,23 @@ def test_commit_refuses_unsafe_relative_paths(tmp_path: Path) -> None:
     out.mkdir()
     staging = safe_output.create_staging(out)
     with pytest.raises(OutputSafetyError):
-        safe_output.commit(out, staging, old=["../fora.txt"], new=["a.json"], primary="a.json")
+        safe_output.commit(
+            out,
+            staging,
+            old=["../fora.txt"],
+            new=["analysis.json"],
+            primary="analysis.json",
+            managed=analysis.is_managed,
+        )
     with pytest.raises(OutputSafetyError):
-        safe_output.commit(out, staging, old=[], new=["/abs.json"], primary="/abs.json")
+        safe_output.commit(
+            out,
+            staging,
+            old=[],
+            new=["/abs.json"],
+            primary="/abs.json",
+            managed=analysis.is_managed,
+        )
 
 
 def test_atomic_replace_refuses_link_or_dir_target(tmp_path: Path) -> None:
@@ -494,6 +522,7 @@ def test_rollback_keeps_old_file_identical_to_new(tmp_path: Path) -> None:
             old=["analysis.json", "diagnostics/img-0001.png"],
             new=["analysis.json", "diagnostics/img-0001.png"],
             primary="analysis.json",
+            managed=analysis.is_managed,
             _before_move=fail_first,
         )
     assert (out / "analysis.json").read_text() == "antigo"
