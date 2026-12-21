@@ -244,6 +244,13 @@ def run_visual(args: argparse.Namespace, config: AppConfig) -> int:
                         ) from exc
             if not changes:
                 raise InputValidationError("nenhuma correção informada")
+            lines = changes.get("lines")
+            if isinstance(lines, str) and " ".join(lines.split()) != " ".join(text.split()):
+                raise InputValidationError(
+                    "--lines só muda as quebras de linha, mas as palavras diferem da tradução "
+                    "atual. Para mudar o texto use 'review set --translation' (vai para "
+                    "revisão linguística)"
+                )
             basis = vr.unit_basis(unit, text)
             result = vr.set_override(review, pid, str(entry["sha256"]), args.unit, basis, changes)
             message = f"{args.unit}: correção visual v{result['version']} gravada"
@@ -264,8 +271,16 @@ def add_project_actions(actions: Any) -> None:
     rend.add_argument("--chapters", action="append", metavar="PADRÃO")
     rend.add_argument("--force", action="append", metavar="PADRÃO", help="refazer páginas")
     rend.add_argument("--dry-run", action="store_true", help="mostrar o plano; não grava nada")
+    rend.add_argument(
+        "--skip-unreviewed", action="store_true",
+        help="não desenhar traduções pendentes (padrão na obra: prévias sinalizadas)",
+    )  # fmt: skip
     _visual_options(rend)
     _common(rend)
+    mode = actions.add_parser("mode", help="ver ou trocar o modo de trabalho da obra")
+    mode.add_argument("project", type=Path)
+    mode.add_argument("mode", nargs="?", choices=["automatic", "assisted", "professional"])
+    _common(mode, models=False)
     status = actions.add_parser("render-status", help="estado da renderização por página")
     status.add_argument("project", type=Path)
     status.add_argument("--verify", action="store_true", help="conferir SHA-256 dos arquivos")
@@ -283,8 +298,24 @@ def run_project_render(args: argparse.Namespace, config: AppConfig) -> int:
                  for r in data["pages"]]  # fmt: skip
         emit(data, args.json, "\n".join(lines))
         return 0
+    if args.action == "mode":
+        from mcp_translate_img.workflow import project_mode, set_project_mode
+
+        if args.mode is None:
+            current = pj.load_manifest(args.project)
+            if current is None:
+                raise InputValidationError(f"{args.project} não contém um projeto")
+            data = {"project": str(args.project), "work_mode": project_mode(current)}
+        else:
+            data = set_project_mode(args.project, args.mode)
+        emit(data, args.json, f"modo de trabalho: {data['work_mode']}")
+        return 0
     manifest = pj.load_manifest(args.project) or {}
     style = (manifest.get("settings") or {}).get("style_id")
+    if args.skip_unreviewed and args.include_unreviewed:
+        raise InputValidationError("use --include-unreviewed ou --skip-unreviewed, não os dois")
+    # Na obra, todos os modos geram prévias (004-A §3); a exportação é que é controlada.
+    args.include_unreviewed = not args.skip_unreviewed
     options = _make_options(args, config, style if isinstance(style, str) else None)
     report = rp.render_project(
         args.project, options=options, source=args.input, pages=args.pages or (),
@@ -308,8 +339,15 @@ def run_project_export(args: argparse.Namespace) -> int:
     result = export_rendered_project(
         args.project, args.to, fmt=args.format, per_chapter=args.per_chapter,
         include_review=not args.exclude_review, overwrite=args.overwrite,
+        mode=args.mode, allow_partial=args.allow_partial,
+        confirm_unreviewed=args.confirm_unreviewed, chapters=args.chapters or (),
     )  # fmt: skip
-    emit(result, args.json, f"{result['images']} imagens exportadas ({result['format']})")
+    text = f"{result['images']} imagens exportadas ({result['format']}, modo {result['mode']})"
+    if result["partial"]:
+        text += f"; PARCIAL: {len(result['omitted'])} página(s) omitida(s)"
+    if result["unreviewed_units"]:
+        text += f"; {result['unreviewed_units']} unidade(s) sem revisão humana"
+    emit(result, args.json, text)
     return 0
 
 

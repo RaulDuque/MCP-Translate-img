@@ -188,26 +188,57 @@ def unit_text_area(unit: UnitGeom, height: int, width: int) -> Mask:
     return mask
 
 
-def dilate(mask: Mask, radius: int) -> Mask:
+def _roi(mask: Mask, pad: int) -> tuple[slice, slice] | None:
+    """Recorte que contém toda a máscara mais ``pad`` px (``None`` se vazia)."""
+    rows = np.flatnonzero(mask.any(axis=1))
+    if not len(rows):
+        return None
+    cols = np.flatnonzero(mask.any(axis=0))
+    height, width = mask.shape
+    return (
+        slice(max(0, int(rows[0]) - pad), min(height, int(rows[-1]) + pad + 1)),
+        slice(max(0, int(cols[0]) - pad), min(width, int(cols[-1]) + pad + 1)),
+    )
+
+
+LARGE_RADIUS = 10
+
+
+def _morph(mask: Mask, radius: int, op: int) -> Mask:
+    """Dilatação/erosão só no recorte da máscara (+raio). Resultado idêntico ao da
+    página inteira, sem o custo de processar páginas longas (webtoon) inteiras."""
     if radius <= 0:
         return mask.copy()
+    out = np.zeros_like(mask, dtype=bool)
+    roi = _roi(mask, radius + 1)
+    if roi is None:
+        return out
+    sub = mask[roi].astype(np.uint8)
+    if radius >= LARGE_RADIUS and op == cv2.MORPH_DILATE:
+        # Disco de raio grande: transformada de distância (custo linear, não r²).
+        dist = cv2.distanceTransform((sub == 0).astype(np.uint8), cv2.DIST_L2, 5)
+        out[roi] = dist <= radius
+        return out
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radius + 1, 2 * radius + 1))
-    return cv2.dilate(mask.astype(np.uint8), kernel).astype(bool)
+    out[roi] = cv2.morphologyEx(sub, op, kernel).astype(bool)
+    return out
+
+
+def dilate(mask: Mask, radius: int) -> Mask:
+    return _morph(mask, radius, cv2.MORPH_DILATE)
 
 
 def erode(mask: Mask, radius: int) -> Mask:
-    if radius <= 0:
-        return mask.copy()
-    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radius + 1, 2 * radius + 1))
-    return cv2.erode(mask.astype(np.uint8), kernel).astype(bool)
+    return _morph(mask, radius, cv2.MORPH_ERODE)
 
 
 def mask_bbox(mask: Mask) -> Box | None:
-    ys, xs = np.nonzero(mask)
-    if not len(xs):
+    roi = _roi(mask, 0)
+    if roi is None:
         return None
-    x1, x2, y1, y2 = int(np.min(xs)), int(np.max(xs)), int(np.min(ys)), int(np.max(ys))
-    return {"x": x1, "y": y1, "width": x2 - x1 + 1, "height": y2 - y1 + 1}
+    ys, xs = roi
+    return {"x": xs.start, "y": ys.start, "width": xs.stop - xs.start,
+            "height": ys.stop - ys.start}  # fmt: skip
 
 
 def mask_digest(mask: Mask) -> str:
@@ -215,6 +246,21 @@ def mask_digest(mask: Mask) -> str:
     packed = np.packbits(mask.astype(np.uint8), axis=None).tobytes()
     header = f"{mask.shape[0]}x{mask.shape[1]}:".encode()
     return hashlib.sha256(header + packed).hexdigest()
+
+
+def color_distance_near(
+    pixels: Pixels, color: NDArray[np.float64], near: Mask, pad: int, outside: float = 0.0
+) -> NDArray[np.float64]:
+    """``color_distance`` só no recorte de ``near`` (+``pad``); ``outside`` no resto.
+
+    Em páginas longas, calcular a distância da página inteira para cada unidade
+    dominava o tempo de renderização (avaliação real, 004-A).
+    """
+    out = np.full(pixels.shape[:2], outside, dtype=np.float64)
+    roi = _roi(near, pad)
+    if roi is not None:
+        out[roi] = color_distance(pixels[roi], color)
+    return out
 
 
 def color_distance(pixels: Pixels, color: NDArray[np.float64]) -> NDArray[np.float64]:

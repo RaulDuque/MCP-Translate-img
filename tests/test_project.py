@@ -268,7 +268,9 @@ def test_manual_review_preserved_and_orphans(work: Path, tmp_path: Path) -> None
     assert report.processed == ["Capitulo-1/1.png"], "revisão nova invalida a página"
     kept = all_units(out)[0]
     assert kept["status"] == "approved" and kept["final_translation"] == "capítulo 1, página 1."
-    assert provider.calls == 1, "só a outra unidade foi ao provedor"
+    assert provider.calls == 0, "edição não exige o tradutor: reaproveita a máquina"
+    assert kept["raw_translation"] == unit["raw_translation"], "automática guardada à parte"
+    assert kept["origin"] == "manual"
     # OCR muda o texto: a correção vira órfã, é preservada e a unidade vai para revisão.
     changed = fake_engine()
     changed.by_size[page_size(1, 1)] = [region("r001", 20, 20, "DIFFERENT TEXT"),

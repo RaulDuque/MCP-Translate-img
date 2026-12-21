@@ -37,6 +37,10 @@ DEFAULT_THREADS = 4
 
 # Divisão em faixas: só para imagens altas (altura > TILE_TRIGGER x largura).
 TILE_TRIGGER = 2.5
+#: Lado menor abaixo disso não comporta texto legível. O detector amplia a imagem até
+#: o lado menor atingir ~736 px, então uma faixa de 800x1 viraria ~590 000x736 px
+#: (avaliação real, 004-A: 296 s e ~17 GB de memória numa única imagem).
+MIN_OCR_SIDE = 8
 TILE_OVERLAP = 0.15
 MIN_OVERLAP_PX = 256
 _DEDUP_IOU = 0.5
@@ -174,6 +178,18 @@ class RapidOcrEngine:
         started = time.perf_counter()
         rgb = image if image.mode == "RGB" else image.convert("RGB")
         width, height = rgb.size
+        if min(width, height) < MIN_OCR_SIDE:
+            return OcrResult(
+                regions=(),
+                width=width,
+                height=height,
+                elapsed_seconds=round(time.perf_counter() - started, 4),
+                engine={"name": self.name, "profile": self.models.profile.name},
+                warnings=(
+                    f"imagem {width}x{height}: lado menor que {MIN_OCR_SIDE} px, sem espaço "
+                    "para texto legível; OCR não executado",
+                ),
+            )
         array = np.asarray(rgb)
         spans = tile_spans(height, width)
         raw: list[_RawBox] = []

@@ -14,7 +14,11 @@ Formato (``mcp-translate-img/review`` v1)::
           "approved": true,                                (exige final_translation)
           "needs_review": true,                            (marcar para revisão)
           "retranslate": true,                             (pedir nova tradução automática)
-          "note": "..."
+          "note": "...",
+          "revision": 3,                                   (controle de concorrência)
+          "updated_at": "2026-12-21T10:00:00+00:00",
+          "history": [{"revision": 2, "at": "...", "action": "edit_translation",
+                       "state": {...}}]                    (versões anteriores)
         }
       },
       "pages": {
@@ -68,7 +72,13 @@ _UNIT_FIELDS = {
     "needs_review",
     "retranslate",
     "note",
+    "revision",
+    "updated_at",
+    "history",
 }
+#: Metadados de edição: não mudam o conteúdo e não invalidam a tradução.
+EDIT_METADATA = ("revision", "updated_at", "history")
+MAX_HISTORY = 100
 
 
 @dataclass
@@ -87,7 +97,11 @@ class ReviewFile:
     def page_digest(self, page_id: str) -> str:
         """Correções de uma página, canonizadas: entram na validade da tradução."""
         payload = {
-            "units": {k: v for k, v in sorted(self.units.items()) if k.startswith(page_id + "/")},
+            "units": {
+                k: {f: x for f, x in v.items() if f not in EDIT_METADATA}
+                for k, v in sorted(self.units.items())
+                if k.startswith(page_id + "/")
+            },
             "page": self.pages.get(page_id, {}),
         }
         raw = json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
@@ -108,6 +122,18 @@ def _check_unit(key: str, raw: Any) -> dict[str, Any]:
     for name in ("approved", "needs_review", "retranslate"):
         if name in raw and not isinstance(raw[name], bool):
             raise TranslationInputError(f"{where}.{name}: true/false")
+    revision = raw.get("revision", 0)
+    if not isinstance(revision, int) or isinstance(revision, bool) or revision < 0:
+        raise TranslationInputError(f"{where}.revision: inteiro >= 0")
+    if "updated_at" in raw and not isinstance(raw["updated_at"], str):
+        raise TranslationInputError(f"{where}.updated_at: texto")
+    history = raw.get("history", [])
+    if (
+        not isinstance(history, list)
+        or len(history) > MAX_HISTORY
+        or not all(isinstance(h, dict) and isinstance(h.get("state"), dict) for h in history)
+    ):
+        raise TranslationInputError(f"{where}.history: lista de até {MAX_HISTORY} versões")
     if raw.get("approved") and not raw.get("final_translation"):
         raise TranslationInputError(f"{where}: 'approved' exige 'final_translation'")
     if raw.get("source_language"):
@@ -531,3 +557,43 @@ def check_structure_command(
             if mark is not None:
                 basis[gid] = mark
     return basis
+
+
+# ------------------------------------------------------------ versões e histórico
+
+
+def unit_revision(review: ReviewFile, unit_id: str) -> int:
+    return int((review.units.get(unit_id) or {}).get("revision", 0))
+
+
+def content_of(raw: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Conteúdo de uma correção, sem os metadados de edição."""
+    return {k: v for k, v in (raw or {}).items() if k not in EDIT_METADATA}
+
+
+def stamp_unit(
+    review: ReviewFile, unit_id: str, before: Mapping[str, Any] | None, action: str
+) -> dict[str, Any] | None:
+    """Registra uma edição: guarda a versão anterior no histórico e avança a revisão.
+
+    ``before`` é a correção como estava antes da edição (``None`` se não havia).
+    A remoção de uma correção também vira versão, para nada se perder.
+    """
+    from datetime import UTC, datetime
+
+    previous = dict(before or {})
+    revision = int(previous.get("revision", 0))
+    history = list(previous.get("history") or [])
+    old = content_of(previous)
+    now = datetime.now(UTC).isoformat(timespec="seconds")
+    current = review.units.get(unit_id)
+    if current is not None and content_of(current) == old:
+        return current  # nada mudou: nenhuma versão nova
+    history.append({"revision": revision, "at": previous.get("updated_at"),
+                    "action": action, "state": old})  # fmt: skip
+    if current is None:
+        # Remoção: a correção fica vazia, mas o histórico e a revisão permanecem.
+        current = {}
+        review.units[unit_id] = current
+    current.update(revision=revision + 1, updated_at=now, history=history[-MAX_HISTORY:])
+    return current

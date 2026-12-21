@@ -47,7 +47,7 @@ import json
 import logging
 import re
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -76,7 +76,11 @@ from mcp_translate_img.safe_output import (
 from mcp_translate_img.translation import export as exporter
 from mcp_translate_img.translation.analysis_input import parse_analysis
 from mcp_translate_img.translation.base import TranslationProvider
-from mcp_translate_img.translation.engine import TranslationSettings, translate_units
+from mcp_translate_img.translation.engine import (
+    PreviousMachine,
+    TranslationSettings,
+    translate_units,
+)
 from mcp_translate_img.translation.glossary import (
     Glossary,
     GlossaryLayer,
@@ -93,6 +97,7 @@ from mcp_translate_img.translation.review import (
     overrides_for,
 )
 from mcp_translate_img.validation import inspect_input, validate_output
+from mcp_translate_img.workflow import default_mode
 
 logger = logging.getLogger(__name__)
 
@@ -100,7 +105,9 @@ PROJECT_SCHEMA = "mcp-translate-img/project"
 PROJECT_VERSION = "1.0"
 TRANSLATION_SCHEMA = "mcp-translate-img/translation"
 TRANSLATION_VERSION = "1.0"
-ENGINE_VERSION = "phase3-3"  # muda quando a lógica de tradução muda (invalida o cache)
+ENGINE_VERSION = "phase4-a4"
+#: Lógica que altera a ENTRADA do tradutor automático (proteção do glossário etc.).
+MACHINE_INPUT_VERSION = "1"  # muda quando a lógica de tradução muda (invalida o cache)
 PROJECT_FILE = "project.json"
 LOCAL_FILE = ".mcp-translate-img-local.json"
 MEMORY_FILE = "translation-memory.sqlite"
@@ -440,6 +447,53 @@ def analysis_key(ctx: _Context, image_sha: str) -> str:
     )  # fmt: skip
 
 
+def machine_identity(ctx: _Context, languages: set[str]) -> str:
+    """Identidade da tradução automática: provedor, rotas/modelos e idiomas."""
+    provider = ctx.provider
+    assert provider is not None
+    routes: dict[str, Any] = {}
+    for language in sorted(languages):
+        try:
+            routes[language] = provider.describe_route(language, ctx.options.target_language)
+        except Exception as exc:
+            routes[language] = f"indisponível: {exc}"
+    return _digest(
+        {
+            "machine_input_version": MACHINE_INPUT_VERSION,
+            "provider": provider.describe(),
+            "routes": routes,
+            "target": ctx.options.target_language,
+            "source": ctx.options.source_language,
+            # O glossário protege termos na ENTRADA do tradutor: muda a saída da máquina.
+            "glossary": ctx.glossary.sha256,
+        }
+    )
+
+
+def _previous_machine(
+    previous: Mapping[str, Any] | None, identity: str
+) -> dict[str, PreviousMachine]:
+    """Traduções automáticas anteriores reaproveitáveis (mesma identidade da máquina)."""
+    if not previous or previous.get("machine_identity") != identity:
+        return {}
+    out: dict[str, PreviousMachine] = {}
+    for unit in previous.get("units") or []:
+        if not isinstance(unit, dict) or unit.get("preserved_from_previous"):
+            continue
+        raw = unit.get("raw_translation")
+        if not isinstance(raw, str) or not raw.strip():
+            continue
+        corrected = unit.get("source_text_corrected")
+        text = corrected if isinstance(corrected, str) else unit.get("source_text")
+        styled = unit.get("styled_translation")
+        if isinstance(text, str) and isinstance(unit.get("id"), str):
+            out[unit["id"]] = PreviousMachine(
+                text, str(unit.get("source_language")), raw,
+                styled if isinstance(styled, str) else None,
+            )  # fmt: skip
+    return out
+
+
 def translation_key(ctx: _Context, analysis_sha: str, page_id: str, languages: set[str]) -> str:
     provider = ctx.provider
     assert provider is not None
@@ -514,6 +568,7 @@ def _translate_page(
     chapter: str,
     *,
     previous: dict[str, Any] | None = None,
+    forced: bool = False,
 ) -> dict[str, Any]:
     parsed = parse_analysis(analysis, chapter_override={path: chapter})
     page = parsed.pages[0]
@@ -534,9 +589,12 @@ def _translate_page(
         min_language_confidence=ctx.config.language_min_confidence,
     )
     assert ctx.provider is not None
+    identity = machine_identity(ctx, {u.language for u in units})
+    reuse = {} if forced else _previous_machine(previous, identity)
     results = translate_units(
-        units, ctx.provider, settings, overrides=applied.overrides, memory=ctx.memory
-    )
+        units, ctx.provider, settings, overrides=applied.overrides, memory=ctx.memory,
+        previous=reuse,
+    )  # fmt: skip
     results = [
         r.with_review(
             *structure.flags.get(r.unit.group_id, ()),
@@ -568,6 +626,7 @@ def _translate_page(
         },
         "settings": settings.describe(),
         "provider": ctx.provider.describe(),
+        "machine_identity": identity,
         "units": unit_dicts,
         "orphans": list(applied.orphans),
         "structure_issues": [i.to_dict() for i in structure.issues],
@@ -732,6 +791,7 @@ def run_project(
             "schema": PROJECT_SCHEMA,
             "schema_version": PROJECT_VERSION,
             "created_at": _now(),
+            "work_mode": default_mode(),
             "pages": {},
             "history": [],
         }
@@ -926,7 +986,7 @@ def _process_page(
         return "reused"
     entry["state"] = "translating"
     translation = _translate_page(
-        ctx, analysis, pid, item.name, chapter, previous=previous_translation
+        ctx, analysis, pid, item.name, chapter, previous=previous_translation, forced=forced
     )
     digest = _write_json(out_dir, f"{rel}.translation.json", translation)
     summary = translation["summary"]
@@ -934,6 +994,8 @@ def _process_page(
         translation_key=t_key,
         translation_sha256=digest,
         translation_analysis_sha256=entry["analysis_sha256"],
+        # Estado do review.json usado: edição posterior torna a tradução obsoleta.
+        review_digest=ctx.review.page_digest(pid),
         structure_issues=len(translation["structure_issues"]),
         state=_page_state(summary),
         units=summary["units"],

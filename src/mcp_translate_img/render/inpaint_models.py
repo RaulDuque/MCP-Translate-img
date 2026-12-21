@@ -202,9 +202,18 @@ class MiganProvider:
         return clipped
 
     def describe(self) -> dict[str, Any]:
-        model = CATALOG["migan"]
-        return {"name": self.name, "ai": True, "model": model.key, "revision": model.revision,
-                "sha256": model.sha256, "license": model.weights_license}  # fmt: skip
+        described = catalog_describe(self.name)
+        assert described is not None
+        return described
+
+
+def catalog_describe(key: str) -> dict[str, Any] | None:
+    """Identidade do modelo pelo catálogo, sem carregá-lo (usada na exportação)."""
+    model = CATALOG.get(key)
+    if model is None:
+        return None
+    return {"name": key, "ai": True, "model": model.key, "revision": model.revision,
+            "sha256": model.sha256, "license": model.weights_license}  # fmt: skip
 
 
 def load_provider(key: str, models_dir: Path | None) -> MiganProvider:

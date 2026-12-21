@@ -68,7 +68,10 @@ Documentação:
 | Imagens traduzidas: PNG sem perdas, alfa e ICC preservados, **0 pixel alterado fora das máscaras** (verificado em cada página) | ✅ testado, inclusive com OCR e tradução reais |
 | Obras: `chapters/<capítulo>/<página>.png`, retomada, seleção, chave de cache, isolamento de falhas | ✅ testado (100 páginas reais e simuladas) |
 | Revisão visual persistente e versionada (`visual-review.json`) e marcas | ✅ testado (CLI; sem GUI) |
-| Exportação de imagens: pasta, ZIP ou CBZ, sem originais nem dados internos | ✅ testado |
+| Exportação de imagens: pasta, ZIP ou CBZ, sem originais nem dados internos; só renderizações íntegras **e atuais**; parcial só explícita (`-PARCIAL`) | ✅ testado |
+| Modos de trabalho `automatic` / `assisted` (padrão) / `professional` | ✅ testado |
+| API de edição para o futuro editor (camadas de texto, revisões, histórico, aprovações separadas, prévia) | ✅ testado (sem GUI; editor gráfico na Fase 6) |
+| Verificações linguísticas conservadoras (negação, números, nomes, links…) e detecção de arte/SFX lida pelo OCR | ✅ testado (sinalizam; não corrigem) |
 | Espanhol: en↔es e es↔pt (OPUS-MT tc-big, CC-BY 4.0, conversão local) | ✅ testado com modelos reais convertidos |
 | Servidor MCP | ❌ Fase 5 |
 
@@ -236,7 +239,8 @@ translate-img project render D:\saidas\minha-obra --layers compare        # imag
 translate-img project render-status D:\saidas\minha-obra --verify
 translate-img visual set     D:\saidas\minha-obra p1a2b3c4d5e6/g001 --font-size 20 --mark approved
 translate-img project render D:\saidas\minha-obra                          # refaz só o que mudou
-translate-img project export D:\saidas\minha-obra --format cbz --to D:\minha-obra-ptbr.cbz
+translate-img project mode   D:\saidas\minha-obra assisted                 # automatic | assisted | professional
+translate-img project export D:\saidas\minha-obra --format cbz --to D:\minha-obra-ptbr.cbz --confirm-unreviewed
 ```
 
 Avulso, a partir de um `translation.json`:
@@ -248,10 +252,15 @@ Garantias:
 - **nenhum pixel fora das máscaras autorizadas muda** (verificado em cada página);
 - unidades sem limpeza segura, sem glifos ou que não cabem ficam com o original e são
   sinalizadas; o texto nunca é encurtado para caber;
-- unidades que a tradução marcou para revisão não são desenhadas, a menos que se use
-  `--include-unreviewed`. Traduções automáticas sem alerta **são** desenhadas e podem
-  ter erros de sentido (por exemplo, a perda de uma negação), então revise antes de
-  publicar.
+- em `project render`, traduções pendentes são desenhadas como **prévia** sinalizada
+  (`--skip-unreviewed` para não desenhá-las); no `render` avulso, só com
+  `--include-unreviewed`;
+- unidades cuja origem parece arte/SFX lida pelo OCR, ou cuja "tradução" é igual ao
+  original, nunca são desenhadas sem decisão humana;
+- a exportação depende do modo: no `assisted` (padrão), traduções sem revisão humana
+  exigem `--confirm-unreviewed`; no `professional`, só páginas aprovadas linguística e
+  visualmente. Traduções automáticas podem ter erros de sentido que as verificações não
+  detectam: revise antes de publicar.
 
 Detalhes:
 - `docs/RENDERING.md`, `docs/QUALITY_CONTROL.md` e `docs/VISUAL_REVIEW.md`;

@@ -27,7 +27,9 @@ from mcp_translate_img.errors import LanguagePairUnavailableError, TranslationUn
 from mcp_translate_img.models import UNDETERMINED_LANGUAGE, normalize_language_tag
 from mcp_translate_img.translation.analysis_input import SourceUnit
 from mcp_translate_img.translation.base import TranslationProvider
+from mcp_translate_img.translation.checks import check_translation
 from mcp_translate_img.translation.glossary import Glossary, Protected
+from mcp_translate_img.translation.reliability import MESSAGES, SUSPECT, source_alerts
 from mcp_translate_img.translation.style import apply_style
 
 logger = logging.getLogger(__name__)
@@ -55,6 +57,22 @@ class UnitOverride:
     needs_review: bool = False
     note: str = ""
     retranslate: bool = False  # nova tradução automática pedida: memória só como sugestão
+
+
+@dataclass(frozen=True, slots=True)
+class PreviousMachine:
+    """Tradução automática anterior de uma unidade (004-A §2).
+
+    Só é aproveitada se o texto efetivo de origem e o idioma forem os mesmos, e
+    se o chamador garantir o mesmo provedor, as mesmas rotas e o mesmo destino.
+    Assim, editar uma unidade não exige o motor de tradução, e a tradução
+    automática fica guardada à parte da revisada.
+    """
+
+    source_text: str
+    source_language: str
+    raw_translation: str
+    styled_translation: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,6 +139,14 @@ class UnitResult:
     note: str = ""
     #: Problemas de geometria (correção estrutural inválida, retângulo fora da página).
     geometry_issues: tuple[str, ...] = ()
+    #: Achados das verificações linguísticas conservadoras (``checks.py``).
+    checks: tuple[dict[str, str], ...] = ()
+    #: Sinais de que o texto de origem pode ser arte lida pelo OCR (``reliability.py``).
+    source_alerts: tuple[str, ...] = ()
+
+    @property
+    def source_suspect(self) -> bool:
+        return bool(SUSPECT & set(self.source_alerts))
 
     @property
     def geometry_valid(self) -> bool:
@@ -193,6 +219,9 @@ class UnitResult:
             "note": self.note,
             "geometry_valid": self.geometry_valid,
             "geometry_issues": list(self.geometry_issues),
+            "linguistic_checks": [dict(c) for c in self.checks],
+            "source_alerts": list(self.source_alerts),
+            "source_suspect": self.source_suspect,
             "render_ready": self.render_ready,
         }
 
@@ -234,6 +263,10 @@ def _initial(
     )
     if override and override.needs_review:
         reasons.append("marcada para revisão manualmente")
+    if corrected is None:  # texto corrigido por uma pessoa dispensa os sinais do OCR
+        alerts = source_alerts(unit.text, unit.regions, unit.page_width, language)
+        result = replace(result, source_alerts=tuple(alerts))
+        reasons.extend(f"OCR: {MESSAGES[a]}" for a in alerts)
     work = _Work(result, reasons=reasons)
     if unit.language_source == "page" and not settings.source_language:
         work.warnings.append(f"idioma herdado da página ({unit.language}): frase curta")
@@ -266,9 +299,11 @@ def translate_units(
     *,
     overrides: Mapping[str, UnitOverride] | None = None,
     memory: MemoryLookup | None = None,
+    previous: Mapping[str, PreviousMachine] | None = None,
 ) -> list[UnitResult]:
     """Traduz unidades na ordem recebida. Nunca lança por falha de uma unidade isolada."""
     overrides = overrides or {}
+    previous = previous or {}
     if provider.is_remote:
         raise TranslationUnavailableError(
             f"provedor {provider.name!r} é remoto; não permitido sem opt-in explícito"
@@ -283,13 +318,25 @@ def translate_units(
         work = _initial(unit, settings, override)
         text = _effective_text(work)
 
+        before = previous.get(unit.id)
+        if before is not None and (
+            before.source_text != text or before.source_language != work.result.source_language
+        ):
+            before = None
         if override and override.final_translation is not None:
             status = "approved" if override.approved else "reviewed"
+            found: tuple[dict[str, str], ...] = ()
+            if not override.approved:
+                found = _soft_checks(work, text, override.final_translation, settings)
             results[unit.id] = _finish(
                 work,
                 final_translation=override.final_translation,
+                # A tradução automática (se havia) fica guardada à parte da revisada.
+                raw_translation=before.raw_translation if before else None,
+                styled_translation=before.styled_translation if before else None,
                 status=status,
                 origin="manual",
+                checks=found,
             )
             continue
         if not text.strip():
@@ -334,6 +381,7 @@ def translate_units(
                         status="translated",
                         origin="memory",
                         memory=memo,
+                        checks=_soft_checks(work, text, hit.translation, settings),
                     )
                     continue
                 work.warnings.append(
@@ -343,6 +391,10 @@ def translate_units(
                 )
                 work.result = replace(work.result, memory=memo)
 
+        if before is not None and not (override is not None and override.retranslate):
+            work.warnings.append("tradução automática anterior reaproveitada (mesma origem)")
+            results[unit.id] = _post_process(work, before.raw_translation, provider, settings)
+            continue
         glossary = settings.glossary.for_pair(source, settings.target_language)
         if glossary.entries:
             work.protected = glossary.protect(text)
@@ -456,6 +508,13 @@ def _post_process(
             work.reasons.append(f"tradução {ratio:.1f}x mais longa que o original")
     if len(work.result.route) > 2:
         work.warnings.append(f"tradução via idioma intermediário: {' → '.join(work.result.route)}")
+    findings = check_translation(
+        source_text, styled.text, work.result.source_language, settings.target_language,
+        known_terms=[t["term"] for t in terms],
+    )  # fmt: skip
+    for finding in findings:
+        target = work.reasons if finding.blocking else work.warnings
+        target.append(f"verificação linguística: {finding.message}")
     return _finish(
         work,
         raw_translation=raw,
@@ -466,4 +525,17 @@ def _post_process(
         not_applied_rules=styled.not_applied,
         glossary_terms=tuple(terms),
         glossary_violations=tuple(violations),
+        checks=tuple(f.to_dict() for f in findings),
     )
+
+
+def _soft_checks(
+    work: _Work, source_text: str, translation: str, settings: TranslationSettings
+) -> tuple[dict[str, str], ...]:
+    """Verificações em texto humano (revisado ou da memória): só avisos, sem bloquear."""
+    findings = check_translation(
+        source_text, translation, work.result.source_language, settings.target_language
+    )
+    for finding in findings:
+        work.warnings.append(f"verificação linguística: {finding.message}")
+    return tuple(f.to_dict() for f in findings)

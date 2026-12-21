@@ -276,7 +276,7 @@ def test_unknown_files_are_preserved_and_never_exported(
     assert (chapter / "minha-edicao.png").read_bytes() == b"do usuario"
     assert (out / "chapters" / "notas.txt").read_text(encoding="utf-8") == "minhas notas"
     target = tmp_path / "obra.cbz"
-    rp.export_rendered_project(out, target, fmt="cbz")
+    rp.export_rendered_project(out, target, fmt="cbz", mode="automatic")
     with zipfile.ZipFile(target) as zf:
         names = zf.namelist()
     assert not any("minha-edicao" in n or "notas" in n for n in names)

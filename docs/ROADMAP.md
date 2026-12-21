@@ -52,6 +52,14 @@
 - [ ] Avaliação humana em páginas reais (Conjunto B, local e privado).
 - [ ] Interface gráfica de revisão visual (Fase 6).
 
+### Checkpoint 004-A (auditoria final e preparação do editor)
+- [x] API de edição (`mcp_translate_img.editor`): camadas de texto separadas, revisão esperada (concorrência), histórico e restauração, aprovações linguística e visual independentes, prévia em memória, retradução seletiva.
+- [x] Modos de trabalho `automatic`, `assisted` (padrão) e `professional`, gravados no projeto.
+- [x] Exportação só de renderizações íntegras **e atuais**; exportação parcial explícita (`-PARCIAL` + relatório).
+- [x] Verificações linguísticas conservadoras (negação, números, unidades, nomes, interrogação, links, lixo, omissão, trecho não traduzido, fragmentos).
+- [x] Sinais de confiabilidade da origem (arte/SFX lida pelo OCR): não desenhada sem decisão humana.
+- [x] Avaliação em obra real privada (Conjunto B, local; só métricas agregadas no repositório).
+
 ## Fase 5 — Lote, exportação e MCP
 - [x] Processar todas as imagens de pasta/ZIP com erros isolados por página (antecipado na Fase 3, para texto).
 - [x] Manifesto JSON e relatório por execução (Fase 3); ZIP/CBZ de imagens traduzidas (Fase 4).
@@ -60,6 +68,7 @@
 - [ ] Exemplo de instalação via `pip install git+https://github.com/RaulDuque/MCP-Translate-img.git` após pacote pronto.
 
 ## Fase 6 — Interface e distribuição
+- [ ] **Editor lateral profissional (obrigatório)**: requisitos E1 a E17 em [EDITOR_REQUIREMENTS.md](EDITOR_REQUIREMENTS.md), construído sobre `mcp_translate_img.editor`.
 - [ ] Interface gráfica com upload/seleção de destino, pré-visualização e correção manual.
 - [ ] Versionamento semântico, release, guias de instalação Windows e outros sistemas.
 - [ ] Benchmark de qualidade/tempo/memória em lote.

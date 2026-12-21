@@ -22,7 +22,7 @@ translate-img project render Obra-PTBR\      # refaz só as páginas com correç
 | `--font-size` | tamanho fixo (sem busca automática); não cabe → `overflow` |
 | `--color`, `--stroke auto\|none\|always` | cor do texto e contorno |
 | `--rotation`, `--offset DX DY` | ângulo e deslocamento do bloco |
-| `--lines` | quebras exatas com `\n`. **Só a posição das quebras pode mudar.** Se o texto (sem os espaços) for diferente da tradução, a correção não é aplicada (`visual_lines_mismatch`) |
+| `--lines` | quebras exatas com `\n`. **Só a posição das quebras pode mudar.** Desde o checkpoint 004-A, `visual set` e `editor.set_visual` **recusam** quebras com palavras diferentes da tradução atual: mudar palavras é mudança de conteúdo e vai pela revisão linguística (`review set --translation`). Uma correção antiga que deixou de bater com a tradução não é aplicada (`visual_lines_mismatch`). Assim, `review.json`, `translation.json`, `visual-review.json` e `render.json` nunca divergem no texto: o desenhado é sempre a tradução efetiva |
 | `--letter-spacing`, `--line-spacing` | espaçamentos |
 | `--clean-method` | método de limpeza da unidade (`preserve` mantém o original) |
 | `--area`, `--bubble` | polígono da área de texto ou do balão, quando a detecção errou |
@@ -32,7 +32,7 @@ translate-img project render Obra-PTBR\      # refaz só as páginas com correç
 
 | Marca | Efeito na renderização |
 |---|---|
-| `approved` | uma pessoa conferiu a unidade. A tradução deixa de contar como pendente, e os motivos "brandos" de revisão (`no_bubble_found`, `ai_inpainting`, `translation_not_reviewed`) não são adicionados. Falhas de segurança continuam valendo: fundo inseguro, *overflow*, máscara vazia, glifos ausentes |
+| `approved` | **aprovação visual**: uma pessoa conferiu a aparência. Os motivos "brandos" de revisão visual (`no_bubble_found`, `ai_inpainting`) não são adicionados. **Não aprova o conteúdo** (checkpoint 004-A): uma tradução pendente continua pendente até a aprovação linguística (`review approve` / `editor.approve`). Falhas de segurança continuam valendo: fundo inseguro, *overflow*, máscara vazia, glifos ausentes, origem suspeita |
 | `pending` | a unidade não é desenhada (`visual_review_pending`) |
 | `preserve_original` | o original é mantido, sem pedir revisão |
 | `do_not_translate` | igual a `preserve_original`, para texto que não deve ser traduzido (nomes, placas) |

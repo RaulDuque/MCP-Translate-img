@@ -53,6 +53,8 @@ A validação (`translation/analysis_input.py`) confere:
 | `glossary_terms`, `glossary_violations` | glossário |
 | `memory` | sugestão ou reaproveitamento da memória |
 | `note` | nota da revisão |
+| `linguistic_checks` | achados das verificações conservadoras (`code`, `message`; `docs/LIMITATIONS.md` L38) |
+| `source_alerts`, `source_suspect` | sinais de que a origem é arte/SFX lida pelo OCR (L39) |
 
 O texto a usar é `final_translation`, senão `styled_translation`, senão `raw_translation`.
 
@@ -93,6 +95,8 @@ Para conferir um arquivo, use `translate-img project validate ARQ` ou `validate_
 | `summary` | páginas, estados, unidades, unidades a revisar |
 | `history[]` | cada execução: processadas, reaproveitadas, falhas, ausentes, interrompida, segundos (últimas 200) |
 | `future_states` | estados reservados (mantido por compatibilidade) |
+| `work_mode` | `automatic`, `assisted` (padrão) ou `professional` (checkpoint 004-A) |
+| `pages{}.review_digest` | conteúdo do `review.json` da página usado na tradução (edição posterior → obsoleta) |
 | `pages{}.render`, `render_summary` | Fase 4: estado da renderização por página e resumo (veja `docs/PROJECTS.md`) |
 
 ## `render.json` (Fase 4)
@@ -135,6 +139,24 @@ Cada item de `units[]` traz:
 - `visual_review_version`: a versão da correção visual aplicada.
 
 `render --validate` confere o esquema e recalcula o SHA-256 da origem e da saída.
+
+### `key_components` e `machine_identity` (checkpoint 004-A)
+
+`render.json` grava `key_components`. A `render_key` é o SHA-256 canônico desses
+componentes:
+
+- `engine`, `image`, `units` (digest das unidades), `analysis`;
+- `visual_review` (digest da página);
+- `profile` (`id`, `sha256`, `overridden`);
+- `fonts` (`[ref, sha256]`), `inpainting`;
+- `clean_method`, `include_unreviewed`, `layers`.
+
+A exportação recalcula cada componente a partir do estado atual. Se algum diferir,
+a página fica **obsoleta** (`docs/IMAGE_EXPORT.md`).
+
+`translation.json` grava `machine_identity`: o digest do provedor, das rotas, dos
+idiomas e do glossário. A tradução automática anterior de uma unidade só é
+reaproveitada se essa identidade e a origem efetiva forem as mesmas.
 
 ## `visual-review.json` (Fase 4)
 

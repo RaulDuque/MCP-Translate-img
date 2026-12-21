@@ -35,7 +35,7 @@ from mcp_translate_img.render.geometry import Point, UnitGeom
 from mcp_translate_img.render.raster import (
     Mask,
     Pixels,
-    color_distance,
+    color_distance_near,
     dilate,
     erode,
     mask_bbox,
@@ -47,6 +47,8 @@ from mcp_translate_img.render.raster import (
 INK_TOLERANCE = 45.0  # distância RGB ao fundo para ser considerado tinta
 MAX_INK_FRACTION = 0.65  # tinta / área autorizada acima disso = máscara excessiva
 MIN_INK_PIXELS = 6
+HALO_RADIUS = 2  # px em volta da tinta removidos em fundo liso (antialiasing/JPEG)
+HALO_TOLERANCE = 6.0  # distância ao fundo do halo mais externo
 
 
 @dataclass
@@ -111,7 +113,7 @@ def build_masks(
     if flat:
         # Balão de fundo liso: tinta = tudo o que se afasta da cor do fundo.
         bg = np.array(bubble.background[:3], dtype=np.float64)
-        bg_dist = color_distance(rgb, bg)
+        bg_dist = color_distance_near(rgb, bg, authorized, HALO_RADIUS + 4)
         ink = (bg_dist > tolerance) & authorized
         method = "background_distance"
     else:
@@ -121,6 +123,15 @@ def build_masks(
     soft = (bg_dist > tolerance / 3) & dilate(ink, 2) & authorized
     removal = dilate(ink | soft, 1) & authorized & (bg_dist > tolerance / 4)
     removal |= ink
+    if flat:
+        # Fundo liso: o halo do antialiasing e o "ringing" da compressão JPEG formam um
+        # anel claro de 1 a 3 px em volta de cada letra. Visto na avaliação real
+        # (004-A), esse anel deixava um "fantasma" das letras originais. Num fundo
+        # liso, tudo o que fica perto da tinta é texto: entra na remoção, sempre
+        # dentro da área autorizada, que nunca inclui o contorno do balão.
+        removal |= dilate(ink, HALO_RADIUS) & authorized
+        removal |= dilate(ink, HALO_RADIUS + 2) & authorized & (bg_dist > HALO_TOLERANCE)
+    ink_count = int((ink | soft).sum())
     manual = False
     for poly in add:
         if len(poly) >= 3:
@@ -138,9 +149,11 @@ def build_masks(
             authorized &= bubble.interior
     alerts: list[str] = [] if flat else ["textured_background"]
     count = int(removal.sum())
+    # Máscara excessiva: medida na TINTA (não no halo ampliado), ou na remoção manual.
+    measured = count if manual else ink_count
     if count < MIN_INK_PIXELS:
         alerts.append("empty_mask")
-    elif count > MAX_INK_FRACTION * max(int(authorized.sum()), 1):
+    elif measured > MAX_INK_FRACTION * max(int(authorized.sum()), 1):
         alerts.append("excessive_mask")
     masks = UnitMasks(unit.id, authorized, removal, bubble.usable.copy(), alerts, manual)
     masks.method = method
@@ -181,13 +194,14 @@ def _ink_by_palette(
         share = float(np.mean(np.linalg.norm(core - color, axis=1) < tolerance))
         if near_bg > tolerance and share >= 0.03:
             ink_colors.append(color)
+    near = authorized | text_area
     bg_dist = np.full(rgb.shape[:2], np.inf)
     for color in ring_colors:
-        bg_dist = np.minimum(bg_dist, color_distance(rgb, color))
+        bg_dist = np.minimum(bg_dist, color_distance_near(rgb, color, near, 4, np.inf))
     if not ink_colors:
         return np.zeros(rgb.shape[:2], dtype=bool), bg_dist, "palette"
     ink = np.zeros(rgb.shape[:2], dtype=bool)
     for color in ink_colors:
-        ink_dist = color_distance(rgb, color)
+        ink_dist = color_distance_near(rgb, color, near, 4, np.inf)
         ink |= (ink_dist < tolerance) & (ink_dist < bg_dist)
     return ink & authorized, bg_dist, "palette"

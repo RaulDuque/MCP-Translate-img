@@ -311,7 +311,7 @@ def test_engine_language_cases() -> None:
     results = translate_units(units, MockTranslationProvider(), TranslationSettings("pt-BR"))
     by_id = {r.unit.group_id: r for r in results}
     assert by_id["g010"].status == "needs_review" and by_id["g010"].raw_translation is None
-    assert "indeterminado" in by_id["g010"].review_reasons[0]
+    assert any("indeterminado" in r for r in by_id["g010"].review_reasons)
     assert by_id["g011"].status == "skipped"
     unavailable = translate_units(
         units_of("hi"),

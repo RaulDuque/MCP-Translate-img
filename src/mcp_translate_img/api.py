@@ -123,7 +123,7 @@ def _translate_and_render(
     config: AppConfig | None,
     provider: str,
     render_profile: str | None,
-    include_unreviewed: bool,
+    include_unreviewed: bool | None,
     inpainting: Any,
 ) -> ImageTranslationReport:
     from mcp_translate_img.render.api import make_options
@@ -136,7 +136,9 @@ def _translate_and_render(
     )  # fmt: skip
     options = make_options(
         profile=render_profile or profile_for(target_language, style),
-        include_unreviewed=include_unreviewed,
+        # Padrão: prévias sinalizadas das traduções pendentes (todos os modos, 004-A §3).
+        # A exportação é que exige revisão/confirmação conforme o modo da obra.
+        include_unreviewed=True if include_unreviewed is None else include_unreviewed,
         inpainting=inpainting,
     )
     render = render_project(Path(output), options=options, config=config)
@@ -153,14 +155,15 @@ def translate_image(
     config: AppConfig | None = None,
     provider: str = "argos",
     render_profile: str | None = None,
-    include_unreviewed: bool = False,
+    include_unreviewed: bool | None = None,
     inpainting: Any = None,
 ) -> ImageTranslationReport:
     """Imagem traduzida: OCR + tradução (projeto da Fase 3) + reconstrução visual.
 
     O resultado fica em ``output/chapters/<imagem>.png`` com ``render.json``.
-    Unidades pendentes de revisão não são desenhadas (``include_unreviewed``
-    as desenha, sinalizadas). O original nunca é alterado.
+    Traduções pendentes de revisão são desenhadas como prévia sinalizada
+    (``include_unreviewed=False`` não as desenha). Origem suspeita (arte lida pelo
+    OCR) nunca é desenhada sem decisão humana. O original nunca é alterado.
     """
     job = plan_job(
         source,
@@ -190,7 +193,7 @@ def translate_batch(
     config: AppConfig | None = None,
     provider: str = "argos",
     render_profile: str | None = None,
-    include_unreviewed: bool = False,
+    include_unreviewed: bool | None = None,
     inpainting: Any = None,
 ) -> ImageTranslationReport:
     """Pasta ou ZIP: OCR + tradução + renderização de todas as páginas (com retomada)."""

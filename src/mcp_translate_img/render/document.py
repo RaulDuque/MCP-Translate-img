@@ -45,7 +45,7 @@ from mcp_translate_img.safe_output import atomic_replace_file, path_kind, sha256
 
 RENDER_SCHEMA = "mcp-translate-img/render"
 RENDER_VERSION = "1.0"
-RENDER_ENGINE_VERSION = "phase4-1"  # muda quando a lógica visual muda (invalida o cache)
+RENDER_ENGINE_VERSION = "phase4-2"  # muda quando a lógica visual muda (invalida o cache)
 
 
 @dataclass(frozen=True)
@@ -109,6 +109,45 @@ def font_identity(
     return out
 
 
+def render_key_components(
+    *,
+    image_sha256: str,
+    units: Sequence[Mapping[str, Any]],
+    analysis_digest: str | None,
+    visual_review: Mapping[str, Any] | None,
+    options: RenderOptions,
+    fonts: FontManager,
+) -> dict[str, Any]:
+    """Componentes da chave de validade, gravados no ``render.json``.
+
+    A exportação recalcula cada componente a partir do estado atual. Assim,
+    detecta renderização obsoleta: tradução, revisão visual, fontes, perfil,
+    modelo ou motor diferentes dos usados.
+    """
+    override_fonts = [
+        str(u.get("font"))
+        for u in ((visual_review or {}).get("units") or {}).values()
+        if isinstance(u, Mapping) and u.get("font")
+    ]
+    return {
+        "engine": RENDER_ENGINE_VERSION,
+        "image": image_sha256,
+        "units": _digest(list(units)),
+        "analysis": analysis_digest,
+        "visual_review": _digest(visual_review or {}),
+        "profile": {**options.profile.to_dict(), "overridden": options.profile_overridden},
+        "fonts": font_identity(options, fonts, override_fonts),
+        "inpainting": options.inpainting.describe() if options.inpainting else None,
+        "clean_method": options.clean_method,
+        "include_unreviewed": options.include_unreviewed,
+        "layers": sorted(options.layers),
+    }
+
+
+def key_from_components(comps: Mapping[str, Any]) -> str:
+    return _digest(dict(comps))
+
+
 def render_key(
     *,
     image_sha256: str,
@@ -119,24 +158,10 @@ def render_key(
     fonts: FontManager,
 ) -> str:
     """Chave de validade: muda se qualquer entrada visual relevante mudar."""
-    override_fonts = [
-        str(u.get("font"))
-        for u in ((visual_review or {}).get("units") or {}).values()
-        if isinstance(u, Mapping) and u.get("font")
-    ]
-    return _digest({
-        "engine": RENDER_ENGINE_VERSION,
-        "image": image_sha256,
-        "units": _digest(list(units)),
-        "analysis": analysis_digest,
-        "visual_review": _digest(visual_review or {}),
-        "profile": options.profile.digest(),
-        "fonts": font_identity(options, fonts, override_fonts),
-        "inpainting": options.inpainting.describe() if options.inpainting else None,
-        "clean_method": options.clean_method,
-        "include_unreviewed": options.include_unreviewed,
-        "layers": sorted(options.layers),
-    })  # fmt: skip
+    return key_from_components(render_key_components(
+        image_sha256=image_sha256, units=units, analysis_digest=analysis_digest,
+        visual_review=visual_review, options=options, fonts=fonts,
+    ))  # fmt: skip
 
 
 def components() -> dict[str, str]:
@@ -153,6 +178,22 @@ def _png(image: Image.Image) -> bytes:
     buffer = io.BytesIO()
     image.save(buffer, "PNG")
     return buffer.getvalue()
+
+
+def real_relative_path(root: Path, rel: Any) -> Path | None:
+    """``root/rel`` se ``rel`` for relativo e seguro e cada pasta intermediária for
+    pasta comum (sem link, junction ou reparse point); senão ``None``."""
+    if not isinstance(rel, str) or not rel or "\\" in rel:
+        return None
+    pure = PurePosixPath(rel)
+    if pure.is_absolute() or any(p in ("", ".", "..") for p in pure.parts) or ":" in rel:
+        return None
+    current = root
+    for part in pure.parts[:-1]:
+        current = current / part
+        if path_kind(current) != "dir":
+            return None
+    return current / pure.parts[-1]
 
 
 def write_file(root: Path, rel: str, data: bytes) -> str:
@@ -220,6 +261,7 @@ def render_document(
     output: Mapping[str, Any] | None,
     layers: Mapping[str, Any],
     problems: Sequence[str],
+    key_components: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     state = "failed" if problems else result.state
     return {
@@ -228,6 +270,7 @@ def render_document(
         "created_at": _dt.datetime.now(_dt.UTC).isoformat(timespec="seconds"),
         "components": components(),
         "render_key": key,
+        "key_components": dict(key_components) if key_components else None,
         "page": {
             "id": spec.id,
             "path": spec.path,
@@ -295,11 +338,10 @@ def verify_render(root: Path, doc: Mapping[str, Any]) -> list[str]:
         if not isinstance(rel, str):
             problems.append(f"{label}: registro inválido")
             continue
-        parts = PurePosixPath(rel).parts
-        if not parts or ".." in parts or PurePosixPath(rel).is_absolute():
+        path = real_relative_path(root, rel)
+        if path is None:  # absoluto, "..", ou pasta intermediária que é link/junction
             problems.append(f"{label}: caminho inseguro")
             continue
-        path = root.joinpath(*parts)
         if path_kind(path) != "file":
             problems.append(f"{label} ausente: {rel}")
         elif sha256_of(path) != entry.get("sha256"):

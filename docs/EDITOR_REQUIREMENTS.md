@@ -1,0 +1,73 @@
+# Editor lateral profissional — requisitos (Fase 6) e contrato atual
+
+Status: **requisito obrigatório da Fase 6**, registrado no checkpoint 004-A. A
+interface gráfica **não** foi implementada. O que existe é o contrato
+(`mcp_translate_img.editor`) que ela deve usar. O editor nunca grava os JSON
+internos diretamente.
+
+## 1. Requisitos da interface (Fase 6)
+
+| # | Requisito | Base já disponível |
+|---|---|---|
+| E1 | Imagem original e traduzida lado a lado | `chapters/` + original via `input_hint`; `preview_page` |
+| E2 | Selecionar balões/unidades sobre a imagem | `list_units` (ids, `render.json` com bbox/máscaras) |
+| E3 | Campos editáveis de OCR e tradução | `edit_source`, `edit_translation`, `clear_translation` |
+| E4 | Pré-visualização imediata | `preview_page` (em memória, nada gravado) |
+| E5 | Aprovação individual e coletiva | `approve`, `approve_page`, `approve_chapter`, `unapprove` |
+| E6 | Aprovação visual separada | `approve_visual`, `unapprove_visual` |
+| E7 | Retradução seletiva | `request_retranslation` + `refresh` |
+| E8 | Fonte, tamanho, cor, posição, quebras | `set_visual` (`lines` não muda palavras) |
+| E9 | Correção de máscaras | `set_visual` (`removal_add`, `removal_subtract`, `area`, `bubble`) |
+| E10 | Histórico, desfazer/refazer | `history`, `restore` (cada edição é uma versão) |
+| E11 | Salvamento automático | cada chamada grava de forma atômica, sob trava |
+| E12 | Navegação por página e capítulo | `list_pages` (capítulo, estados, pendências) |
+| E13 | Buscar e substituir | `search` + `edit_translation` por unidade (com revisão esperada) |
+| E14 | Filtros de pendência | `list_units(..., pending_only=True)` |
+| E15 | Atalhos de teclado | só na interface |
+| E16 | Edição manual sem tradução automática | `edit_translation` funciona com qualquer provedor ou sem nenhum; `refresh` reaproveita a máquina |
+| E17 | Troca de modo de trabalho | `workflow.set_project_mode` (automático, assistido, profissional) |
+
+Desfazer e refazer: a interface mantém a pilha local da sessão. No disco, desfazer
+é `restore(revisão anterior)`, que cria uma versão nova. Nenhuma versão é apagada.
+
+## 2. Camadas de texto (nunca se sobrescrevem)
+
+| Camada | Onde fica | Quem altera |
+|---|---|---|
+| `ocr_raw` | `analysis.json` / `translation.json` (`source_text`) | só uma nova análise da imagem |
+| `ocr_corrected` | `review.json` (`source_text`) | pessoa |
+| `machine` / `machine_styled` | `translation.json` (`raw_translation`, `styled_translation`) | tradutor local; preservada mesmo com tradução revisada |
+| `reviewed` | `review.json` (`final_translation`) | pessoa |
+| `effective` | `translation.json` (`final_translation` ou `styled_translation`) | motor, a partir das anteriores |
+| `rendered` | `render.json` (`units[].text`) | renderização |
+
+## 3. Regras do contrato
+
+- **Concorrência otimista:** toda alteração exige `expected_revision` (linguística)
+  ou `expected_version` (visual). Se o valor for diferente do atual, a operação
+  lança `EditConflictError` e não grava nada. As gravações acontecem sob a trava
+  da pasta do projeto.
+- **Invalidação:**
+  - mudar o OCR corrigido ou a tradução retira a aprovação linguística;
+  - a correção visual da unidade fica obsoleta, porque a `basis` inclui o texto;
+  - a imagem renderizada deixa de ser atual e a exportação a recusa.
+- **Aprovações independentes:**
+  - a aprovação visual não aprova o conteúdo;
+  - a aprovação linguística não autoriza máscara insegura;
+  - nenhuma aprovação desliga a verificação de pixels fora das máscaras.
+- **Origem suspeita:** uma unidade com origem suspeita (provável arte lida pelo
+  OCR) não pode ser aprovada sem corrigir o OCR ou marcar a unidade para
+  preservar o original.
+- **Aplicação:** as edições ficam pendentes (`pending_refresh`) até `refresh`, que
+  reprocessa só as páginas indicadas. A tradução automática anterior é reaproveitada
+  quando a origem efetiva, o provedor, as rotas, o idioma e o glossário são os mesmos.
+- **Prévia:** `preview_page` não grava nada e respeita a mesma checagem de pixels.
+
+## 4. O que fica para a Fase 6
+
+- A interface (Qt, web local ou outra; decisão da Fase 6), os atalhos e a pilha de
+  desfazer da sessão.
+- Busca e substituição em lote numa única operação: hoje é uma edição por unidade,
+  cada uma com sua revisão.
+- Edição de máscara com pincel: hoje só polígonos.
+- Prévia incremental por unidade: hoje a prévia é da página inteira, em memória.

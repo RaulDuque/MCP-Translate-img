@@ -28,6 +28,10 @@ def _common(parser: argparse.ArgumentParser, *, models: bool = True) -> None:
 
 def emit(data: Any, as_json: bool, text: str) -> None:
     if as_json:
+        # JSON é sempre UTF-8, mesmo redirecionado no Windows (cp1252 por padrão).
+        reconfigure = getattr(sys.stdout, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8")
         sys.stdout.write(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
     elif text:
         sys.stdout.write(text + "\n")
@@ -240,6 +244,13 @@ def build_project_parser() -> argparse.ArgumentParser:
     exp.add_argument("--exclude-review", action="store_true",
                      help="omitir páginas que ainda exigem revisão")  # fmt: skip
     exp.add_argument("--overwrite", action="store_true", help="substituir exportação existente")
+    exp.add_argument("--mode", choices=["automatic", "assisted", "professional"],
+                     help="modo de trabalho (padrão: o gravado no projeto)")  # fmt: skip
+    exp.add_argument("--allow-partial", action="store_true",
+                     help="exportar com páginas omitidas (pacote PARCIAL)")  # fmt: skip
+    exp.add_argument("--confirm-unreviewed", action="store_true",
+                     help="confirmar exportação de traduções não revisadas")  # fmt: skip
+    exp.add_argument("--chapters", action="append", metavar="PADRÃO")
     _common(exp, models=False)
     from mcp_translate_img.cli_render import add_project_actions
 
@@ -310,7 +321,7 @@ def run_project_cmd(args: argparse.Namespace, config: AppConfig) -> int:
         ]
         emit(status, args.json, "\n".join(lines))
         return 0
-    if args.action in ("render", "render-status"):
+    if args.action in ("render", "render-status", "mode"):
         from mcp_translate_img.cli_render import run_project_render
 
         return run_project_render(args, config)
@@ -418,6 +429,15 @@ def build_review_parser() -> argparse.ArgumentParser:
         sub.add_argument("project", type=Path)
         sub.add_argument("unit")
         _common(sub, models=False)
+    hist = actions.add_parser("history", help="versões anteriores das correções da unidade")
+    hist.add_argument("project", type=Path)
+    hist.add_argument("unit")
+    _common(hist, models=False)
+    rest = actions.add_parser("restore", help="voltar a uma versão anterior (cria versão nova)")
+    rest.add_argument("project", type=Path)
+    rest.add_argument("unit")
+    rest.add_argument("revision", type=int)
+    _common(rest, models=False)
     merge = actions.add_parser("merge", help="unir grupos do mesmo balão")
     merge.add_argument("project", type=Path)
     merge.add_argument("page_id")
@@ -502,7 +522,27 @@ def run_review(args: argparse.Namespace, config: AppConfig) -> int:
         emit(rows, args.json, "\n".join(lines) or "nenhuma unidade")
         return 0
 
+    if args.action in ("history", "restore"):
+        from mcp_translate_img import editor
+
+        if args.action == "history":
+            versions = editor.history(project, args.unit)
+            emit(versions, args.json, "\n".join(
+                f"v{h.get('revision')} {h.get('at') or ''} {h.get('action')}: {h.get('state')}"
+                for h in versions) or "sem histórico")  # fmt: skip
+            return 0
+        review_now = load_review(project / REVIEW_FILE)
+        result = editor.restore(project, args.unit, args.revision,
+                                expected_revision=review_now.units.get(args.unit, {})
+                                .get("revision", 0))  # fmt: skip
+        restored = (f"{args.unit}: versão {args.revision} restaurada "
+                    f"(revisão {result['revision']}; aplique com 'project resume')")  # fmt: skip
+        emit(result, args.json, restored)
+        return 0
+    import copy
+
     from mcp_translate_img.safe_output import OutputLock, require_real_dir
+    from mcp_translate_img.translation.review import stamp_unit
 
     require_real_dir(project, "projeto")
     # Leitura e gravação do review.json sob a trava: nenhuma atualização concorrente se perde.
@@ -526,6 +566,7 @@ def run_review(args: argparse.Namespace, config: AppConfig) -> int:
             message = f"página {args.page_id}: {args.action} registrado"
         else:
             unit = _find_unit(project, args.unit)
+            snapshot = copy.deepcopy(review.units.get(args.unit))
             if args.action == "clear":
                 review.units.pop(args.unit, None)
                 message = f"{args.unit}: correções removidas"
@@ -565,6 +606,16 @@ def run_review(args: argparse.Namespace, config: AppConfig) -> int:
 
                     raise TranslationInputError("--approve exige --translation")
                 message = f"{args.unit}: {args.action} registrado"
+            if args.action in ("set", "approve") and snapshot is not None:
+                # Conteúdo mudou sem nova aprovação explícita: a aprovação anterior cai.
+                cur = review.units[args.unit]
+                changed = any(
+                    cur.get(k) != snapshot.get(k)
+                    for k in ("source_text", "final_translation", "source_language")
+                )
+                if args.action == "set" and changed and not args.approve:
+                    cur.pop("approved", None)
+            stamp_unit(review, args.unit, snapshot, args.action)
         save_review(project / REVIEW_FILE, load_review_from(review))
     emit({"ok": True, "message": message}, args.json, message + " (aplique com 'project resume')")
     return 0

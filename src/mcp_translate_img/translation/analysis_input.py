@@ -43,6 +43,8 @@ class RegionRef:
     bbox: dict[str, int]
     polygon: tuple[tuple[int, int], ...] = ()
     text: str = ""
+    #: Confiança do OCR na linha (de 0 a 1), quando a análise informa.
+    confidence: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -50,6 +52,7 @@ class RegionRef:
             "bbox": dict(self.bbox),
             "polygon": [list(p) for p in self.polygon],
             "text": self.text,
+            "confidence": self.confidence,
         }
 
 
@@ -85,6 +88,8 @@ class SourceUnit:
     regions: tuple[RegionRef, ...] = ()
     #: Grupos da análise que deram origem à unidade (mais de um após união manual).
     source_group_ids: tuple[str, ...] = ()
+    #: Largura da página (px), para os sinais de confiabilidade do OCR.
+    page_width: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -220,6 +225,7 @@ def _page(entry: Any, index: int, chapter_override: dict[str, str] | None) -> Pa
             bbox=_bbox(region.get("bbox"), f"{r_where}.bbox", width, height),
             polygon=_polygon(region.get("polygon"), f"{r_where}.polygon", width, height),
             text=_str(region.get("text", ""), f"{r_where}.text").strip(),
+            confidence=_confidence(region.get("confidence"), f"{r_where}.confidence"),
         )
         region_info[rid] = (
             str(region.get("region_type") or "unknown"),
@@ -268,6 +274,7 @@ def _page(entry: Any, index: int, chapter_override: dict[str, str] | None) -> Pa
                 emotions=tuple(sorted({region_info[r][1] for r in rids})),
                 regions=tuple(region_refs[r] for r in rids),
                 source_group_ids=(gid,),
+                page_width=width,
             )
         )
     units.sort(key=lambda u: (u.reading_order, u.group_id))
@@ -287,6 +294,14 @@ def _page(entry: Any, index: int, chapter_override: dict[str, str] | None) -> Pa
         needs_review=bool(entry.get("needs_review")),
         review_reasons=tuple(str(r) for r in reasons if isinstance(r, str)),
     )
+
+
+def _confidence(value: Any, where: str) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int | float) or not 0 <= value <= 1:
+        raise _fail(where, "número entre 0 e 1 esperado")
+    return float(value)
 
 
 def parse_analysis(

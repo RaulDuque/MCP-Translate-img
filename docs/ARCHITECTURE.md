@@ -24,7 +24,9 @@
 src/mcp_translate_img/
   api.py            # plan_job, translate_analysis/project, resume_project, validate/export
   bubbles.py        # contrato BubbleDetector (Fase 3) + associação geométrica
-  cli_render.py     # render | visual | inpaint-models | project render/render-status/export
+  cli_render.py     # render | visual | inpaint-models | project render/render-status/export/mode
+  editor.py         # API do editor (004-A): camadas, revisões, histórico, aprovações, prévia
+  workflow.py       # modos de trabalho automatic/assisted/professional e situação das unidades
   cli_translate.py  # mt-models | translate | project | review | memory
   analysis.py       # analyze_image / analyze_batch -> analysis.json (esquema 1.0)
   cli.py            # translate-img [legado] | analyze | models {prepare,status}
@@ -95,6 +97,19 @@ translation.json (+ analysis.json) ──► integridade (SHA-256 da imagem)
 ```
 
 Detalhes em `docs/RENDERING.md`.
+
+### Edição e exportação (checkpoint 004-A)
+
+```text
+editor (API) ─► review.json / visual-review.json  (revisão esperada, histórico, trava)
+   └─► refresh ─► tradução da página (reaproveita a máquina) ─► translation.json
+         └─► project render ─► render.json + PNG (key_components)
+               └─► exportação: integrity.check_page (identidade + SHA-256 + atualidade)
+                     └─► modo (automatic | assisted | professional) ─► pasta/ZIP/CBZ
+                           (parcial só com --allow-partial: "-PARCIAL" + relatório)
+```
+
+O editor gráfico da Fase 6 usa só `mcp_translate_img.editor` ([EDITOR_REQUIREMENTS.md](EDITOR_REQUIREMENTS.md)).
 
 ## Fase 3: fluxo de tradução
 

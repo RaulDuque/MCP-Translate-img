@@ -311,26 +311,31 @@ def test_export_images_zip_cbz(translated: tuple[Path, Path, FakeEngine], tmp_pa
     _work, out, _engine = translated
     rp.render_project(out, options=V9)
     dest = tmp_path / "export-imgs"
-    result = rp.export_rendered_project(out, dest, fmt="images")
-    assert result["images"] == 4 and (dest / "Capítulo 001/001.png").is_file()
+    with pytest.raises(rp.ExportBlockedError, match="sem revisão humana"):
+        rp.export_rendered_project(out, dest, fmt="images")  # modo assistido (padrão)
+    assert not dest.exists(), "recusa não grava nada"
+    result = rp.export_rendered_project(out, dest, fmt="images", confirm_unreviewed=True)
+    assert result["images"] == 4 and result["mode"] == "assisted" and not result["partial"]
+    assert result["unreviewed_units"] > 0 and (dest / "Capítulo 001/001.png").is_file()
     assert (dest / "render-report.md").is_file()
     with pytest.raises(OutputSafetyError):
-        rp.export_rendered_project(out, dest, fmt="images")
+        rp.export_rendered_project(out, dest, fmt="images", confirm_unreviewed=True)
     with pytest.raises(OutputSafetyError):
         rp.export_rendered_project(out, out / "exports" / "x", fmt="images")
-    whole = rp.export_rendered_project(out, tmp_path / "obra.zip", fmt="zip")
+    whole = rp.export_rendered_project(out, tmp_path / "obra.zip", fmt="zip", mode="automatic")
     with zipfile.ZipFile(whole["files"][0]) as zf:
         names = sorted(zf.namelist())
     assert "Capítulo 002/002.png" in names and "render-report.md" in names
     assert not any(n.endswith((".json", ".sqlite")) for n in names), "sem dados internos"
-    cbz = rp.export_rendered_project(out, tmp_path / "cbz", fmt="cbz", per_chapter=True)
+    cbz = rp.export_rendered_project(out, tmp_path / "cbz", fmt="cbz", per_chapter=True,
+                                     mode="automatic")  # fmt: skip
     assert sorted(Path(f).name for f in cbz["files"]) == ["Capítulo 001.cbz", "Capítulo 002.cbz"]
     with zipfile.ZipFile(cbz["files"][0]) as zf:
-        assert zf.namelist() == ["001.png", "002.png"]
+        assert zf.namelist() == ["001.png", "002.png", "render-report.md"]
     # Imagem renderizada adulterada → exportação recusada.
     Image.new("RGB", (10, 10)).save(out / "chapters/Capítulo 001/001.png")
     with pytest.raises(Exception, match="adulterada"):
-        rp.export_rendered_project(out, tmp_path / "x.zip", fmt="zip")
+        rp.export_rendered_project(out, tmp_path / "x.zip", fmt="zip", mode="automatic")
 
 
 def test_project_cli_render_status_export(
@@ -345,9 +350,14 @@ def test_project_cli_render_status_export(
     assert json.loads(res.stdout)["states"] == {"rendered": 4}
     status = run_cli("project", "render-status", str(out), "--verify", "--json")
     assert all(r["integrity_ok"] for r in json.loads(status.stdout)["pages"])
+    blocked = run_cli("project", "export", str(out), "--format", "cbz", "--to",
+                      str(tmp_path / "obra.cbz"))  # fmt: skip
+    assert blocked.returncode != 0 and not (tmp_path / "obra.cbz").exists()
+    assert "confirm-unreviewed" in blocked.stderr
     exp = run_cli("project", "export", str(out), "--format", "cbz", "--to",
-                  str(tmp_path / "obra.cbz"))  # fmt: skip
+                  str(tmp_path / "obra.cbz"), "--confirm-unreviewed", "--json")  # fmt: skip
     assert exp.returncode == 0 and (tmp_path / "obra.cbz").is_file()
+    assert json.loads(exp.stdout)["partial"] is False
     legacy = run_cli("project", "export", str(out), "--zip", str(tmp_path / "textos.zip"))
     assert legacy.returncode == 0, "exportação textual da Fase 3 continua funcionando"
 
@@ -442,7 +452,13 @@ def test_visual_marks_locked_approved_and_lines(
     unit_doc = json.loads(doc_path.read_text("utf-8"))["units"][0]
     assert unit_doc["state"] == "rendered", unit_doc["reasons"]
     assert [ln["text"] for ln in unit_doc["layout"]["lines"]] == ["tradução:", "page 1 ok"]
-    run_cli("visual", "set", str(out), unit, "--lines", "outro texto qualquer")
+    refused = run_cli("visual", "set", str(out), unit, "--lines", "outro texto qualquer")
+    assert refused.returncode != 0 and "review set --translation" in refused.stderr
+    # Arquivo editado à mão com palavras diferentes: a renderização também recusa.
+    vr_path = out / "visual-review.json"
+    review = json.loads(vr_path.read_text(encoding="utf-8"))
+    review["pages"][unit.split("/")[0]]["units"][unit]["lines"] = "outro texto qualquer"
+    vr_path.write_text(json.dumps(review, ensure_ascii=False), encoding="utf-8")
     rp.render_project(out, options=V9)
     unit_doc = json.loads(doc_path.read_text("utf-8"))["units"][0]
     assert unit_doc["state"] == "preserved" and unit_doc["reasons"] == ["visual_lines_mismatch"]

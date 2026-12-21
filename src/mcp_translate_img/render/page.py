@@ -44,7 +44,7 @@ from mcp_translate_img.render.raster import (
     Mask,
     Pixels,
     Raster,
-    color_distance,
+    color_distance_near,
     dilate,
     empty_mask,
     mask_bbox,
@@ -67,6 +67,8 @@ class RenderOptions:
     clean_method: str = "auto"
     inpainting: InpaintingProvider | None = None
     layers: frozenset[str] = frozenset()
+    #: Perfil carregado com sobreposições do usuário (não reverificável na exportação).
+    profile_overridden: bool = False
 
 
 @dataclass
@@ -86,6 +88,10 @@ class UnitOutcome:
     composition: Mask | None = None
     #: Unidade travada (``locked``): região copiada do resultado anterior.
     locked_region: Mask | None = None
+    #: Estado LINGUÍSTICO (da tradução) e aprovação VISUAL, registrados separadamente.
+    translation_status: str | None = None
+    translation_origin: str | None = None
+    visual_approved: bool = False
 
     @property
     def needs_review(self) -> bool:
@@ -109,6 +115,10 @@ class UnitOutcome:
             "layout": self.layout.to_dict() if self.layout else None,
             "colors": self.colors,
             "visual_review_version": self.override_version,
+            "translation_status": self.translation_status,
+            "translation_origin": self.translation_origin,
+            "linguistic_approved": self.translation_status == "approved",
+            "visual_approved": self.visual_approved,
         }
 
 
@@ -311,6 +321,19 @@ def render_page(
             authorized |= o.masks.removal
             if o.composition is not None:
                 authorized |= o.composition
+    for o in outcomes:
+        raw_unit = by_id.get(o.unit_id) or {}
+        o.translation_status = raw_unit.get("status")
+        o.translation_origin = raw_unit.get("origin")
+        ov_unit = overrides.units.get(o.unit_id) if overrides is not None else None
+        o.visual_approved = (
+            ov_unit is not None
+            and ov_unit.mark == "approved"
+            and overrides is not None
+            and overrides.image_matches
+            and o.text is not None
+            and ov_unit.basis == unit_basis(raw_unit, unit_text(raw_unit) or "")
+        )
     final = composite(work, text_layer, raster)
     check = check_page(raster, final, authorized)
     summary_states = {o.state for o in outcomes}
@@ -465,10 +488,20 @@ def _render_unit(
         if ov.mark == "pending":
             outcome.reasons.append("visual_review_pending")
             return outcome
+    # Aprovação VISUAL (marca ``approved``) não aprova o conteúdo: a pendência
+    # linguística vem só da tradução (``review.json`` → ``translation.json``).
     approved = ov is not None and ov.mark == "approved"
-    pending = not approved and (bool(raw.get("needs_review")) or raw.get("status") not in (
+    human = raw.get("status") in ("reviewed", "approved") or raw.get("origin") == "manual"
+    if raw.get("source_suspect") and not human:
+        # Provável arte lida pelo OCR: desenhar a tradução cobriria a arte com ruído.
+        outcome.reasons.append("ocr_suspect")
+        return outcome
+    if not human and text.strip().casefold() == str(raw.get("source_text", "")).strip().casefold():
+        outcome.reasons.append("identical_to_source")
+        return outcome
+    pending = bool(raw.get("needs_review")) or raw.get("status") not in (
         "translated", "reviewed", "approved",
-    ))  # fmt: skip
+    )  # fmt: skip
     if pending and not options.include_unreviewed:
         outcome.reasons.append("translation_pending_review")
         return outcome
@@ -540,7 +573,8 @@ def _render_unit(
     method = ov.clean_method if ov and ov.clean_method else options.clean_method
     exclude = None
     if bubble.flat and bubble.background is not None:
-        far = color_distance(rgb, np.array(bubble.background[:3], dtype=np.float64)) > 45
+        bg_color = np.array(bubble.background[:3], dtype=np.float64)
+        far = color_distance_near(rgb, bg_color, masks.authorized, 8) > 45  # contexto: até 6 px
         exclude = far & bubble.interior & ~masks.removal
     cleaned = clean_unit(
         work, masks.authorized, masks.removal, method=method,

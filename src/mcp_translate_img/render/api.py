@@ -40,9 +40,10 @@ from mcp_translate_img.render.constants import LAYER_NAMES
 from mcp_translate_img.render.document import (
     PageSpec,
     build_outputs,
+    key_from_components,
     read_render,
     render_document,
-    render_key,
+    render_key_components,
     translation_pages,
     verify_render,
     write_file,
@@ -194,6 +195,7 @@ def make_options(
         clean_method=clean_method,
         inpainting=inpainting,
         layers=frozenset(layers),
+        profile_overridden=profile_overrides is not None,
     )
 
 
@@ -229,6 +231,7 @@ def render_one(
     key: str,
     doc_rel: str | None = None,
     keep_previous_on_failure: bool = False,
+    key_components: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Renderiza e grava uma página: PNG + camadas + ``render.json`` (por último).
 
@@ -260,7 +263,7 @@ def render_one(
             layers[name] = {"file": rel, "sha256": write_file(root, rel, data), "bytes": len(data)}
     doc = render_document(
         spec=spec, raster=raster, result=result, key=key, options=options, inputs=inputs,
-        output=output, layers=layers, problems=problems,
+        output=output, layers=layers, problems=problems, key_components=key_components,
     )  # fmt: skip
     if not (failed and keep_previous_on_failure):
         payload = (json.dumps(doc, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
@@ -363,12 +366,15 @@ def _render_safely(
         if regions is not None and page_regions is None:
             raise InputValidationError(f"{spec.path}: página ausente do analysis.json")
         page_review = (review.get("pages") or {}).get(spec.id)
-        key = render_key(image_sha256=raster.sha256, units=spec.units, analysis_digest=None,
-                         visual_review=page_review, options=options, fonts=fonts)  # fmt: skip
+        comps = render_key_components(
+            image_sha256=raster.sha256, units=spec.units, analysis_digest=None,
+            visual_review=page_review, options=options, fonts=fonts,
+        )  # fmt: skip
         inputs = {"translation_sha256": translation_sha}
         doc = render_one(
             root=root, spec=spec, raster=raster, out_name=out_name, options=options,
-            fonts=fonts, review=review, regions=page_regions, inputs=inputs, key=key,
+            fonts=fonts, review=review, regions=page_regions, inputs=inputs,
+            key=key_from_components(comps), key_components=comps,
         )  # fmt: skip
         return {"page": spec.path, "id": spec.id, "state": doc["state"],
                 "output": (doc.get("output") or {}).get("file"), "summary": doc["summary"],

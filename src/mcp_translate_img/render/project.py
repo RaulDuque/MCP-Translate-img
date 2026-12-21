@@ -43,18 +43,19 @@ from mcp_translate_img.config import AppConfig
 from mcp_translate_img.errors import (
     InputValidationError,
     OutputSafetyError,
-    TranslationInputError,
 )
 from mcp_translate_img.ingestion.ingest import ingest, natural_key
 from mcp_translate_img.ingestion.paths import validate_relative_name
 from mcp_translate_img.render.api import output_names, render_one
 from mcp_translate_img.render.document import (
+    key_from_components,
     read_render,
-    render_key,
+    render_key_components,
     translation_pages,
     verify_render,
 )
 from mcp_translate_img.render.fonts import FontManager
+from mcp_translate_img.render.integrity import PageCheck, check_page
 from mcp_translate_img.render.page import RenderOptions
 from mcp_translate_img.render.raster import load_raster
 from mcp_translate_img.render.review import VISUAL_REVIEW_FILE, load_visual_review
@@ -67,6 +68,8 @@ from mcp_translate_img.safe_output import (
     sha256_of,
 )
 from mcp_translate_img.translation import project as pj
+from mcp_translate_img.translation.review import REVIEW_FILE, load_review
+from mcp_translate_img.workflow import page_standing, project_mode, validate_mode
 
 logger = logging.getLogger(__name__)
 
@@ -310,9 +313,11 @@ def _render_entry(
         record.update(state="blocked", errors=["análise ausente ou adulterada"])
         return "blocked"
     page_review = (review.get("pages") or {}).get(pid)
-    key = render_key(image_sha256=item.sha256, units=spec.units,
-                     analysis_digest=entry.get("analysis_sha256"), visual_review=page_review,
-                     options=options, fonts=fonts)  # fmt: skip
+    comps = render_key_components(
+        image_sha256=item.sha256, units=spec.units, analysis_digest=entry.get("analysis_sha256"),
+        visual_review=page_review, options=options, fonts=fonts,
+    )  # fmt: skip
+    key = key_from_components(comps)
     forced = any(fnmatch.fnmatchcase(item.name, p) for p in force)
     if not forced and _previous_ok(project, entry, key):
         return "reused"
@@ -324,6 +329,7 @@ def _render_entry(
         root=project, spec=spec, raster=raster, out_name=f"{CHAPTERS_DIR}/{out_png}",
         options=options, fonts=fonts, review=review, regions=regions, inputs=inputs, key=key,
         doc_rel=doc_rel, keep_previous_on_failure=_previous_valid_output(project, record),
+        key_components=comps,
     )  # fmt: skip
     if doc["state"] == "failed" and _previous_valid_output(project, record):
         record["errors"] = list(doc["alerts"]) or ["falha de validação"]
@@ -352,56 +358,135 @@ def _previous_valid_output(project: Path, record: Mapping[str, Any]) -> bool:
 
 
 def render_status(project: Path, *, verify: bool = False) -> dict[str, Any]:
+    """Estado por página. Com ``verify``, também integridade e atualidade (§4)."""
     manifest = pj.load_manifest(project)
     if manifest is None:
         raise InputValidationError(f"{project} não contém um projeto (project.json)")
+    checks = _page_checks(project, manifest, load_bytes=False) if verify else {}
     rows = []
-    for entry in sorted(manifest["pages"].values(), key=lambda e: natural_key(str(e["path"]))):
+    for pid, entry in sorted(manifest["pages"].items(),
+                             key=lambda kv: natural_key(str(kv[1]["path"]))):  # fmt: skip
         record = entry.get("render") or {}
         row = {"page": entry["path"], "chapter": entry.get("chapter"),
                "translation_state": entry.get("state"), "render_state": record.get("state"),
                "output": record.get("output"), "units": record.get("units")}  # fmt: skip
         if verify and record.get("render_file"):
-            row["integrity_ok"] = _previous_valid_output(project, record)
+            check = checks[pid]
+            row["integrity_ok"] = check.current or check.stale
+            row["current"] = check.current
+            row["stale"] = check.stale
+            row["problems"] = check.reasons
         rows.append(row)
-    return {"summary": manifest.get("render_summary"), "pages": rows}
+    return {
+        "summary": manifest.get("render_summary"),
+        "work_mode": project_mode(manifest),
+        "pages": rows,
+    }
 
 
 # ------------------------------------------------------------- exportação
 
 
-def _export_items(
-    project: Path, manifest: Mapping[str, Any], include_review: bool
-) -> list[tuple[str, Path, str]]:
-    """``(nome no pacote, arquivo, capítulo)`` só de imagens íntegras e verificadas."""
-    out = []
-    for entry in sorted(manifest["pages"].values(), key=lambda e: natural_key(str(e["path"]))):
-        record = entry.get("render") or {}
-        if entry.get("state") == "missing" or not record.get("output"):
+class ExportBlockedError(InputValidationError):
+    """Exportação recusada (nada foi gravado): incompleta, obsoleta ou sem aprovação."""
+
+
+@dataclass
+class ExportPlan:
+    mode: str
+    items: list[tuple[str, bytes, str]]  # (nome no pacote, bytes verificados, capítulo)
+    omitted: list[dict[str, str]]
+    unreviewed_units: int
+    units: int
+    chapters_incomplete: set[str]
+
+    @property
+    def partial(self) -> bool:
+        return bool(self.omitted)
+
+
+def _page_checks(
+    project: Path, manifest: Mapping[str, Any], *, load_bytes: bool
+) -> dict[str, PageCheck]:
+    review = load_review(project / REVIEW_FILE)
+    visual = load_visual_review(project / VISUAL_REVIEW_FILE)
+    fonts = FontManager()
+    entries: dict[str, Any] = manifest["pages"]
+    names = output_names([str(e.get("path")) for e in entries.values()
+                          if pj.safe_page_path(e.get("path"))])  # fmt: skip
+    out = {}
+    for pid, entry in entries.items():
+        path = str(entry.get("path"))
+        if path not in names:
+            out[pid] = PageCheck(path, pid, str(entry.get("chapter", ".")),
+                                 reasons=["caminho de página inválido no manifesto"])  # fmt: skip
             continue
-        if record.get("state") not in ("rendered", "preserved", "review"):
-            continue
-        if record.get("state") == "review" and not include_review:
-            continue
-        if not _previous_valid_output(project, record):
-            raise TranslationInputError(
-                f"{entry['path']}: imagem renderizada ausente ou adulterada; renderize de novo"
-            )
-        rel = str(record["output"])
-        inner = PurePosixPath(rel).relative_to(CHAPTERS_DIR).as_posix()
-        validate_relative_name(inner)
-        out.append((inner, project.joinpath(*PurePosixPath(rel).parts),
-                    str(entry.get("chapter", "."))))  # fmt: skip
+        out[pid] = check_page(
+            project, pid, entry, expected_output=f"{CHAPTERS_DIR}/{names[path]}",
+            review=review, visual_review=visual, fonts=fonts, load_bytes=load_bytes,
+        )  # fmt: skip
     return out
 
 
-def _report_text(manifest: Mapping[str, Any], items: Sequence[tuple[str, Path, str]]) -> str:
-    lines = [f"# Renderização — {(manifest.get('work') or {}).get('id', 'obra')}", ""]
-    for entry in sorted(manifest["pages"].values(), key=lambda e: natural_key(str(e["path"]))):
-        record = entry.get("render") or {}
-        lines.append(f"- {entry['path']}: {record.get('state', 'não renderizada')} "
-                     f"{record.get('units') or ''}")  # fmt: skip
-    lines += ["", f"Imagens exportadas: {len(items)}"]
+def plan_export(
+    project: Path,
+    manifest: Mapping[str, Any],
+    *,
+    mode: str,
+    include_review: bool = True,
+    chapters: Sequence[str] = (),
+) -> ExportPlan:
+    """Decide o que entra na exportação; nada é gravado."""
+    checks = _page_checks(project, manifest, load_bytes=True)
+    plan = ExportPlan(mode, [], [], 0, 0, set())
+    for pid, entry in sorted(manifest["pages"].items(),
+                             key=lambda kv: natural_key(str(kv[1]["path"]))):  # fmt: skip
+        check = checks[pid]
+        if chapters and not any(fnmatch.fnmatchcase(check.chapter, c) for c in chapters):
+            continue
+        reason: str | None = None
+        if entry.get("state") == "missing":
+            continue  # página que saiu da obra: não faz parte do capítulo atual
+        if not check.current or check.data is None or check.output is None:
+            prefix = "obsoleta: " if check.stale else ""
+            reason = prefix + ("; ".join(check.reasons) or "sem imagem atual")
+        elif check.state == "review" and not include_review:
+            reason = "em revisão (excluída por opção)"
+        standing = page_standing(check.units)
+        if reason is None and mode == "professional" and not standing.finalized:
+            reason = (f"não finalizada: {standing.missing_linguistic} unidade(s) sem aprovação "
+                      f"linguística, {standing.missing_visual} sem aprovação visual")  # fmt: skip
+        if reason is not None:
+            plan.omitted.append({"page": check.page, "chapter": check.chapter, "reason": reason})
+            plan.chapters_incomplete.add(check.chapter)
+            continue
+        assert check.data is not None and check.output is not None
+        inner = PurePosixPath(check.output).relative_to(CHAPTERS_DIR).as_posix()
+        validate_relative_name(inner)
+        plan.items.append((inner, check.data, check.chapter))
+        plan.unreviewed_units += standing.unreviewed_drawn
+        plan.units += standing.units
+    return plan
+
+
+def _report_text(manifest: Mapping[str, Any], plan: ExportPlan) -> str:
+    work = (manifest.get("work") or {}).get("id", "obra")
+    status = "PARCIAL" if plan.partial else "COMPLETA"
+    lines = [
+        f"# Exportação {status} — {work}",
+        "",
+        f"- modo de trabalho: {plan.mode}",
+        f"- imagens exportadas: {len(plan.items)}",
+        f"- páginas omitidas: {len(plan.omitted)}",
+        f"- unidades desenhadas sem revisão humana: {plan.unreviewed_units}",
+    ]
+    if plan.unreviewed_units:
+        lines += ["", "ATENÇÃO: há traduções automáticas que não passaram por revisão humana."]
+    if plan.omitted:
+        lines += ["", "## Páginas omitidas", ""]
+        lines += [f"- {o['page']}: {o['reason']}" for o in plan.omitted]
+    lines += ["", "## Imagens exportadas", ""]
+    lines += [f"- {inner}" for inner, _data, _chapter in plan.items]
     return "\n".join(lines) + "\n"
 
 
@@ -413,11 +498,23 @@ def export_rendered_project(
     per_chapter: bool = False,
     include_review: bool = True,
     overwrite: bool = False,
+    mode: str | None = None,
+    allow_partial: bool = False,
+    confirm_unreviewed: bool = False,
+    chapters: Sequence[str] = (),
 ) -> dict[str, Any]:
-    """Exporta as imagens traduzidas (pasta, ZIP ou CBZ) num destino **novo**.
+    """Exporta as imagens traduzidas **atuais** (pasta, ZIP ou CBZ) num destino novo.
 
     Nunca inclui originais, ``project.json`` com caminhos, SQLite, revisões,
-    configurações locais nem modelos: só PNGs verificados e um relatório.
+    configurações locais nem modelos: só PNGs verificados e um relatório
+    (``render-report.md``, presente em todos os formatos).
+
+    Recusa (``ExportBlockedError``, nada gravado):
+    - exportação incompleta (página obsoleta, adulterada, ausente, com falha ou,
+      no modo profissional, não finalizada), salvo ``allow_partial``. Nesse caso,
+      os nomes dos pacotes incompletos levam ``-PARCIAL`` e o relatório lista as
+      páginas omitidas e os motivos;
+    - no modo assistido, traduções sem revisão humana sem ``confirm_unreviewed``.
     """
     if fmt not in EXPORT_FORMATS:
         raise InputValidationError(f"formato desconhecido: {fmt} (use {', '.join(EXPORT_FORMATS)})")
@@ -432,11 +529,33 @@ def export_rendered_project(
         manifest = pj.load_manifest(project)
         if manifest is None:
             raise InputValidationError(f"{project} não contém um projeto")
-        items = _export_items(project, manifest, include_review)
-        report = _report_text(manifest, items)
+        mode = validate_mode(mode) if mode else project_mode(manifest)
+        plan = plan_export(project, manifest, mode=mode, include_review=include_review,
+                           chapters=chapters)  # fmt: skip
+        if plan.partial and not allow_partial:
+            listed = "; ".join(f"{o['page']} ({o['reason']})" for o in plan.omitted[:10])
+            raise ExportBlockedError(
+                f"exportação incompleta: {len(plan.omitted)} página(s) omitida(s): {listed}. "
+                "Renderize de novo, aprove (modo profissional) ou use --allow-partial; "
+                "nada foi gravado"
+            )
+        if mode == "assisted" and plan.unreviewed_units and not confirm_unreviewed:
+            raise ExportBlockedError(
+                f"modo assistido: {plan.unreviewed_units} unidade(s) desenhada(s) sem revisão "
+                "humana. Revise/aprove ou confirme com --confirm-unreviewed; nada foi gravado"
+            )
+        if not plan.items:
+            raise ExportBlockedError("nenhuma imagem atual para exportar; nada foi gravado")
+        report = _report_text(manifest, plan)
         if fmt == "images":
-            return _export_folder(destination, items, report, overwrite)
-        return _export_archives(destination, items, report, fmt, per_chapter, overwrite)
+            result = _export_folder(destination, plan, report, overwrite)
+        else:
+            result = _export_archives(destination, plan, report, fmt, per_chapter, overwrite)
+        result.update(
+            mode=mode, partial=plan.partial, omitted=plan.omitted,
+            unreviewed_units=plan.unreviewed_units, units=plan.units,
+        )  # fmt: skip
+        return result
 
 
 def _inside(child: Path, parent: Path) -> bool:
@@ -447,8 +566,11 @@ def _inside(child: Path, parent: Path) -> bool:
     return True
 
 
+REPORT_NAME = "render-report.md"
+
+
 def _export_folder(
-    destination: Path, items: Sequence[tuple[str, Path, str]], report: str, overwrite: bool
+    destination: Path, plan: ExportPlan, report: str, overwrite: bool
 ) -> dict[str, Any]:
     from mcp_translate_img.render.document import write_file
 
@@ -457,14 +579,14 @@ def _export_folder(
     require_real_dir(destination, "destino")
     if not overwrite and any(destination.iterdir()):
         raise OutputSafetyError(f"{destination} não está vazia")
-    for inner, path, _chapter in items:
-        write_file(destination, inner, path.read_bytes())
-    write_file(destination, "render-report.md", report.encode("utf-8"))
-    return {"format": "images", "destination": str(destination), "images": len(items)}
+    for inner, data, _chapter in plan.items:
+        write_file(destination, inner, data)
+    write_file(destination, REPORT_NAME, report.encode("utf-8"))
+    return {"format": "images", "destination": str(destination), "images": len(plan.items)}
 
 
-def _write_zip(target: Path, members: Sequence[tuple[str, Path | bytes]], overwrite: bool) -> None:
-    """ZIP sem compressão (PNG já é comprimido), lido um membro por vez."""
+def _write_zip(target: Path, members: Sequence[tuple[str, bytes]], overwrite: bool) -> None:
+    """ZIP sem compressão (PNG já é comprimido), gravado num temporário e trocado."""
     if path_kind(target) not in ("missing", "file") or (
         path_kind(target) == "file" and not overwrite
     ):
@@ -474,11 +596,10 @@ def _write_zip(target: Path, members: Sequence[tuple[str, Path | bytes]], overwr
     tmp = Path(tmp_name)
     try:
         with os.fdopen(fd, "wb") as handle:
-            # Grava direto no arquivo temporário (sem montar o pacote inteiro na memória).
             with zipfile.ZipFile(handle, "w", zipfile.ZIP_STORED) as zf:
-                for name, source in members:
+                for name, data in members:
                     validate_relative_name(name)
-                    zf.writestr(name, source if isinstance(source, bytes) else source.read_bytes())
+                    zf.writestr(name, data)
             handle.flush()
             os.fsync(handle.fileno())
         tmp.replace(target)
@@ -489,7 +610,7 @@ def _write_zip(target: Path, members: Sequence[tuple[str, Path | bytes]], overwr
 
 def _export_archives(
     destination: Path,
-    items: Sequence[tuple[str, Path, str]],
+    plan: ExportPlan,
     report: str,
     fmt: str,
     per_chapter: bool,
@@ -497,31 +618,31 @@ def _export_archives(
 ) -> dict[str, Any]:
     suffix = ".cbz" if fmt == "cbz" else ".zip"
     written: list[str] = []
+    report_member = (REPORT_NAME, report.encode("utf-8"))
     if not per_chapter:
-        target = (
-            destination if destination.suffix.lower() == suffix else destination.with_suffix(suffix)
-        )
-        members: list[tuple[str, Path | bytes]] = [(inner, path) for inner, path, _ in items]
-        if fmt == "zip":
-            members.append(("render-report.md", report.encode("utf-8")))
-        _write_zip(target, members, overwrite)
+        stem = destination.stem if destination.suffix.lower() == suffix else destination.name
+        if plan.partial and not stem.endswith("-PARCIAL"):
+            stem += "-PARCIAL"
+        target = destination.with_name(stem + suffix)
+        members = [(inner, data) for inner, data, _ in plan.items]
+        _write_zip(target, [*members, report_member], overwrite)
         written.append(str(target))
     else:
         if path_kind(destination) == "missing":
             destination.mkdir(parents=True)
         require_real_dir(destination, "destino")
-        groups: dict[str, list[tuple[str, Path]]] = {}
-        for inner, path, chapter in items:
-            groups.setdefault(chapter, []).append((inner, path))
+        groups: dict[str, list[tuple[str, bytes]]] = {}
+        for inner, data, chapter in plan.items:
+            groups.setdefault(chapter, []).append((inner, data))
         for chapter, files in sorted(groups.items(), key=lambda kv: natural_key(kv[0])):
             label = "obra" if chapter == "." else chapter.replace("/", "_")
+            if chapter in plan.chapters_incomplete:
+                label += "-PARCIAL"  # capítulo incompleto nunca parece completo
             validate_relative_name(label + suffix)
             prefix = "" if chapter == "." else chapter + "/"
-            data: list[tuple[str, Path | bytes]] = [
-                (name.removeprefix(prefix), file) for name, file in files
-            ]
+            data_members = [(name.removeprefix(prefix), data) for name, data in files]
             target = destination / (label + suffix)
-            _write_zip(target, data, overwrite)
+            _write_zip(target, [*data_members, report_member], overwrite)
             written.append(str(target))
     digests = {Path(w).name: sha256_of(Path(w)) for w in written}
-    return {"format": fmt, "files": written, "images": len(items), "sha256": digests}
+    return {"format": fmt, "files": written, "images": len(plan.items), "sha256": digests}

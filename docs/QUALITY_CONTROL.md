@@ -28,6 +28,8 @@ As verificações automáticas **não** substituem a revisão humana: a página 
 
 | Motivo | Significado |
 |---|---|
+| `ocr_suspect` | a origem parece arte/SFX lida pelo OCR (`source_suspect`); não desenhada sem correção humana (L39) |
+| `identical_to_source` | a "tradução" é igual ao original (ex.: números, nomes); não desenhada sem decisão humana |
 | `no_bubble_found` | texto fora de balão (desenhado com contorno; conferir) |
 | `translation_not_reviewed` | tradução pendente desenhada com `--include-unreviewed` |
 | `translation_pending_review` | tradução pendente; não desenhada |

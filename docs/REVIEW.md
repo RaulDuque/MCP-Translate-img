@@ -16,8 +16,32 @@ translate-img review clear saida p1a2b3c4d5e6/g001          # remove as correç�
 translate-img review merge saida p1a2b3c4d5e6 g001 g002     # une grupos do mesmo balão
 translate-img review split saida p1a2b3c4d5e6 g003 --part r005 --part r006
 translate-img review order saida p1a2b3c4d5e6 g002 g001     # nova ordem de leitura
+translate-img review history saida p1a2b3c4d5e6/g001        # versões anteriores
+translate-img review restore saida p1a2b3c4d5e6/g001 2      # volta à versão 2 (cria versão nova)
 translate-img project resume saida
 ```
+
+## API do editor (checkpoint 004-A)
+
+O futuro editor gráfico (Fase 6) e qualquer integração usam `mcp_translate_img.editor`,
+nunca o JSON diretamente. Requisitos e contrato: [EDITOR_REQUIREMENTS.md](EDITOR_REQUIREMENTS.md).
+
+```python
+from mcp_translate_img import editor
+unit = editor.get_unit(projeto, "p1a2b3c4d5e6/g001")      # camadas + revisão + histórico
+editor.edit_translation(projeto, unit["id"], "cadê o jack?",
+                        expected_revision=unit["revision"])  # conflito → EditConflictError
+editor.refresh(projeto, ["p1a2b3c4d5e6"])                  # aplica (reaproveita a máquina)
+```
+
+- **Versões:** cada unidade do `review.json` tem `revision`, `updated_at` e `history` (até
+  100 versões anteriores). Toda alteração da CLI ou da API cria uma versão; `restore` também.
+  Esses metadados **não** invalidam a tradução: só o conteúdo entra na `review_digest`.
+- **Aprovação cai com o conteúdo:** mudar o OCR corrigido ou a tradução retira a aprovação
+  (salvo aprovação explícita na mesma operação). Com o OCR corrigido, a tradução revisada é
+  mantida e volta para revisão.
+- **Tradução automática preservada:** a unidade revisada guarda `raw_translation`/`styled_translation`
+  anteriores; editar não exige o tradutor (a automática é reaproveitada quando a origem não mudou).
 
 ## Garantias
 
@@ -28,6 +52,7 @@ translate-img project resume saida
 - **Validação na CLI:** `merge`, `split` e `order` são recusados (nada é gravado) se citarem grupos ou regiões inexistentes, repetirem grupos ou regiões, tiverem partes vazias ou uma divisão que não cubra todas as regiões do grupo.
 - **Correção inválida ou obsoleta:** nunca é ignorada em silêncio. A CLI grava em `basis` a impressão digital (regiões, retângulos, texto OCR) dos grupos citados. Se uma reanálise mudar o grupo, ou se a correção for inválida (por exemplo, editada à mão), ela **não é aplicada nem apagada**: aparece em `structure_issues` da página e no `review-report.md`, as unidades afetadas ficam em revisão e a página fica `needs_review`.
 - **Geometria inválida:** unidade com retângulo fora da página, vazio ou incoerente com suas regiões recebe `geometry_valid: false` e nunca fica `render_ready`.
+- **Concorrência otimista (API):** as funções do editor exigem `expected_revision`; se outra edição chegou antes, nada é gravado (`EditConflictError`).
 - **Concorrência:** a CLI lê e grava o `review.json` sob a trava do projeto e espera até 30 s se outra execução estiver em andamento. Processos simultâneos de revisão não perdem atualizações (teste com 4 processos).
 
 ## Formato de `review.json`
