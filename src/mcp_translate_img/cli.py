@@ -1,10 +1,17 @@
 """CLI ``translate-img``.
 
+Formas de uso:
+  translate-img INPUT --to LANG --output DIR [...]   (tradução; Fase 3, ainda indisponível)
+  translate-img analyze INPUT --output DIR [...]     (OCR + idioma → analysis.json)
+  translate-img models {prepare,status}              (modelos OCR, fora do repositório)
+
 Códigos de saída:
-  0  sucesso (``--dry-run``, ``--list-styles``, ``--show-config``, ``--version``)
+  0  sucesso
   1  erro inesperado
   2  uso incorreto ou entrada/configuração inválida
   3  etapa do pipeline ainda não implementada (nenhum arquivo é gerado)
+  4  análise concluída com falhas em parte das imagens (JSON gravado com ``errors``)
+  5  OCR indisponível: extra ``[ocr]`` não instalado ou modelos não preparados
 """
 
 from __future__ import annotations
@@ -14,13 +21,18 @@ import json
 import logging
 import sys
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, TextIO
 
 from mcp_translate_img import __version__
 from mcp_translate_img.api import plan_job
 from mcp_translate_img.config import AppConfig, list_styles, load_style_file
-from mcp_translate_img.errors import NotImplementedStageError, TranslateImgError
+from mcp_translate_img.errors import (
+    InputValidationError,
+    NotImplementedStageError,
+    TranslateImgError,
+)
 from mcp_translate_img.models import InputKind
 
 logger = logging.getLogger("mcp_translate_img")
@@ -29,23 +41,33 @@ EXIT_OK = 0
 EXIT_UNEXPECTED = 1
 EXIT_USAGE = 2
 EXIT_NOT_IMPLEMENTED = 3
+EXIT_PARTIAL = 4
+EXIT_OCR_UNAVAILABLE = 5
+SUBCOMMANDS = ("analyze", "models")
 
 _DESCRIPTION = """\
 Traduz imagens de mangás, manhwas e HQs preservando a arte.
 
-ESTADO (v{version}): fundação. A validação de entrada/saída, os perfis de estilo
-e o modo --dry-run funcionam. OCR, tradução e renderização AINDA NÃO estão
-implementados: sem --dry-run, o comando valida tudo e termina com código 3
-sem gerar nenhum arquivo.
+ESTADO (v{version}): análise funcional. O subcomando "analyze" faz OCR local,
+detecção de idioma e agrupamento heurístico, e grava analysis.json. Tradução
+e renderização AINDA NÃO estão implementadas: sem --dry-run, a forma
+"translate-img INPUT --to ..." valida tudo e termina com código 3, sem gerar
+nenhum arquivo.
+
+Subcomandos: analyze (veja "translate-img analyze --help"), models.
 """
 
 _EPILOG = """\
 exemplos:
+  translate-img models prepare
+  translate-img analyze pagina.png --output saida/analise --diagnostics
+  translate-img analyze capitulo.zip --output saida/cap --from en --reading-order rtl
   translate-img pagina.png --to pt-BR --output saida --style pt-BR-v9 --dry-run
   translate-img capitulo.zip --to en --output saida --dry-run --json
   translate-img --list-styles
 
-códigos de saída: 0 ok, 1 erro inesperado, 2 entrada inválida, 3 etapa não implementada.
+códigos de saída: 0 ok, 1 erro inesperado, 2 entrada inválida, 3 etapa não implementada,
+4 lote com falhas parciais, 5 OCR indisponível (instale [ocr] / prepare os modelos).
 variáveis de ambiente: veja .env.example (prefixo MCP_TRANSLATE_IMG_).
 """
 
@@ -130,6 +152,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         if reconfigure is not None:
             reconfigure(errors="backslashreplace")
 
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] in SUBCOMMANDS:
+        return _main_subcommand(argv)
+
     parser = build_parser()
     args = parser.parse_args(argv)
 
@@ -189,8 +215,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             _emit({"dry_run": True, "job": job.to_dict()}, args.json, text, sys.stdout)
             return EXIT_OK
-        stage = "detecção/OCR" if job.input_kind is InputKind.IMAGE else "ingestão em lote/OCR"
-        raise NotImplementedStageError(stage, planned_phase=2)
+        raise NotImplementedStageError("tradução", planned_phase=3)
     except TranslateImgError as exc:
         logger.error("%s", exc)
         return exc.exit_code
@@ -200,6 +225,226 @@ def main(argv: Sequence[str] | None = None) -> int:
     except Exception:
         logger.exception("erro inesperado")
         return EXIT_UNEXPECTED
+
+
+# --------------------------------------------------------------------------- subcomandos
+
+
+def build_analyze_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="translate-img analyze",
+        description=(
+            "Analisa imagem, pasta ou ZIP: OCR local (RapidOCR/ONNX Runtime, CPU), "
+            "idioma e agrupamento heurístico de linhas. Grava OUTPUT/analysis.json "
+            "e, com --diagnostics, cópias anotadas em OUTPUT/diagnostics/. "
+            "Não traduz e não altera os originais."
+        ),
+        epilog=(
+            'requer: pip install -e ".[ocr]" e translate-img models prepare.\n'
+            "códigos de saída: 0 ok, 2 entrada inválida, 4 falhas parciais, 5 OCR indisponível."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("input", type=Path, help="imagem (PNG/JPEG/WEBP), pasta ou ZIP")
+    parser.add_argument("-o", "--output", type=Path, required=True, metavar="DIR")
+    parser.add_argument(
+        "--from",
+        dest="source_language",
+        metavar="LANG",
+        help="idioma de origem conhecido (desativa a detecção automática)",
+    )
+    parser.add_argument(
+        "--reading-order",
+        choices=["ltr", "rtl"],
+        help="ordem dos blocos: ltr (ocidental) ou rtl (mangá). Padrão: configuração (ltr)",
+    )
+    parser.add_argument(
+        "--profile",
+        default=None,
+        metavar="NAME",
+        help="perfil de modelos OCR: multi (padrão) ou korean",
+    )
+    parser.add_argument(
+        "--diagnostics", action="store_true", help="gerar cópias com caixas numeradas"
+    )
+    parser.add_argument(
+        "--overwrite", action="store_true", help="substituir analysis.json existente"
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="só validar entrada e saída: não grava nada e não carrega modelos",
+    )
+    parser.add_argument("--models-dir", type=Path, metavar="DIR", help="pasta dos modelos")
+    parser.add_argument("--json", action="store_true", help="resumo em JSON no stdout")
+    parser.add_argument(
+        "--log-level", choices=["DEBUG", "INFO", "WARNING", "ERROR"], type=str.upper
+    )
+    return parser
+
+
+def build_models_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="translate-img models",
+        description=(
+            "Gerencia os modelos OCR (fora do repositório). 'prepare' copia os modelos "
+            "embutidos no pacote rapidocr ou os baixa da URL oficial, sempre conferindo o "
+            "SHA-256. Nenhum download acontece fora deste comando."
+        ),
+    )
+    actions = parser.add_subparsers(dest="action", required=True)
+    prep = actions.add_parser("prepare", help="preparar modelos de um ou mais perfis")
+    prep.add_argument(
+        "--profile",
+        action="append",
+        metavar="NAME",
+        help="perfil: multi (padrão), korean ou all; pode repetir",
+    )
+    prep.add_argument(
+        "--offline", action="store_true", help="nunca baixar; só copiar do pacote rapidocr"
+    )
+    prep.add_argument("--models-dir", type=Path, metavar="DIR")
+    prep.add_argument("--json", action="store_true")
+    status = actions.add_parser("status", help="mostrar perfis e integridade dos arquivos")
+    status.add_argument("--models-dir", type=Path, metavar="DIR")
+    status.add_argument("--json", action="store_true")
+    for sub_parser in (prep, status):
+        sub_parser.add_argument(
+            "--log-level", choices=["DEBUG", "INFO", "WARNING", "ERROR"], type=str.upper
+        )
+    return parser
+
+
+def _main_subcommand(argv: list[str]) -> int:
+    command, rest = argv[0], argv[1:]
+    parser = build_analyze_parser() if command == "analyze" else build_models_parser()
+    args = parser.parse_args(rest)
+    try:
+        config = AppConfig.from_env()
+    except TranslateImgError as exc:
+        _configure_logging("WARNING")
+        logger.error("%s", exc)
+        return exc.exit_code
+    _configure_logging(
+        args.log_level or ("WARNING" if config.log_level == "INFO" else config.log_level)
+    )
+    if getattr(args, "models_dir", None) is not None:
+        config = replace(config, models_dir=args.models_dir)
+    try:
+        if command == "analyze":
+            return _run_analyze(args, config)
+        return _run_models(args, config)
+    except TranslateImgError as exc:
+        logger.error("%s", exc)
+        return exc.exit_code
+    except KeyboardInterrupt:
+        logger.error("interrompido pelo usuário; arquivos temporários foram removidos")
+        return 130
+    except Exception:
+        logger.exception("erro inesperado")
+        return EXIT_UNEXPECTED
+
+
+def _run_analyze(args: argparse.Namespace, config: AppConfig) -> int:
+    from mcp_translate_img.validation import inspect_input, validate_output
+
+    if args.dry_run:
+        # Dry-run: só validação. Não importa OCR, não carrega modelos, não grava.
+        info = inspect_input(args.input, config)
+        out = validate_output(info, args.output)
+        if args.source_language:
+            from mcp_translate_img.models import normalize_language_tag
+
+            try:
+                normalize_language_tag(args.source_language)
+            except ValueError as exc:
+                raise InputValidationError(str(exc)) from exc
+        members = list(info.members) if info.members else [info.path.name]
+        data = {
+            "dry_run": True,
+            "input": str(info.path),
+            "kind": info.kind.value,
+            "output": str(out),
+            "images": members,
+            "total_bytes": info.total_bytes,
+        }
+        text = (
+            f"plano de análise validado (dry-run, nada foi gravado):\n"
+            f"  entrada: {info.path} [{info.kind.value}]\n"
+            f"  saída:   {out}\n"
+            f"  imagens: {len(members)}"
+        )
+        _emit(data, args.json, text, sys.stdout)
+        return EXIT_OK
+
+    from mcp_translate_img.analysis import analyze_batch
+    from mcp_translate_img.ocr.models import DEFAULT_PROFILE
+
+    report = analyze_batch(
+        args.input,
+        output=args.output,
+        source_language=args.source_language,
+        reading_direction=args.reading_order,
+        diagnostics=args.diagnostics,
+        overwrite=args.overwrite,
+        ocr_profile=args.profile or DEFAULT_PROFILE,
+        config=config,
+        progress=lambda msg: logger.info("%s", msg),
+    )
+    summary = report.data["summary"]
+    data = {"json": str(report.json_path), **summary}
+    lines = [
+        f"análise gravada em {report.json_path}",
+        f"  imagens: {summary['images']} (analisadas {summary['analyzed']}, "
+        f"falhas {summary['failed']})",
+        f"  com texto: {summary['with_text']}; linhas: {summary['regions']}; "
+        f"grupos: {summary['groups']}; revisão: {summary['needs_review']}",
+        f"  tempo: {summary['elapsed_seconds']} s",
+    ]
+    for image in report.data["images"]:
+        lang = image["language"]
+        lines.append(
+            f"  [{image['id']}] {image['name']}: {len(image['regions'])} linha(s), "
+            f"idioma {lang['language']}"
+            + (f" ({lang['confidence']:.2f})" if lang["confidence"] is not None else "")
+            + (" — revisar" if image["needs_review"] else "")
+        )
+    for error in report.data["errors"]:
+        lines.append(f"  [{error['id']}] {error['name']}: ERRO {error['error']}")
+    _emit(data, args.json, "\n".join(lines), sys.stdout)
+    return EXIT_OK if report.ok else EXIT_PARTIAL
+
+
+def _run_models(args: argparse.Namespace, config: AppConfig) -> int:
+    from mcp_translate_img.ocr.models import PROFILES, models_status, prepare_models
+
+    if args.action == "status":
+        status = models_status(config.models_dir)
+        lines = [f"pasta de modelos: {status['models_dir']}"]
+        for name, info in status["profiles"].items():
+            lines.append(f"  {name}: {'pronto' if info['ready'] else 'NÃO preparado'}")
+            for f in info["files"]:
+                lines.append(f"    {'ok ' if f['ok'] else 'ERR'} {f['file']} {f['problem'] or ''}")
+        _emit(status, args.json, "\n".join(lines), sys.stdout)
+        return EXIT_OK
+
+    requested = args.profile or ["multi"]
+    profiles = list(PROFILES) if "all" in requested else requested
+    messages: list[str] = []
+
+    def progress(msg: str) -> None:
+        messages.append(msg)
+        if not args.json:
+            print(msg, flush=True)
+
+    manifest = prepare_models(
+        profiles, config.models_dir, allow_download=not args.offline, progress=progress
+    )
+    if args.json:
+        _emit(manifest, True, "", sys.stdout)
+    else:
+        print(f"modelos prontos para: {', '.join(profiles)}")
+    return EXIT_OK
 
 
 if __name__ == "__main__":  # pragma: no cover

@@ -169,8 +169,10 @@ class ImageJob:
 class TextRegion:
     """Região de texto detectada numa imagem.
 
-    ``polygon`` é opcional e refina ``bbox`` para balões não retangulares;
-    ``bubble_id`` agrupa regiões do mesmo balão.
+    No OCR, cada região é uma **linha** de texto bruta, como o motor a
+    devolveu. ``polygon`` traz o quadrilátero original, quando existe.
+    ``group_id`` aponta o ``TextGroup`` heurístico. ``bubble_id`` fica reservado
+    para uma detecção real de balões (ainda inexistente) e permanece ``None``.
     """
 
     id: str
@@ -183,10 +185,14 @@ class TextRegion:
     region_type: RegionType = RegionType.UNKNOWN
     emotion: Emotion = Emotion.NONE
     bubble_id: str | None = None
+    group_id: str | None = None
+    orientation: str = "horizontal"
 
     def __post_init__(self) -> None:
         if not self.id:
             raise ValueError("TextRegion exige id não vazio")
+        if self.orientation not in ORIENTATIONS:
+            raise ValueError(f"orientation inválida: {self.orientation!r}")
         if self.polygon and len(self.polygon) < 3:
             raise ValueError("polígono precisa de pelo menos 3 pontos")
         _check_confidence(self.confidence)
@@ -207,7 +213,96 @@ class TextRegion:
             "region_type": self.region_type.value,
             "emotion": self.emotion.value,
             "bubble_id": self.bubble_id,
+            "group_id": self.group_id,
+            "orientation": self.orientation,
         }
+
+
+UNDETERMINED_LANGUAGE = "und"
+ORIENTATIONS = ("horizontal", "vertical")
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class LanguageGuess:
+    """Resultado da detecção de idioma.
+
+    ``language == "und"`` significa indeterminado: a detecção recusou-se a
+    adivinhar (texto curto, nome próprio, onomatopeia ou confiança baixa) e
+    ``reason`` explica o motivo. ``method="manual"`` indica ``--from``.
+    """
+
+    language: str
+    confidence: float | None = None
+    method: str = "none"
+    reason: str | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "language", normalize_language_tag(self.language))
+        _check_confidence(self.confidence)
+
+    @property
+    def is_determined(self) -> bool:
+        return self.language != UNDETERMINED_LANGUAGE
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "language": self.language,
+            "confidence": self.confidence,
+            "method": self.method,
+            "reason": self.reason,
+        }
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class TextGroup:
+    """Agrupamento **heurístico** de linhas que provavelmente formam um bloco.
+
+    Não é detecção de balão: ``method`` identifica a heurística usada.
+    """
+
+    id: str
+    region_ids: tuple[str, ...]
+    bbox: BoundingBox
+    text: str
+    reading_order: int
+    orientation: str = "horizontal"
+    language: LanguageGuess = field(
+        default_factory=lambda: LanguageGuess(language=UNDETERMINED_LANGUAGE)
+    )
+    confidence: float | None = None
+    method: str = "heuristic_proximity_v1"
+
+    def __post_init__(self) -> None:
+        if not self.region_ids:
+            raise ValueError("TextGroup exige ao menos uma região")
+        if self.orientation not in ORIENTATIONS:
+            raise ValueError(f"orientation inválida: {self.orientation!r}")
+        _check_confidence(self.confidence)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "region_ids": list(self.region_ids),
+            "text": self.text,
+            "bbox": self.bbox.to_dict(),
+            "reading_order": self.reading_order,
+            "orientation": self.orientation,
+            "language": self.language.to_dict(),
+            "confidence": self.confidence,
+            "method": self.method,
+        }
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OcrResult:
+    """Saída bruta de um motor OCR para uma imagem (coordenadas em pixels do original)."""
+
+    regions: tuple[TextRegion, ...]
+    width: int
+    height: int
+    elapsed_seconds: float
+    engine: dict[str, Any] = field(default_factory=dict)
+    warnings: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

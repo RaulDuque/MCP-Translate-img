@@ -45,3 +45,16 @@ class NotImplementedStageError(TranslateImgError):
             f"etapa '{stage}' ainda não implementada (prevista para a Fase {planned_phase} "
             "do roadmap); nenhum arquivo foi gerado ou alterado"
         )
+
+
+class OcrUnavailableError(TranslateImgError):
+    """Dependências do OCR ausentes ou modelos não preparados.
+
+    Corrija com ``pip install -e ".[ocr]"`` e ``translate-img models prepare``.
+    """
+
+    exit_code = 5
+
+
+class AnalysisOutputExistsError(InputValidationError):
+    """A pasta de saída já contém um resultado; use ``--overwrite`` para substituí-lo."""

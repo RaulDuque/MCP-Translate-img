@@ -44,7 +44,7 @@ def test_translate_image_is_explicitly_not_implemented(png: Path, out_dir: Path)
     before = _snapshot(png)
     with pytest.raises(NotImplementedStageError) as excinfo:
         translate_image(png, target_language="pt-BR", output=out_dir)
-    assert excinfo.value.planned_phase == 2
+    assert excinfo.value.planned_phase == 3
     assert excinfo.value.exit_code == 3
     assert _snapshot(png) == before, "o original não pode ser alterado"
     assert not out_dir.exists(), "nenhum resultado falso pode ser gerado"
