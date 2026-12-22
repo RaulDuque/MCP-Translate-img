@@ -22,6 +22,27 @@ Segurança, por construção:
 - **sem download automático**: binário e modelo são caminhos informados pelo
   usuário. O catálogo (``LLM_MODELS``) fixa o SHA-256 dos modelos avaliados;
   modelo fora do catálogo exige consentimento explícito.
+
+Endurecimento (004-C §17):
+
+- argumentos extras só de uma lista fechada de opções de desempenho, com valores
+  validados; nada que mude host, porta, chave, ferramentas, interface web,
+  arquivos servidos ou caminhos;
+- binário conferido pelo nome e pelo SHA-256 (catálogo ``LLAMA_SERVER_BINARIES``);
+  binário desconhecido exige consentimento próprio;
+- ambiente do processo filho por lista de permissão: variáveis ``LLAMA_*``
+  (que configuram o servidor), proxies e segredos não passam;
+- HTTP só para ``127.0.0.1``, sem proxy e sem seguir redirecionamentos, com
+  limite de tamanho do pedido e da resposta e tempo máximo;
+- depois de subir, o servidor precisa provar a identidade: responder com a chave
+  aleatória e servir o modelo pedido. Outro serviço na porta é recusado;
+- um pedido por vez (trava) e encerramento garantido do processo iniciado,
+  inclusive na saída do interpretador.
+
+Limite: loopback e chave aleatória **não** isolam usuários de um mesmo
+computador. Um processo local com os mesmos privilégios pode ler a memória ou a
+linha de comando do servidor. Para uso multiusuário, veja
+``docs/MULTIUSER_REQUIREMENTS.md``.
 """
 
 from __future__ import annotations
@@ -32,9 +53,11 @@ import os
 import secrets
 import socket
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.request
+import weakref
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -50,6 +73,47 @@ LLM_PROTOCOL_VERSION = "1"
 MAX_EXPANSION = 4.0
 STARTUP_SECONDS = 300.0
 REQUEST_SECONDS = 600.0
+LOOPBACK = "127.0.0.1"
+#: Limites do canal local (bytes).
+MAX_REQUEST_BYTES = 1 << 20
+MAX_RESPONSE_BYTES = 2 << 20
+
+#: Binários ``llama-server`` conferidos (SHA-256 do executável).
+LLAMA_SERVER_BINARIES: dict[str, str] = {
+    "a6be94f5286fddb4f9de13ab16b3d48b912c576f61178fc809a7a8ceda71051e": (
+        "llama.cpp b13581, Windows x64 (pacotes CPU e CUDA 12.4)"
+    ),
+}
+SERVER_NAMES = frozenset({"llama-server", "llama-server.exe"})
+
+_KV_TYPES = frozenset({"f32", "f16", "bf16", "q8_0", "q4_0", "q4_1", "iq4_nl", "q5_0", "q5_1"})
+#: Opções extras permitidas: nome → valores aceitos (None = sem valor; int = inteiro).
+ALLOWED_EXTRA_ARGS: dict[str, frozenset[str] | type[int] | None] = {
+    "--cpu-moe": None,
+    "-cmoe": None,
+    "--n-cpu-moe": int,
+    "-ncmoe": int,
+    "--flash-attn": frozenset({"on", "off", "auto"}),
+    "-fa": frozenset({"on", "off", "auto"}),
+    "--batch-size": int,
+    "-b": int,
+    "--ubatch-size": int,
+    "-ub": int,
+    "--threads-batch": int,
+    "-tb": int,
+    "--no-mmap": None,
+    "--mlock": None,
+    "--cache-type-k": _KV_TYPES,
+    "-ctk": _KV_TYPES,
+    "--cache-type-v": _KV_TYPES,
+    "-ctv": _KV_TYPES,
+}
+#: Variáveis de ambiente repassadas ao servidor (o resto é descartado).
+ENV_ALLOWLIST = frozenset({
+    "PATH", "SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "TEMP", "TMP", "TMPDIR",
+    "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "PROCESSOR_IDENTIFIER",
+    "CUDA_VISIBLE_DEVICES", "CUDA_DEVICE_ORDER", "LANG", "LC_ALL", "HOME", "USERPROFILE",
+})  # fmt: skip
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,9 +195,99 @@ class LlmSettings:
     threads: int = 0  # 0 = padrão do llama.cpp
     context_tokens: int = 8192
     accept_unverified_model: bool = False
+    accept_unverified_server: bool = False
     max_units_per_request: int = 24
     temperature: float = 0.2
     extra_args: tuple[str, ...] = field(default_factory=tuple)
+
+
+def validate_extra_args(args: Sequence[str]) -> tuple[str, ...]:
+    """Valida os argumentos extras contra ``ALLOWED_EXTRA_ARGS``. Recusa o resto."""
+    out: list[str] = []
+    items = list(args)
+    i = 0
+    while i < len(items):
+        token = items[i]
+        name, eq, inline = token.partition("=")
+        if name not in ALLOWED_EXTRA_ARGS:
+            raise ConfigError(f"argumento extra não permitido para o llama-server: {name!r}")
+        rule = ALLOWED_EXTRA_ARGS[name]
+        if rule is None:
+            if eq:
+                raise ConfigError(f"{name} não aceita valor")
+            out.append(name)
+            i += 1
+            continue
+        if eq:
+            value = inline
+        else:
+            if i + 1 >= len(items):
+                raise ConfigError(f"{name} exige um valor")
+            value = items[i + 1]
+            i += 1
+        if rule is int:
+            if not value.isdigit() or not 0 <= int(value) <= 100_000:
+                raise ConfigError(f"{name}: valor inteiro inválido {value!r}")
+        elif isinstance(rule, frozenset) and value not in rule:
+            raise ConfigError(f"{name}: valor não permitido {value!r}")
+        out += [name, value]
+        i += 1
+    return tuple(out)
+
+
+def check_settings(settings: LlmSettings) -> None:
+    """Limites numéricos e argumentos extras (antes de iniciar qualquer processo)."""
+    limits = (
+        ("gpu_layers", settings.gpu_layers, 0, 999),
+        ("threads", settings.threads, 0, 256),
+        ("context_tokens", settings.context_tokens, 512, 131_072),
+        ("max_units_per_request", settings.max_units_per_request, 1, 64),
+    )
+    for name, value, low, high in limits:
+        if not isinstance(value, int) or not low <= value <= high:
+            raise ConfigError(f"{name} fora do intervalo {low}..{high}: {value!r}")
+    if not 0.0 <= settings.temperature <= 2.0:
+        raise ConfigError(f"temperature fora do intervalo 0..2: {settings.temperature!r}")
+    validate_extra_args(settings.extra_args)
+
+
+def verify_server_binary(settings: LlmSettings) -> str | None:
+    """Confere nome e SHA-256 do executável. Devolve a descrição do catálogo."""
+    from mcp_translate_img.ocr.models import file_sha256
+
+    binary = settings.server_binary
+    if binary.name.lower() not in SERVER_NAMES:
+        raise ConfigError(f"o executável deve se chamar llama-server: {binary.name}")
+    if not binary.is_file():
+        raise ConfigError(f"llama-server não encontrado: {binary}")
+    known = LLAMA_SERVER_BINARIES.get(file_sha256(binary))
+    if known is None and not settings.accept_unverified_server:
+        raise ConfigError(
+            "llama-server com SHA-256 fora do catálogo; use o consentimento explícito "
+            "(--accept-unverified-server) para um experimento individual"
+        )
+    return known
+
+
+def child_environment(environ: Mapping[str, str]) -> dict[str, str]:
+    """Ambiente do servidor: só a lista de permissão (sem LLAMA_*, proxies, segredos)."""
+    return {k: v for k, v in environ.items() if k.upper() in ENV_ALLOWLIST}
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[no-untyped-def]
+        raise urllib.error.HTTPError(newurl, code, "redirecionamento recusado", headers, fp)
+
+
+#: Cliente HTTP local: sem proxy do ambiente e sem seguir redirecionamentos.
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+
+
+def _read_limited(response: Any, limit: int) -> bytes:
+    data = bytes(response.read(limit + 1))
+    if len(data) > limit:
+        raise ValueError(f"resposta do servidor local acima de {limit} bytes")
+    return data
 
 
 def validate_response(raw: str, expected_ids: Sequence[str], sources: Mapping[str, str]
@@ -152,9 +306,15 @@ def validate_response(raw: str, expected_ids: Sequence[str], sources: Mapping[st
     items = data.get("traducoes") if isinstance(data, dict) else None
     if not isinstance(items, list):
         return {}, ["resposta sem a lista 'traducoes'"]
+    if isinstance(data, dict) and set(data) - {"traducoes"}:
+        problems.append("campos inesperados na resposta: " + ", ".join(sorted(map(str, data))))
     expected = set(expected_ids)
     seen: dict[str, str] = {}
     duplicated: set[str] = set()
+    occurrences: dict[str, int] = {}
+    for item in items:
+        if isinstance(item, dict) and isinstance(item.get("id"), str):
+            occurrences[item["id"]] = occurrences.get(item["id"], 0) + 1
     for item in items:
         if not isinstance(item, dict):
             problems.append("item da resposta não é objeto")
@@ -163,8 +323,12 @@ def validate_response(raw: str, expected_ids: Sequence[str], sources: Mapping[st
         if not isinstance(uid, str) or uid not in expected:
             problems.append(f"id desconhecido na resposta: {uid!r}")
             continue
-        if uid in seen:
+        if occurrences.get(uid, 0) > 1:
+            # Duplicado mesmo que uma das ocorrências seja inválida: nenhuma vale.
             duplicated.add(uid)
+            continue
+        if set(item) - {"id", "texto"}:
+            problems.append(f"{uid}: campos inesperados no item")
             continue
         if not isinstance(text, str) or not text.strip():
             problems.append(f"{uid}: tradução vazia")
@@ -254,8 +418,19 @@ def build_messages(
 
 def _free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind(("127.0.0.1", 0))
+        s.bind((LOOPBACK, 0))
         return int(s.getsockname()[1])
+
+
+def _terminate(proc: subprocess.Popen[bytes]) -> None:
+    """Encerra só o processo que este módulo iniciou."""
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=20)
 
 
 class LlamaServer:
@@ -266,50 +441,92 @@ class LlamaServer:
         self.port = 0
         self.key = secrets.token_hex(16)
         self._proc: subprocess.Popen[bytes] | None = None
+        self._finalizer: weakref.finalize[Any, Any] | None = None
+        self._lock = threading.Lock()
 
     @property
     def base_url(self) -> str:
-        return f"http://127.0.0.1:{self.port}"
+        return f"http://{LOOPBACK}:{self.port}"
 
-    def start(self) -> None:
-        if self._proc is not None:
-            return
+    def command(self) -> list[str]:
+        """Linha de comando: argumentos fixos depois dos extras (não podem ser anulados)."""
         s = self.settings
-        for path, what in ((s.server_binary, "llama-server"), (s.model_path, "modelo")):
-            if not path.is_file():
-                raise ConfigError(f"{what} não encontrado: {path}")
-        self.port = _free_port()
-        args = [str(s.server_binary), "-m", str(s.model_path), "--host", "127.0.0.1",
-                "--port", str(self.port), "--api-key", self.key, "-c", str(s.context_tokens),
-                "-ngl", str(s.gpu_layers), "--no-webui", "--jinja", *s.extra_args]  # fmt: skip
+        extra = validate_extra_args(s.extra_args)
+        args = [str(s.server_binary), *extra, "-m", str(s.model_path),
+                "-c", str(s.context_tokens), "-ngl", str(s.gpu_layers)]  # fmt: skip
         if s.threads:
             args += ["-t", str(s.threads)]
-        env = {k: v for k, v in os.environ.items() if not k.upper().endswith(("TOKEN", "KEY"))}
-        self._proc = subprocess.Popen(
-            args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env
-        )
-        deadline = time.monotonic() + STARTUP_SECONDS
-        while time.monotonic() < deadline:
-            if self._proc.poll() is not None:
-                raise TranslationUnavailableError("llama-server encerrou ao iniciar")
-            try:
-                with urllib.request.urlopen(self.base_url + "/health", timeout=5) as r:
-                    if r.status == 200:
+        # Por último: no llama.cpp vale a última ocorrência de cada opção.
+        args += ["--host", LOOPBACK, "--port", str(self.port), "--api-key", self.key,
+                 "--no-webui", "--no-slots", "--jinja",
+                 "--timeout", str(int(REQUEST_SECONDS))]  # fmt: skip
+        return args
+
+    def start(self) -> None:
+        with self._lock:
+            if self._proc is not None and self._proc.poll() is None:
+                return
+            s = self.settings
+            check_settings(s)
+            verify_server_binary(s)
+            if not s.model_path.is_file():
+                raise ConfigError(f"modelo não encontrado: {s.model_path}")
+            self.port = _free_port()
+            self._proc = subprocess.Popen(
+                self.command(),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                env=child_environment(os.environ),
+            )
+            self._finalizer = weakref.finalize(self, _terminate, self._proc)
+            deadline = time.monotonic() + STARTUP_SECONDS
+            while time.monotonic() < deadline:
+                if self._proc.poll() is not None:
+                    self._stop_locked()
+                    raise TranslationUnavailableError("llama-server encerrou ao iniciar")
+                try:
+                    if self._get("/health", auth=False).get("status") == "ok":
+                        self._check_identity()
                         return
-            except (urllib.error.URLError, OSError):
-                pass
-            time.sleep(0.5)
-        self.stop()
-        raise TranslationUnavailableError("llama-server não respondeu a tempo")
+                except (urllib.error.URLError, OSError, ValueError):
+                    pass
+                time.sleep(0.5)
+            self._stop_locked()
+            raise TranslationUnavailableError("llama-server não respondeu a tempo")
+
+    def _check_identity(self) -> None:
+        """O serviço na porta precisa aceitar a chave e servir o modelo pedido."""
+        try:
+            models = self._get("/v1/models", auth=True)
+            served = {str(m.get("id", "")) for m in models.get("data", [])}
+        except (urllib.error.URLError, OSError, ValueError) as exc:
+            self._stop_locked()
+            raise TranslationUnavailableError(
+                f"servidor local sem identidade válida: {exc}"
+            ) from exc
+        name = self.settings.model_path.name
+        if not any(m == name or m.endswith(("/" + name, "\\" + name)) for m in served):
+            self._stop_locked()
+            raise TranslationUnavailableError("o serviço na porta local não é o modelo iniciado")
+
+    def _get(self, path: str, *, auth: bool) -> dict[str, Any]:
+        headers = {"Authorization": f"Bearer {self.key}"} if auth else {}
+        request = urllib.request.Request(self.base_url + path, headers=headers)
+        with _OPENER.open(request, timeout=5) as r:
+            data = json.loads(_read_limited(r, MAX_RESPONSE_BYTES).decode("utf-8"))
+        return data if isinstance(data, dict) else {}
 
     def stop(self) -> None:
+        with self._lock:
+            self._stop_locked()
+
+    def _stop_locked(self) -> None:
         proc, self._proc = self._proc, None
-        if proc is not None and proc.poll() is None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=20)
-            except subprocess.TimeoutExpired:
-                proc.kill()
+        if self._finalizer is not None:
+            self._finalizer.detach()
+            self._finalizer = None
+        if proc is not None:
+            _terminate(proc)
 
     def chat(self, messages: list[dict[str, str]], schema: dict[str, Any], temperature: float
              ) -> str:  # fmt: skip
@@ -321,13 +538,19 @@ class LlamaServer:
             "chat_template_kwargs": {"enable_thinking": False},
             "stream": False,
         }  # fmt: skip
+        payload = json.dumps(body).encode("utf-8")
+        if len(payload) > MAX_REQUEST_BYTES:
+            raise ValueError(f"pedido acima de {MAX_REQUEST_BYTES} bytes")
         request = urllib.request.Request(
             self.base_url + "/v1/chat/completions",
-            data=json.dumps(body).encode("utf-8"),
+            data=payload,
             headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.key}"},
         )
-        with urllib.request.urlopen(request, timeout=REQUEST_SECONDS) as r:
-            data = json.loads(r.read().decode("utf-8"))
+        with self._lock:
+            if self._proc is None or self._proc.poll() is not None:
+                raise TranslationUnavailableError("llama-server não está em execução")
+            with _OPENER.open(request, timeout=REQUEST_SECONDS) as r:
+                data = json.loads(_read_limited(r, MAX_RESPONSE_BYTES).decode("utf-8"))
         return str(data["choices"][0]["message"]["content"])
 
 
@@ -341,6 +564,7 @@ class LlmContextProvider:
 
     def __init__(self, settings: LlmSettings) -> None:
         self.settings = settings
+        check_settings(settings)
         self.model = self._verify_model(settings)
         self.server = LlamaServer(settings)
         self.problems: list[str] = []

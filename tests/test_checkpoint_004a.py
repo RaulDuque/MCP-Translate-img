@@ -411,7 +411,7 @@ def test_source_alerts() -> None:
     assert "ocr_very_low_confidence" in source_alerts(
         "SOMETHING HERE", [_region("SOMETHING HERE", 200, 30, 0.5)], 720, "en"
     )
-    assert source_alerts("CAPTAIN! ORDINARY FIREARMS", [_region("x", 300, 33, 0.99)],
+    assert source_alerts("SERGEANT! THE BRIDGE IS OPEN", [_region("x", 300, 33, 0.99)],
                          720, "en") == []  # fmt: skip
     assert source_alerts("山山山", [_region("山山山", 60, 30, 0.99)], 720, "zh") == []
 

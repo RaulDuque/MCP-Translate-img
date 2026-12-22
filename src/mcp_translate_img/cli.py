@@ -57,13 +57,12 @@ SUBCOMMANDS = (
 _DESCRIPTION = """\
 Traduz imagens de mangás, manhwas e HQs preservando a arte.
 
-ESTADO (v{version}): análise funcional. O subcomando "analyze" faz OCR local,
-detecção de idioma e agrupamento heurístico, e grava analysis.json. Tradução
-e renderização AINDA NÃO estão implementadas: sem --dry-run, a forma
-"translate-img INPUT --to ..." valida tudo e termina com código 3, sem gerar
-nenhum arquivo.
+ESTADO (v{version}): fluxo local completo. A forma "translate-img INPUT --to
+pt-BR -o SAIDA" faz OCR, tradução e renderização num projeto em SAIDA (os
+originais nunca são alterados). Cada etapa também tem o seu subcomando.
 
-Subcomandos: analyze (veja "translate-img analyze --help"), models.
+Subcomandos: analyze, translate, project, review, memory, render, visual,
+models, mt-models, inpaint-models (veja "translate-img SUBCOMANDO --help").
 """
 
 _EPILOG = """\

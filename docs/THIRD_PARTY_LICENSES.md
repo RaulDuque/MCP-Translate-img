@@ -98,6 +98,30 @@ proprietário e **não** é prova de autorização jurídica.
 | Gemma 4 12B it, QAT Q4_0 | `gemma-4-12b-it-qat-q4_0.gguf` | 6.975.879.296 B, `93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b` | `google/gemma-4-12B-it-qat-q4_0-gguf` @ `29d097773436` (repositório oficial do Google, não restrito) | **Apache-2.0** (cartão: `license: apache-2.0`, `license_link` https://ai.google.dev/gemma/docs/gemma_4_license) |
 | Gemma 4 26B-A4B it (MoE), Q4_0 | `gemma-4-26B-A4B-it-Q4_0.gguf` | 14.618.145.824 B, `d208665ab1cd3a69f7a9a4bc59430e8448c8093d9b06334f566ac59d6d504a03` | `ggml-org/gemma-4-26B-A4B-it-GGUF` @ `1ca99aae748b`; base `google/gemma-4-26B-A4B-it` @ `4d7ae4984b7d` | **Apache-2.0** (cartão do GGUF e do modelo base) |
 
+O executável `llama-server.exe` extraído dos dois pacotes é o mesmo arquivo
+(SHA-256 `a6be94f5286fddb4f9de13ab16b3d48b912c576f61178fc809a7a8ceda71051e`). Ele
+está fixado em `LLAMA_SERVER_BINARIES`. Outro binário só roda com
+`--accept-unverified-server` (004-C §17). As DLLs `ggml-*` ao lado dele não são
+conferidas uma a uma (limitação L59).
+
+### Reconfirmação nos termos oficiais (004-C §18, 21/12/2026)
+
+Os termos foram lidos nas páginas oficiais, não só no cartão do repositório.
+
+| Item | Qwen3.5-4B | Gemma 4 12B it (QAT) | Gemma 4 26B-A4B it |
+|---|---|---|---|
+| Modelo e pesos originais | `Qwen/Qwen3.5-4B` (Alibaba Cloud) | Google DeepMind (família Gemma 4) | `google/gemma-4-26B-A4B-it` |
+| Versão quantizada e distribuidor | GGUF Q4_K_M de `ggml-org` (conversão da comunidade llama.cpp) | GGUF Q4_0 com QAT publicado pelo **próprio Google** | GGUF Q4_0 de `ggml-org` |
+| Licença | Apache 2.0. O arquivo `LICENSE` do modelo base é o texto padrão ("Copyright 2026 Alibaba Cloud") | Apache 2.0. A página oficial da licença do Gemma 4 (`ai.google.dev/gemma/docs/gemma_4_license`) redireciona para o texto Apache 2.0 em gemma.ai. Os *Gemma Terms of Use* (01/04/2026) remetem o Gemma 4 a essa licença | igual ao Gemma 4 12B |
+| Termos adicionais | nenhum no cartão do modelo | a *Prohibited Use Policy* do Gemma entra pelos *Gemma Terms of Use*, cujo apêndice **não** lista o Gemma 4. Não encontramos cláusula que a aplique ao Gemma 4. Mesmo assim, respeitá-la é a conduta recomendada | igual |
+| Redistribuição | permitida; entregar cópia da licença, manter avisos de copyright e marcar arquivos modificados (Apache §4) | igual (Apache §4) | igual |
+| Uso comercial | sem restrição na licença | sem restrição na licença | sem restrição na licença |
+| Atribuição | avisos de copyright e `NOTICE`, se houver; citação pedida no cartão é opcional | avisos de copyright; `NOTICE`, se houver | igual |
+| Revisão e SHA-256 | veja a tabela acima | veja a tabela acima | veja a tabela acima |
+
+Este projeto **não redistribui** nenhum desses pesos: o usuário os obtém, e o
+catálogo só confere o arquivo. Esta leitura é técnica e **não** é parecer jurídico.
+
 Modelos vistos e **não usados**: Qwen2.5-3B (licença "other", Qwen Research), a família
 Gemma 3 (licença própria "gemma", com termos de uso adicionais), Ministral-3-8B e
 Qwen3-8B (não avaliados por falta de tempo, não por licença) e Qwen3.6-35B-A3B (19 GB,

@@ -304,6 +304,11 @@ def _project_selection(parser: argparse.ArgumentParser) -> None:
         action="store_true",
         help="usar modelo fora do catálogo (decisão do proprietário)",
     )
+    llm.add_argument(
+        "--accept-unverified-server",
+        action="store_true",
+        help="usar llama-server com SHA-256 fora do catálogo (decisão do proprietário)",
+    )
 
 
 def _llm_settings(args: argparse.Namespace) -> Any:
@@ -320,6 +325,7 @@ def _llm_settings(args: argparse.Namespace) -> Any:
         threads=args.llm_threads,
         context_tokens=args.llm_context,
         accept_unverified_model=args.accept_unverified_model,
+        accept_unverified_server=args.accept_unverified_server,
     )
 
 

@@ -33,7 +33,8 @@ def test_help_in_subprocess() -> None:
     result = run_cli("--help")
     assert result.returncode == 0
     assert "usage: translate-img" in result.stdout
-    assert "AINDA NÃO" in result.stdout
+    assert "fluxo local completo" in result.stdout
+    assert "AINDA NÃO" not in result.stdout
     assert "--dry-run" in result.stdout
 
 
