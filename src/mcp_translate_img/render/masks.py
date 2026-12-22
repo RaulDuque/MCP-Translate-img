@@ -23,7 +23,7 @@ polígonos à máscara de remoção, sempre recortadas à página.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import cv2
@@ -94,6 +94,33 @@ def line_height(unit: UnitGeom) -> int:
     return heights[len(heights) // 2] if heights else 10
 
 
+def _window(
+    unit: UnitGeom, polygons: Sequence[Sequence[Point]], margin: int, height: int, width: int
+) -> tuple[int, int, int, int]:
+    """Recorte (y0, y1, x0, x1) com o texto da unidade e os polígonos manuais + margem."""
+    xs: list[float] = []
+    ys: list[float] = []
+    for region in unit.regions:
+        box = region.bbox
+        xs += [box["x"], box["x"] + box["width"]]
+        ys += [box["y"], box["y"] + box["height"]]
+        for px, py in region.polygon or ():
+            xs.append(px)
+            ys.append(py)
+    for poly in polygons:
+        for px, py in poly:
+            xs.append(px)
+            ys.append(py)
+    if not xs:
+        return 0, height, 0, width
+    return (
+        max(0, int(min(ys)) - margin),
+        min(height, int(np.ceil(max(ys))) + margin + 1),
+        max(0, int(min(xs)) - margin),
+        min(width, int(np.ceil(max(xs))) + margin + 1),
+    )
+
+
 def build_masks(
     rgb: Pixels,
     unit: UnitGeom,
@@ -103,9 +130,46 @@ def build_masks(
     add: Sequence[Sequence[Point]] = (),
     subtract: Sequence[Sequence[Point]] = (),
 ) -> UnitMasks:
+    """Máscaras da unidade, calculadas num recorte em volta dela (004-C §21).
+
+    Toda a conta depende só da vizinhança do texto: a área autorizada é o texto
+    dilatado por ``pad``; o anel da paleta vai até 10 px; os halos, até
+    ``HALO_WIDE``. Com margem maior que a soma desses raios, o resultado é
+    idêntico ao calculado na página inteira, sem as dezenas de matrizes do
+    tamanho da página que cada unidade criava (páginas longas de webtoon).
+    """
     height, width = rgb.shape[:2]
-    text_area = unit_text_area(unit, height, width)
     pad = max(3, int(line_height(unit) * 0.2))
+    margin = pad + HALO_WIDE + 16
+    y0, y1, x0, x1 = _window(unit, [*add, *subtract], margin, height, width)
+    local = replace(bubble, interior=bubble.interior[y0:y1, x0:x1],
+                    usable=bubble.usable[y0:y1, x0:x1])  # fmt: skip
+
+    def moved(polys: Sequence[Sequence[Point]]) -> list[list[Point]]:
+        return [[(px - x0, py - y0) for px, py in poly] for poly in polys]
+
+    text_area = unit_text_area(unit, height, width, origin=(x0, y0), size=(y1 - y0, x1 - x0))
+    masks = _build_local(rgb[y0:y1, x0:x1], unit, local, text_area, pad,
+                         tolerance, moved(add), moved(subtract))  # fmt: skip
+    for name in ("authorized", "removal"):
+        full = np.zeros((height, width), dtype=bool)
+        full[y0:y1, x0:x1] = getattr(masks, name)
+        setattr(masks, name, full)
+    masks.composition = bubble.usable
+    return masks
+
+
+def _build_local(
+    rgb: Pixels,
+    unit: UnitGeom,
+    bubble: BubbleResult,
+    text_area: Mask,
+    pad: int,
+    tolerance: float,
+    add: Sequence[Sequence[Point]],
+    subtract: Sequence[Sequence[Point]],
+) -> UnitMasks:
+    height, width = rgb.shape[:2]
     if bubble.flat:
         # Fundo liso: o halo do JPEG vai além do contorno do OCR (sempre dentro do balão).
         pad += HALO_WIDE
@@ -113,7 +177,7 @@ def build_masks(
     if bubble.kind == "bubble":
         authorized &= erode(bubble.interior, 2)
     if bubble.background is None:
-        return UnitMasks(unit.id, authorized, np.zeros_like(authorized), bubble.usable.copy(),
+        return UnitMasks(unit.id, authorized, np.zeros_like(authorized), bubble.usable,
                          ["no_background_estimate", "empty_mask"])  # fmt: skip
     flat = bubble.flat
     if flat:
@@ -162,7 +226,8 @@ def build_masks(
         alerts.append("empty_mask")
     elif measured > MAX_INK_FRACTION * max(int(authorized.sum()), 1):
         alerts.append("excessive_mask")
-    masks = UnitMasks(unit.id, authorized, removal, bubble.usable.copy(), alerts, manual)
+    # ``composition`` aponta para a área do balão (só leitura): sem cópia por unidade.
+    masks = UnitMasks(unit.id, authorized, removal, bubble.usable, alerts, manual)
     masks.method = method
     if ink.any():
         # Núcleo das letras (mais distante do fundo), sem o antialiasing das bordas.

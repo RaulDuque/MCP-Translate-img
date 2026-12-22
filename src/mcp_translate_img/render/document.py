@@ -45,7 +45,7 @@ from mcp_translate_img.safe_output import atomic_replace_file, path_kind, sha256
 
 RENDER_SCHEMA = "mcp-translate-img/render"
 RENDER_VERSION = "1.0"
-RENDER_ENGINE_VERSION = "phase4-c1"  # muda quando a lógica visual muda (invalida o cache)
+RENDER_ENGINE_VERSION = "phase4-c2"  # muda quando a lógica visual muda (invalida o cache)
 
 
 @dataclass(frozen=True)

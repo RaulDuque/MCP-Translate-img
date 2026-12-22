@@ -86,7 +86,7 @@ Para conferir um arquivo, use `translate-img project validate ARQ` ou `validate_
 
 ## `analysis.json`: segunda passagem de OCR (004-C)
 
-Campos novos por imagem: `regions[].ocr_pass` (`second`/`missing`; ausente = primeira), `regions[].strategy`, `regions[].first_pass_text`, `regions[].uncertain`, o bloco `ocr_second_pass` (OCR bruto da primeira passagem, tentativas, escolha e motivo) e `timing.ocr_second_pass_seconds`. Detalhes em [ADVANCED_OCR.md](ADVANCED_OCR.md). No manifesto: `settings.ocr_second_pass`, e por página `analysis_first_key` e `analysis_reused_first_pass`. Versões: `ENGINE_VERSION` `phase4-c1` e `RENDER_ENGINE_VERSION` `phase4-c1`. Projetos antigos são regravados sem nova tradução automática, porque as traduções anteriores são reaproveitadas.
+Campos novos por imagem: `regions[].ocr_pass` (`second`/`missing`; ausente = primeira), `regions[].strategy`, `regions[].first_pass_text`, `regions[].uncertain`, o bloco `ocr_second_pass` (OCR bruto da primeira passagem, tentativas, escolha e motivo) e `timing.ocr_second_pass_seconds`. Detalhes em [ADVANCED_OCR.md](ADVANCED_OCR.md). No manifesto: `settings.ocr_second_pass`, e por página `analysis_first_key` e `analysis_reused_first_pass`. Versões: `ENGINE_VERSION` `phase4-c1` e `RENDER_ENGINE_VERSION` `phase4-c2` (`c2`: eixo comum das linhas, L57, em 004-C §20). Projetos antigos são regravados sem nova tradução automática, porque as traduções anteriores são reaproveitadas.
 
 ## União virtual (004-C)
 

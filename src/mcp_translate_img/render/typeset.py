@@ -178,18 +178,70 @@ def layout_text(request: LayoutRequest, fonts: FontManager) -> TextLayout:
         [[p] for p in text.split("\n")] if request.explicit_lines else
         tokens(text, request.hyphenate)
     )  # fmt: skip
+    # L57: uma composição desalinhada só é aceita se nenhuma alinhada couber com
+    # até 20% a menos de fonte; nesse caso fica a de menor desvio.
+    fallback: tuple[int, list[Line], int, int] | None = None
     for size in sizes:
+        if fallback is not None and size < fallback[0] * 0.8:
+            break
         font = fonts.load(source, size)
         pad = round(size * request.stroke_ratio) + 1
         if request.vertical:
-            found = _vertical(text, font, size, request, box, cx, cy, pad)
+            vertical = _vertical(text, font, size, request, box, cx, cy, pad)
+            found = None if vertical is None else (*vertical, 0)
         else:
             found = _horizontal(paragraphs, font, size, request, box, cx, cy, pad)
-        if found is not None:
-            lines, lh = found
+        if found is None:
+            continue
+        lines, lh, deviation = found
+        if deviation <= max(2, lh // 10):
             return TextLayout(source, size, lines, lh, request.vertical, True,
                               round(size * request.stroke_ratio))  # fmt: skip
+        if fallback is None or deviation < fallback[3]:
+            fallback = (size, lines, lh, deviation)
+    if fallback is not None:
+        size, lines, lh, _deviation = fallback
+        return TextLayout(source, size, lines, lh, request.vertical, True,
+                          round(size * request.stroke_ratio))  # fmt: skip
     return TextLayout(source, request.min_size, reason="overflow")
+
+
+def _common_axis(
+    widths: Sequence[int], spans: Sequence[tuple[int, int]], cx: int, pad: int, align: str
+) -> tuple[list[int], int]:
+    """Posições x das linhas e o desvio do eixo comum (0 = todas no mesmo eixo).
+
+    L57 (004-C): cada linha ficava centrada sozinha na sua faixa livre; uma faixa
+    estreitada só no topo empurrava a primeira linha para fora do eixo das demais.
+    Aqui, o centro é escolhido entre os que servem a **todas** as linhas.
+    """
+    if align == "left":
+        return [s[0] + pad for s in spans], 0
+    if align == "right":
+        return [s[1] - pad - w for w, s in zip(widths, spans, strict=True)], 0
+    lo = max(s[0] + pad + w / 2 for w, s in zip(widths, spans, strict=True))
+    hi = min(s[1] - pad - w / 2 for w, s in zip(widths, spans, strict=True))
+    center = min(max(float(cx), lo), hi) if lo <= hi else (lo + hi) / 2
+    xs = [int(min(max(round(center - w / 2), s[0] + pad), s[1] - pad - w))
+          for w, s in zip(widths, spans, strict=True)]  # fmt: skip
+    return xs, 0 if lo <= hi else int(np.ceil(lo - hi))
+
+
+def _tops(cy: int, total: int, box: dict[str, int], pad: int, step: int, limit: int) -> list[int]:
+    """Posições verticais do bloco: centrada primeiro, depois alternando para cima e baixo."""
+    low = box["y"] + pad
+    high = box["y"] + box["height"] - total - pad
+    if high < low:
+        return [max(low, min(cy - total // 2, high))]
+    first = max(low, min(cy - total // 2, high))
+    out = [first]
+    k = 1
+    while len(out) < limit and (first - k * step >= low or first + k * step <= high):
+        for top in (first + k * step, first - k * step):
+            if low <= top <= high:
+                out.append(top)
+        k += 1
+    return out[:limit]
 
 
 def _horizontal(
@@ -201,53 +253,64 @@ def _horizontal(
     cx: int,
     cy: int,
     pad: int,
-) -> tuple[list[Line], int] | None:
+) -> tuple[list[Line], int, int] | None:
+    """Linhas, altura de linha e desvio do eixo comum (px; 0 = alinhadas)."""
     ascent, descent = font.getmetrics()
     lh = ascent + descent
     gap = round(lh * (request.line_spacing - 1.0))
     min_lines = sum(1 for p in paragraphs) if paragraphs else 1
     max_lines = max(1, (box["height"] + gap) // max(lh + gap, 1))
-    for count in range(min_lines, max_lines + 1):
-        total = count * lh + (count - 1) * gap
-        top = cy - total // 2
-        if top - pad < box["y"] or top + total + pad > box["y"] + box["height"]:
-            top = max(box["y"] + pad, min(top, box["y"] + box["height"] - total - pad))
-        spans: list[tuple[int, int]] = []
+
+    def spans_at(top: int, count: int) -> list[tuple[int, int]] | None:
+        found = []
         for i in range(count):
             y1 = top + i * (lh + gap) - pad
             span = _row_span(request.area, y1, y1 + lh + 2 * pad, cx)
             if span is None:
-                break
-            spans.append(span)
-        if len(spans) < count:
-            continue
-        lines = _fill(paragraphs, spans, font, request.letter_spacing, pad)
-        if lines is None:
-            continue
-        # Recentraliza verticalmente com o número real de linhas.
-        used = len(lines)
-        total = used * lh + (used - 1) * gap
-        top = cy - total // 2
-        out: list[Line] = []
-        for i, line_text in enumerate(lines):
-            y = top + i * (lh + gap)
-            span = _row_span(request.area, y - pad, y + lh + pad, cx)
-            if span is None:
-                break
-            width = int(np.ceil(text_width(font, line_text, request.letter_spacing)))
-            if width > span[1] - span[0] - 2 * pad:
-                break
-            if request.align == "left":
-                x = span[0] + pad
-            elif request.align == "right":
-                x = span[1] - pad - width
-            else:
-                # Centro comum do bloco, deslocado só o necessário para caber no contorno.
-                x = min(max(cx - width // 2, span[0] + pad), span[1] - pad - width)
-            out.append(Line(line_text, int(x), int(y), width))
-        if len(out) == used:
-            return out, lh
-    return None
+                return None
+            found.append(span)
+        return found
+
+    tolerance = max(2, lh // 10)
+    fallback: tuple[list[Line], int, int] | None = None
+    for count in range(min_lines, max_lines + 1):
+        total = count * lh + (count - 1) * gap
+        best: tuple[int, int, list[Line]] | None = None
+        for order, top in enumerate(_tops(cy, total, box, pad, max(2, lh // 4), 25)):
+            # Só a posição centrada decide se o tamanho cabe; as outras servem apenas
+            # para alinhar um bloco que já cabe (nunca para ganhar tamanho de fonte).
+            spans = spans_at(top, count)
+            lines = (
+                None
+                if spans is None
+                else _fill(paragraphs, spans, font, request.letter_spacing, pad)
+            )
+            if spans is None or lines is None:
+                if order == 0:
+                    break
+                continue
+            # Com menos linhas que o previsto, o bloco é recentrado e as faixas
+            # são medidas de novo nas posições finais (antes ficavam as antigas).
+            used = len(lines)
+            final_top = top + (count - used) * (lh + gap) // 2
+            final_spans = spans_at(final_top, used)
+            if final_spans is None:
+                continue
+            widths = [int(np.ceil(text_width(font, t, request.letter_spacing))) for t in lines]
+            if any(w > s[1] - s[0] - 2 * pad for w, s in zip(widths, final_spans, strict=True)):
+                continue
+            xs, deviation = _common_axis(widths, final_spans, cx, pad, request.align)
+            rows = enumerate(zip(lines, xs, widths, strict=True))
+            placed = [Line(t, x, final_top + i * (lh + gap), w) for i, (t, x, w) in rows]
+            if best is None or (deviation, order) < (best[0], best[1]):
+                best = (deviation, order, placed)
+            if deviation <= tolerance:
+                break  # a posição mais central em que todas as linhas dividem o eixo
+        if best is not None and best[0] <= tolerance:
+            return best[2], lh, best[0]
+        if best is not None and (fallback is None or best[0] < fallback[2]):
+            fallback = (best[2], lh, best[0])
+    return fallback
 
 
 def _vertical(

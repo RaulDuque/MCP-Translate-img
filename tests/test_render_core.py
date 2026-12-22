@@ -598,3 +598,80 @@ def test_intentional_preservation_keeps_original_unless_reviewed() -> None:
     units[0]["preservation"] = {"kind": "user_approved", "reason": "decisão do usuário"}
     _raster, result = render(image, units)
     assert result.outcomes[0].state == "preserved"
+
+
+@pytest.mark.parametrize("cut", [(200, 95), (230, 110), (150, 100)])
+def test_l57_lines_share_one_axis_when_neighbour_narrows_the_top(cut: tuple[int, int]) -> None:
+    """004-C §20: um contêiner vizinho que estreita só o topo da área não pode tirar a
+    primeira linha do eixo das demais (L57)."""
+    yy, xx = np.ogrid[:260, :360]
+    area = ((xx - 180) / 170) ** 2 + ((yy - 130) / 120) ** 2 <= 1
+    area[: cut[1], : cut[0]] = False
+    request = LayoutRequest(text="the storm will pass before the sun rises again", area=area,
+                            chain=["noto-sans"], min_size=12, max_size=30)  # fmt: skip
+    layout = layout_text(request, FONTS)
+    assert layout.fits
+    centers = [line.x + line.width / 2 for line in layout.lines]
+    assert max(centers) - min(centers) <= 2
+    for line in layout.lines:  # nenhuma linha sai da área
+        assert area[line.y + layout.line_height // 2, line.x : line.x + line.width].all()
+
+
+# ------------------------------------------------------------------ memória (004-C §21)
+
+
+def _reference_composite(work: np.ndarray, layer: Image.Image, has_alpha: bool) -> np.ndarray:
+    """Fórmula original, na página inteira, para conferir a versão por pixels de texto."""
+    final = work.copy()
+    rgba = np.asarray(layer, dtype=np.float64)
+    alpha = rgba[:, :, 3:4] / 255.0
+    where = alpha[:, :, 0] > 0
+    text = rgba[:, :, :3]
+    base = work[:, :, :3].astype(np.float64)
+    if has_alpha:
+        base_a = work[:, :, -1:].astype(np.float64) / 255.0
+        out_a = alpha + base_a * (1 - alpha)
+        safe = np.where(out_a > 0, out_a, 1.0)
+        mixed = (text * alpha + base * base_a * (1 - alpha)) / safe
+        final[:, :, -1][where] = np.clip(np.rint(out_a[:, :, 0] * 255), 0, 255)[where]
+    else:
+        mixed = text * alpha + base * (1 - alpha)
+    final[:, :, :3][where] = np.clip(np.rint(mixed), 0, 255).astype(np.uint8)[where]
+    return final
+
+
+@pytest.mark.parametrize("mode", ["RGB", "RGBA"])
+def test_composite_on_text_pixels_matches_full_page_formula(mode: str) -> None:
+    from mcp_translate_img.render.page import composite
+
+    rng = np.random.default_rng(7)
+    channels = 4 if mode == "RGBA" else 3
+    pixels = rng.integers(0, 256, (120, 90, channels), dtype=np.uint8)
+    raster = raster_from_bytes(png_bytes(Image.fromarray(pixels, mode)))
+    layer = np.zeros((120, 90, 4), np.uint8)
+    hit = rng.random((120, 90)) < 0.1
+    layer[hit] = rng.integers(0, 256, (int(hit.sum()), 4))
+    layer[hit, 3] = rng.integers(1, 256, int(hit.sum()))
+    image = Image.fromarray(layer, "RGBA")
+    out = composite(raster.pixels, image, raster)
+    assert np.array_equal(out, _reference_composite(raster.pixels, image, mode == "RGBA"))
+
+
+def test_long_page_keeps_cropped_layers_and_local_masks() -> None:
+    """Página longa: a camada guardada por unidade é só o recorte do texto, e as
+    máscaras calculadas no recorte da unidade continuam dentro da página."""
+    image, units = make_page((420, 3000), [
+        Bubble(["HELLO THERE."], (210, 300), "olá aí.", size=(300, 170)),
+        Bubble(["WHERE ARE YOU?"], (210, 2600), "onde você está?", size=(300, 170)),
+    ])  # fmt: skip
+    raster, result = render(image, units)
+    drawn = [o for o in result.outcomes if o.state in ("rendered", "review")]
+    assert len(drawn) == 2
+    for o in drawn:
+        assert o.layer is not None
+        assert o.layer.size[0] * o.layer.size[1] < 0.05 * 420 * 3000
+        assert o.masks is not None and o.masks.authorized.shape == (3000, 420)
+    assert result.check.ok
+    assert_preserved_outside(raster, result)
+    alpha = np.asarray(result.text_layer.getchannel("A")) > 0
+    assert alpha[:1500].any() and alpha[1500:].any()

@@ -87,7 +87,10 @@ class UnitOutcome:
     layout: TextLayout | None = None
     colors: dict[str, Any] = field(default_factory=dict)
     override_version: int | None = None
+    #: Camada RGBA só do recorte com texto; ``layer_origin`` = (x, y) na página
+    #: (004-C §21: antes, uma camada do tamanho da página por unidade).
     layer: Image.Image | None = None
+    layer_origin: tuple[int, int] = (0, 0)
     composition: Mask | None = None
     #: Unidade travada (``locked``): região copiada do resultado anterior.
     locked_region: Mask | None = None
@@ -466,13 +469,13 @@ def render_page(
             work, rgb, raster, options, fonts, page_text,
         )  # fmt: skip
         if outcome.state in DRAWN and outcome.layer is not None:
-            alpha = np.asarray(outcome.layer.getchannel("A")) > 0
-            if (alpha & drawn).any():
+            alpha, rows, cols = _layer_alpha(outcome)
+            if (alpha & drawn[rows, cols]).any():
                 _revert(work, raster.pixels, outcome)
                 outcome.state, outcome.reasons = "preserved", ["text_overlap"]
                 outcome.layer = None
             else:
-                drawn |= alpha
+                drawn[rows, cols] |= alpha
         outcomes.append(outcome)
 
     # Texto novo não pode cobrir texto original que ficou preservado.
@@ -482,8 +485,8 @@ def render_page(
             kept_text |= unit_text_area(geometry.units[o.unit_id], height, width)
     for o in outcomes:
         if o.state in DRAWN and o.layer is not None:
-            alpha = np.asarray(o.layer.getchannel("A")) > 0
-            if (alpha & kept_text).any():
+            alpha, rows, cols = _layer_alpha(o)
+            if (alpha & kept_text[rows, cols]).any():
                 _revert(work, raster.pixels, o)
                 o.state, o.reasons, o.layer = "preserved", ["covers_preserved_text"], None
 
@@ -495,7 +498,7 @@ def render_page(
         if o.locked_region is not None:
             authorized |= o.locked_region
         if o.state in DRAWN and o.layer is not None and o.masks is not None:
-            text_layer.alpha_composite(o.layer)
+            text_layer.alpha_composite(o.layer, dest=o.layer_origin)
             removal |= o.masks.removal
             authorized |= o.masks.removal
             if o.composition is not None:
@@ -535,6 +538,15 @@ def render_page(
         check=check, seconds=time.perf_counter() - started, state=state, alerts=page_alerts,
         virtual_applied=applied, virtual_conflicts=conflicts,
     )  # fmt: skip
+
+
+def _layer_alpha(outcome: UnitOutcome) -> tuple[Mask, slice, slice]:
+    """Alfa (>0) da camada recortada e as fatias correspondentes da página."""
+    assert outcome.layer is not None
+    x, y = outcome.layer_origin
+    width, height = outcome.layer.size
+    alpha = np.asarray(outcome.layer.getchannel("A")) > 0
+    return alpha, slice(y, y + height), slice(x, x + width)
 
 
 def _apply_patches(
@@ -624,29 +636,36 @@ def _revert(work: Pixels, original: Pixels, outcome: UnitOutcome) -> None:
 
 
 def composite(work: Pixels, layer: Image.Image, raster: Raster) -> Pixels:
-    """Aplica a camada de texto (alfa) sobre o fundo limpo, só onde há texto."""
+    """Aplica a camada de texto (alfa) sobre o fundo limpo, só onde há texto.
+
+    004-C §21: as contas em ponto flutuante são feitas só nos pixels com texto
+    (antes, na página inteira: ~1 GB temporário numa página de 800x16000). O
+    resultado é idêntico, pixel a pixel.
+    """
     final = work.copy()
-    rgba = np.asarray(layer, dtype=np.float64)
-    alpha = rgba[:, :, 3:4] / 255.0
-    where = alpha[:, :, 0] > 0
+    rgba = np.asarray(layer)
+    where = rgba[:, :, 3] > 0
     if not where.any():
         return final
+    src = rgba[where].astype(np.float64)  # (N, 4): só os pixels com texto
+    alpha = src[:, 3:4] / 255.0
     channels = color_channels(work)
     if channels == 1:
-        text = (rgba[:, :, 0] * 0.299 + rgba[:, :, 1] * 0.587 + rgba[:, :, 2] * 0.114)[:, :, None]
+        text = (src[:, 0] * 0.299 + src[:, 1] * 0.587 + src[:, 2] * 0.114)[:, None]
     else:
-        text = rgba[:, :, :3]
-    base = work[:, :, :channels].astype(np.float64)
+        text = src[:, :3]
+    selected = work[where]
+    base = selected[:, :channels].astype(np.float64)
     if raster.has_alpha:
-        base_a = work[:, :, -1:].astype(np.float64) / 255.0
+        base_a = selected[:, -1:].astype(np.float64) / 255.0
         out_a = alpha + base_a * (1 - alpha)
         safe = np.where(out_a > 0, out_a, 1.0)
         mixed = (text * alpha + base * base_a * (1 - alpha)) / safe
-        final[:, :, -1][where] = np.clip(np.rint(out_a[:, :, 0] * 255), 0, 255)[where]
+        selected[:, -1] = np.clip(np.rint(out_a[:, 0] * 255), 0, 255)
     else:
         mixed = text * alpha + base * (1 - alpha)
-    color = np.clip(np.rint(mixed), 0, 255).astype(np.uint8)
-    final[:, :, :channels][where] = color[where]
+    selected[:, :channels] = np.clip(np.rint(mixed), 0, 255).astype(np.uint8)
+    final[where] = selected
     return final
 
 
@@ -852,7 +871,10 @@ def _render_unit(
         work[masks.removal] = raster.pixels[masks.removal]
         outcome.reasons.append(f"text_clipped: {int(outside.sum())} px fora da área")
         return outcome
-    outcome.layer = layer
+    # Guarda só o recorte com texto (camada vazia: um pixel transparente, para que a
+    # unidade continue contando como desenhada, com a sua limpeza autorizada).
+    crop = layer.getbbox() or (0, 0, 1, 1)
+    outcome.layer, outcome.layer_origin = layer.crop(crop), (crop[0], crop[1])
     outcome.state = "rendered"
     # Desenhado, mas sinalizado para revisão humana (a marca ``approved`` registra
     # que uma pessoa já conferiu esta unidade com esta geometria e esta tradução).

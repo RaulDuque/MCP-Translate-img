@@ -177,15 +177,34 @@ def box_mask(height: int, width: int, box: Box) -> Mask:
     return mask
 
 
-def unit_text_area(unit: UnitGeom, height: int, width: int) -> Mask:
-    """União dos polígonos das regiões (ou retângulos, se sem polígono)."""
-    mask = empty_mask(height, width)
+def unit_text_area(
+    unit: UnitGeom,
+    height: int,
+    width: int,
+    *,
+    origin: tuple[int, int] = (0, 0),
+    size: tuple[int, int] | None = None,
+) -> Mask:
+    """União dos polígonos das regiões (ou retângulos, se sem polígono).
+
+    ``origin`` (x, y) e ``size`` (altura, largura): a máscara de um recorte da
+    página, em coordenadas do recorte (004-C §21).
+    """
+    ox, oy = origin
+    rows, cols = size if size is not None else (height, width)
+    canvas = np.zeros((rows, cols), dtype=np.uint8)
     for region in unit.regions:
         if region.polygon:
-            mask |= polygon_mask(height, width, region.polygon)
+            pts = np.array(region.polygon, dtype=np.int32).reshape(-1, 1, 2) - (ox, oy)
+            cv2.fillPoly(canvas, [pts.astype(np.int32)], 1)
         else:
-            mask |= box_mask(height, width, region.bbox)
-    return mask
+            box = region.bbox
+            y0, x0 = max(0, box["y"] - oy), max(0, box["x"] - ox)
+            y1 = min(rows, box["y"] + box["height"] - oy)
+            x1 = min(cols, box["x"] + box["width"] - ox)
+            if y1 > y0 and x1 > x0:
+                canvas[y0:y1, x0:x1] = 1
+    return canvas.astype(bool)
 
 
 def _roi(mask: Mask, pad: int) -> tuple[slice, slice] | None:
