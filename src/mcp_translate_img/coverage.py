@@ -43,7 +43,11 @@ def _load(path: Path) -> dict[str, Any]:
 
 
 def _pairs(output: Path) -> Iterator[tuple[dict[str, Any], dict[str, Any] | None]]:
-    for path in sorted((output / "pages").rglob("*.translation.json")):
+    # 004-C: páginas virtuais (união de imagens) contam uma vez; os grupos absorvidos
+    # saem das páginas reais.
+    paths = [*sorted((output / "pages").rglob("*.translation.json")),
+             *sorted((output / "virtual").rglob("*.translation.json"))]  # fmt: skip
+    for path in paths:
         render = path.with_name(path.name.replace(".translation.json", ".render.json"))
         yield _load(path), (_load(render) if render.is_file() else None)
 

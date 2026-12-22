@@ -117,6 +117,7 @@ def render_key_components(
     visual_review: Mapping[str, Any] | None,
     options: RenderOptions,
     fonts: FontManager,
+    virtual: Sequence[Mapping[str, str]] = (),
 ) -> dict[str, Any]:
     """Componentes da chave de validade, gravados no ``render.json``.
 
@@ -145,7 +146,10 @@ def render_key_components(
         "clean_method": options.clean_method,
         "include_unreviewed": options.include_unreviewed,
         "layers": sorted(options.layers),
-    }
+        # 004-C: partes de unidades virtuais oferecidas a esta imagem (id + digest).
+        **({"virtual": sorted((dict(v) for v in virtual), key=lambda v: v["id"])}
+           if virtual else {}),
+    }  # fmt: skip
 
 
 def key_from_components(comps: Mapping[str, Any]) -> str:
@@ -302,6 +306,16 @@ def render_document(
         "geometry_issues": [i.to_dict() for i in result.geometry.issues],
         "bubbles": [b.to_dict() for b in result.bubbles],
         "units": [o.to_dict() for o in result.outcomes],
+        **(
+            {
+                "virtual": {
+                    "applied": list(result.virtual_applied),
+                    "conflicts": list(result.virtual_conflicts),
+                }
+            }
+            if result.virtual_applied or result.virtual_conflicts
+            else {}
+        ),
         "output": dict(output) if output else None,
         "layers": dict(layers),
         "metrics": {

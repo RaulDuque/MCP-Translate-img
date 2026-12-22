@@ -206,17 +206,19 @@ def _analyze_one(
     protected_regions: frozenset[str] = frozenset(),
     allow_new_regions: bool = True,
     first_pass: OcrResult | None = None,
+    image: Image.Image | None = None,
 ) -> tuple[dict[str, Any], Path | None]:
     """Analisa uma imagem.
 
     ``first_pass``: resultado de OCR já existente (reaproveitado; não relê a página).
     ``second_pass``: ``SecondPassSettings`` da segunda passagem seletiva (004-C),
     ou ``None`` para não executá-la.
+    ``image``: imagem já em memória (janela da união virtual); não lê ``item.path``.
     """
     from mcp_translate_img.language.detect import aggregate_languages
 
     started = time.perf_counter()
-    image = load_rgb(item.path)
+    image = load_rgb(item.path) if image is None else image
     if image.size != (item.info.width, item.info.height):  # pragma: no cover - defensivo
         raise InputValidationError("dimensões mudaram entre a validação e a leitura")
     ocr = first_pass if first_pass is not None else engine.read(image)

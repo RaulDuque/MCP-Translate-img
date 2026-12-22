@@ -174,6 +174,33 @@ def check_page(
     return out
 
 
+def _virtual_currency(project: Path, page_id: str, comps: Mapping[str, Any]) -> list[str]:
+    """004-C: a parte virtual aplicada ainda é a atual (mesma tradução, mesma janela)."""
+    manifest = pj.load_manifest(project) or {}
+    expected: dict[str, str] = {}
+    current = True
+    for vpid, ventry in (manifest.get("virtual") or {}).items():
+        record = ventry.get("render") or {}
+        patches = record.get("patches") or {}
+        if (
+            ventry.get("state") in ("translated", "needs_review")
+            and not record.get("dropped")
+            and isinstance(patches, dict)
+            and page_id in patches
+        ):
+            expected[vpid] = str(patches[page_id])
+            if record.get("translation_sha256") != ventry.get("translation_sha256"):
+                current = False
+    recorded = {str(v.get("id")): str(v.get("digest")) for v in comps.get("virtual") or []
+                if isinstance(v, Mapping)}  # fmt: skip
+    reasons = []
+    if recorded != expected:
+        reasons.append("união virtual alterada depois da renderização")
+    if not current:
+        reasons.append("tradução da união virtual alterada depois da renderização")
+    return reasons
+
+
 def _currency(
     project: Path,
     page_id: str,
@@ -203,6 +230,7 @@ def _currency(
         reasons.append("tradução ausente ou alterada")
     elif _digest(list(translation_pages(data)[0].units)) != comps.get("units"):
         reasons.append("tradução alterada depois da renderização")
+    reasons += _virtual_currency(project, page_id, comps)
     page_review = (visual_review.get("pages") or {}).get(page_id)
     if _digest(page_review or {}) != comps.get("visual_review"):
         reasons.append("revisão visual alterada depois da renderização")

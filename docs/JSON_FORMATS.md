@@ -88,6 +88,10 @@ Para conferir um arquivo, use `translate-img project validate ARQ` ou `validate_
 
 Campos novos por imagem: `regions[].ocr_pass` (`second`/`missing`; ausente = primeira), `regions[].strategy`, `regions[].first_pass_text`, `regions[].uncertain`, o bloco `ocr_second_pass` (OCR bruto da primeira passagem, tentativas, escolha e motivo) e `timing.ocr_second_pass_seconds`. Detalhes em [ADVANCED_OCR.md](ADVANCED_OCR.md). No manifesto: `settings.ocr_second_pass`, e por página `analysis_first_key` e `analysis_reused_first_pass`. Versões: `ENGINE_VERSION` `phase4-c1` e `RENDER_ENGINE_VERSION` `phase4-c1`. Projetos antigos são regravados sem nova tradução automática, porque as traduções anteriores são reaproveitadas.
 
+## União virtual (004-C)
+
+Arquivos em `virtual/<a>+<b>.virtual.{analysis,translation,render}.json`, mais as chaves `virtual` e `seams` em `project.json`, `pages[...].virtual_merged`, `pages[...].render.virtual_applied`, `translation.json → virtual_merged`, `render.json → key_components.virtual` e `render.json → virtual`. Formato completo em [VIRTUAL_PAGES.md](VIRTUAL_PAGES.md). `review.json → pages[...].seam_below` (`auto` | `independent`).
+
 ## `project.json`
 
 | Campo | Conteúdo |

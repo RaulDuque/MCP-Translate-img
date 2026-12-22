@@ -78,11 +78,28 @@ def _manifest(project: Path) -> dict[str, Any]:
     return manifest
 
 
-def _translation(project: Path, manifest: Mapping[str, Any], page_id: str) -> dict[str, Any]:
+def _entry(manifest: Mapping[str, Any], page_id: str) -> dict[str, Any]:
+    """Página real ou virtual (004-C: união de imagens consecutivas)."""
     entry = (manifest.get("pages") or {}).get(page_id)
     if entry is None:
+        entry = (manifest.get("virtual") or {}).get(page_id)
+    if entry is None:
         raise InputValidationError(f"página {page_id!r} não existe no projeto")
-    path = pj.page_file(project, entry, ".translation.json")
+    return dict(entry)
+
+
+def _is_virtual(manifest: Mapping[str, Any], page_id: str) -> bool:
+    return page_id in (manifest.get("virtual") or {})
+
+
+def _translation(project: Path, manifest: Mapping[str, Any], page_id: str) -> dict[str, Any]:
+    entry = _entry(manifest, page_id)
+    if _is_virtual(manifest, page_id):
+        from mcp_translate_img.translation.virtual_project import virtual_rel
+
+        path: Path | None = project / f"{virtual_rel(str(entry['path']))}.translation.json"
+    else:
+        path = pj.page_file(project, entry, ".translation.json")
     data = None if path is None else pj._verified_translation(path, entry, page_id, entry["path"])
     if data is None:
         raise InputValidationError(
@@ -215,6 +232,17 @@ def _list_pages(project: Path) -> list[dict[str, Any]]:
             "needs_review": entry.get("needs_review"), "render_state": record.get("state"),
             "pending_refresh": entry.get("review_digest") != review.page_digest(pid),
         })  # fmt: skip
+    for vid, ventry in sorted((manifest.get("virtual") or {}).items()):
+        if ventry.get("state") not in ("translated", "needs_review"):
+            continue
+        record = ventry.get("render") or {}
+        rows.append({
+            "page_id": vid, "path": ventry.get("path"), "chapter": ventry.get("chapter"),
+            "virtual": True, "pages": ventry.get("pages"),
+            "translation_state": ventry.get("state"), "units": ventry.get("units"),
+            "needs_review": ventry.get("needs_review"), "render_state": record.get("state"),
+            "pending_refresh": ventry.get("review_digest") != review.page_digest(vid),
+        })  # fmt: skip
     return rows
 
 
@@ -229,7 +257,7 @@ def _list_units(project: Path, page_id: str, pending_only: bool) -> list[dict[st
     data = _translation(project, manifest, page_id)
     review = load_review(project / REVIEW_FILE)
     visual_page = (_visual(project).get("pages") or {}).get(page_id) or {}
-    entry = manifest["pages"][page_id]
+    entry = _entry(manifest, page_id)
     rendered = _rendered(project, entry)
     applied = entry.get("review_digest") == review.page_digest(page_id)
     views = [_unit_view(u, review, visual_page, rendered, applied)
@@ -514,7 +542,7 @@ def _visual_edit(
                 f"{unit_id}: versão visual atual {current}, esperada {expected_version}; "
                 "nada foi gravado"
             )
-        entry = manifest["pages"][page_id]
+        entry = _entry(manifest, page_id)
         result = vr.set_override(review, page_id, str(entry["sha256"]), unit_id,
                                  vr.unit_basis(unit, text), dict(changes))  # fmt: skip
         payload = (json.dumps(review, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
@@ -570,6 +598,8 @@ def preview_page(
     from mcp_translate_img.render.raster import load_raster
 
     manifest = _manifest(project)
+    if _is_virtual(manifest, page_id):
+        raise InputValidationError("prévia de união virtual: renderize as duas imagens do par")
     data = json.loads(json.dumps(_translation(project, manifest, page_id)))
     entry = manifest["pages"][page_id]
     for unit in data["units"]:
@@ -637,6 +667,10 @@ def refresh(
     manifest = _manifest(project)
     paths = []
     for pid in page_ids:
+        if _is_virtual(manifest, pid):  # união virtual: as duas imagens do par
+            for real in _entry(manifest, pid).get("pages") or []:
+                paths.append(str(manifest["pages"][real]["path"]))
+            continue
         entry = (manifest.get("pages") or {}).get(pid)
         if entry is None:
             raise InputValidationError(f"página {pid!r} não existe no projeto")

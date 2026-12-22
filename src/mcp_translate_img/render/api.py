@@ -237,6 +237,7 @@ def render_one(
     doc_rel: str | None = None,
     keep_previous_on_failure: bool = False,
     key_components: Mapping[str, Any] | None = None,
+    patches: Sequence[Any] = (),
 ) -> dict[str, Any]:
     """Renderiza e grava uma página: PNG + camadas + ``render.json`` (por último).
 
@@ -252,7 +253,7 @@ def render_one(
         previous = load_previous(root, out_name, doc_rel or f"{stem}.render.json", raster)
     result = render_page(
         raster, spec.units, page_id=spec.id, options=options, fonts=fonts,
-        overrides=overrides, analysis_regions=regions, previous=previous,
+        overrides=overrides, analysis_regions=regions, previous=previous, patches=patches,
     )  # fmt: skip
     final_png, layer_bytes, problems = build_outputs(raster, result, options)
     failed = final_png is None

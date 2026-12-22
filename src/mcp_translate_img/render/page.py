@@ -125,6 +125,21 @@ class UnitOutcome:
         }
 
 
+@dataclass(frozen=True)
+class VirtualPatch:
+    """Parte de uma unidade virtual (004-C §12) que cabe a este arquivo.
+
+    ``mask``: pixels autorizados da parte (linhas ``y0`` a ``y0 + altura``);
+    ``pixels``: resultado da janela já validado nessas linhas.
+    """
+
+    virtual_id: str
+    y0: int
+    pixels: Pixels
+    mask: Mask
+    digest: str
+
+
 @dataclass
 class PageRender:
     final: Pixels
@@ -139,6 +154,9 @@ class PageRender:
     seconds: float
     state: str
     alerts: list[str] = field(default_factory=list)
+    #: Unidades virtuais aplicadas a este arquivo e as recusadas por conflito.
+    virtual_applied: list[str] = field(default_factory=list)
+    virtual_conflicts: list[str] = field(default_factory=list)
 
     @property
     def summary(self) -> dict[str, int]:
@@ -389,9 +407,12 @@ def render_page(
     overrides: PageOverrides | None = None,
     analysis_regions: Mapping[str, Mapping[str, Any]] | None = None,
     previous: PreviousRender | None = None,
+    patches: Sequence[VirtualPatch] = (),
 ) -> PageRender:
     """Renderiza uma página. ``previous``: resultado anterior íntegro da mesma imagem,
-    usado só por unidades travadas (``locked``)."""
+    usado só por unidades travadas (``locked``). ``patches``: partes de unidades
+    virtuais desta imagem (004-C); entram na máscara autorizada e na mesma
+    verificação de pixels da página."""
     started = time.perf_counter()
     height, width = raster.height, raster.width
     rgb = raster.rgb()
@@ -493,11 +514,13 @@ def render_page(
             and ov_unit.basis == unit_basis(raw_unit, unit_text(raw_unit) or "")
         )
     final = composite(work, text_layer, raster)
+    applied, conflicts = _apply_patches(final, authorized, patches, page_alerts)
     check = check_page(raster, final, authorized)
     summary_states = {o.state for o in outcomes}
     if not check.ok:
         state = "failed"
         final = raster.pixels.copy()
+        applied = []
     elif not outcomes:
         state = "rendered"
     elif not summary_states & set(DRAWN):
@@ -510,7 +533,39 @@ def render_page(
         final=final, clean=clean, text_layer=text_layer, removal=removal,
         authorized=authorized, outcomes=outcomes, bubbles=detected, geometry=geometry,
         check=check, seconds=time.perf_counter() - started, state=state, alerts=page_alerts,
+        virtual_applied=applied, virtual_conflicts=conflicts,
     )  # fmt: skip
+
+
+def _apply_patches(
+    final: Pixels, authorized: Mask, patches: Sequence[VirtualPatch], alerts: list[str]
+) -> tuple[list[str], list[str]]:
+    """Aplica as partes virtuais que não colidem com o que a página já alterou."""
+    applied: list[str] = []
+    conflicts: list[str] = []
+    height = final.shape[0]
+    for patch in patches:
+        rows = patch.mask.shape[0]
+        y0, y1 = patch.y0, patch.y0 + rows
+        if (
+            y0 < 0
+            or y1 > height
+            or patch.mask.shape[1] != final.shape[1]
+            or patch.pixels.shape != (rows, final.shape[1], final.shape[2])
+        ):
+            conflicts.append(patch.virtual_id)
+            alerts.append(f"virtual_conflict: {patch.virtual_id}: dimensões incompatíveis")
+            continue
+        if (authorized[y0:y1] & patch.mask).any():
+            # A página já alterou estes pixels: aplicar os dois misturaria resultados.
+            conflicts.append(patch.virtual_id)
+            alerts.append(f"virtual_conflict: {patch.virtual_id}: área já usada pela página")
+            continue
+        region = final[y0:y1]
+        region[patch.mask] = patch.pixels[patch.mask]
+        authorized[y0:y1] |= patch.mask
+        applied.append(patch.virtual_id)
+    return applied, conflicts
 
 
 @dataclass

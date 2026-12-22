@@ -160,8 +160,10 @@ def _check_unit(key: str, raw: Any) -> dict[str, Any]:
 
 def _check_page(key: str, raw: Any) -> dict[str, Any]:
     where = f"review.json pages[{key!r}]"
-    if not isinstance(raw, dict) or set(raw) - {"merge", "split", "order", "basis"}:
-        raise TranslationInputError(f"{where}: use apenas merge, split, order e basis")
+    if not isinstance(raw, dict) or set(raw) - {"merge", "split", "order", "basis", "seam_below"}:
+        raise TranslationInputError(f"{where}: use apenas merge, split, order, basis e seam_below")
+    if raw.get("seam_below", "auto") not in ("auto", "independent"):
+        raise TranslationInputError(f"{where}.seam_below: 'auto' ou 'independent'")
 
     def str_list(value: Any, name: str) -> list[str]:
         if not isinstance(value, list) or not all(isinstance(v, str) for v in value):

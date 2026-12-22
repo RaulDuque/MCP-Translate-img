@@ -46,6 +46,7 @@ from mcp_translate_img.errors import (
 )
 from mcp_translate_img.ingestion.ingest import ingest, natural_key
 from mcp_translate_img.ingestion.paths import validate_relative_name
+from mcp_translate_img.render import virtual_render as vr
 from mcp_translate_img.render.api import output_names, render_one
 from mcp_translate_img.render.document import (
     key_from_components,
@@ -56,7 +57,7 @@ from mcp_translate_img.render.document import (
 )
 from mcp_translate_img.render.fonts import FontManager
 from mcp_translate_img.render.integrity import PageCheck, check_page
-from mcp_translate_img.render.page import RenderOptions
+from mcp_translate_img.render.page import RenderOptions, VirtualPatch
 from mcp_translate_img.render.raster import load_raster
 from mcp_translate_img.render.review import VISUAL_REVIEW_FILE, load_visual_review
 from mcp_translate_img.safe_output import (
@@ -92,10 +93,13 @@ class RenderProjectReport:
     page_seconds: dict[str, float] = field(default_factory=dict)
     seconds: float = 0.0
     interrupted: bool = False
+    #: Uniões virtuais recusadas por par incompleto (004-C §13).
+    virtual_dropped: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "project": str(self.project),
+            "virtual_dropped": self.virtual_dropped,
             "dry_run": self.dry_run,
             "rendered": self.rendered,
             "reused": self.reused,
@@ -241,19 +245,34 @@ def _render_all(
     with ingest(Path(source), config) as batch:
         items = sorted(batch.images, key=lambda i: natural_key(i.name))
         total = len(items)
+        by_name = {i.name: i for i in items}
+        wanted = {
+            pj.page_id_for(i.name) for i in items
+            if pj.page_id_for(i.name) in entries
+            and _selected(i.name, str(entries[pj.page_id_for(i.name)].get("chapter", ".")),
+                          pages, chapters)
+        }  # fmt: skip
+        # 004-C §12: janelas das uniões virtuais primeiro; cada página recebe a sua parte.
+        offered = vr.prepare(project, manifest, by_name, review, options, fonts,
+                             {str(entries[p].get("chapter", ".")) for p in wanted})  # fmt: skip
+        for parts in offered.values():
+            for patch in parts:
+                record = manifest["virtual"][patch.virtual_id]["render"]
+                record["pending"] = True
+                wanted.update(record.get("patches") or {})  # o par é renderizado junto
+        pj._save_manifest(project, manifest)
         for number, item in enumerate(items, start=1):
             pid = pj.page_id_for(item.name)
             entry = entries.get(pid)
             if entry is None or entry.get("state") == "missing":
                 report.skipped.append(item.name)
                 continue
-            chapter = str(entry.get("chapter", "."))
-            if not _selected(item.name, chapter, pages, chapters):
+            if pid not in wanted:
                 continue
             t0 = time.perf_counter()
             try:
                 action = _render_entry(project, entry, pid, item, names[item.name], review,
-                                       options, fonts, force)  # fmt: skip
+                                       options, fonts, force, offered.get(pid, ()))  # fmt: skip
             except (KeyboardInterrupt, SystemExit):
                 pj._save_manifest(project, manifest)
                 raise
@@ -277,6 +296,18 @@ def _render_all(
                 f"({(entry.get('render') or {}).get('state')})")  # fmt: skip
             pj._save_manifest(project, manifest)
 
+        def rerender(pid: str, vpid: str) -> None:
+            entry = entries[pid]
+            item = by_name[str(entry["path"])]
+            offered[pid] = [p for p in offered.get(pid, []) if p.virtual_id != vpid]
+            _render_entry(project, entry, pid, item, names[item.name], review, options, fonts,
+                          [item.name], offered[pid])  # fmt: skip
+            say(f"{item.name}: refeita sem a união virtual {vpid} (par incompleto)")
+
+        for vpid in vr.reconcile(project, manifest, offered, rerender):
+            report.virtual_dropped.append(vpid)
+        pj._save_manifest(project, manifest)
+
 
 def _render_entry(
     project: Path,
@@ -288,6 +319,7 @@ def _render_entry(
     options: RenderOptions,
     fonts: FontManager,
     force: Sequence[str],
+    patches: Sequence[VirtualPatch] = (),
 ) -> str:
     record: dict[str, Any] = entry.setdefault("render", {})
     if entry.get("sha256") != item.sha256:
@@ -316,6 +348,7 @@ def _render_entry(
     comps = render_key_components(
         image_sha256=item.sha256, units=spec.units, analysis_digest=entry.get("analysis_sha256"),
         visual_review=page_review, options=options, fonts=fonts,
+        virtual=[{"id": p.virtual_id, "digest": p.digest} for p in patches],
     )  # fmt: skip
     key = key_from_components(comps)
     forced = any(fnmatch.fnmatchcase(item.name, p) for p in force)
@@ -329,7 +362,7 @@ def _render_entry(
         root=project, spec=spec, raster=raster, out_name=f"{CHAPTERS_DIR}/{out_png}",
         options=options, fonts=fonts, review=review, regions=regions, inputs=inputs, key=key,
         doc_rel=doc_rel, keep_previous_on_failure=_previous_valid_output(project, record),
-        key_components=comps,
+        key_components=comps, patches=patches,
     )  # fmt: skip
     if doc["state"] == "failed" and _previous_valid_output(project, record):
         record["errors"] = list(doc["alerts"]) or ["falha de validação"]
@@ -343,6 +376,10 @@ def _render_entry(
         output=output.get("file"), output_sha256=output.get("sha256"), units=doc["summary"],
         seconds=doc["metrics"]["seconds"], errors=list(doc["alerts"]), updated_at=pj._now(),
     )  # fmt: skip
+    applied = set((doc.get("virtual") or {}).get("applied") or [])
+    if applied:
+        record["virtual_applied"] = {p.virtual_id: p.digest for p in patches
+                                     if p.virtual_id in applied}  # fmt: skip
     return "failed" if doc["state"] == "failed" else "rendered"
 
 
@@ -363,6 +400,7 @@ def render_status(project: Path, *, verify: bool = False) -> dict[str, Any]:
     if manifest is None:
         raise InputValidationError(f"{project} não contém um projeto (project.json)")
     checks = _page_checks(project, manifest, load_bytes=False) if verify else {}
+    incomplete = vr.consistency(manifest)
     rows = []
     for pid, entry in sorted(manifest["pages"].items(),
                              key=lambda kv: natural_key(str(kv[1]["path"]))):  # fmt: skip
@@ -370,6 +408,10 @@ def render_status(project: Path, *, verify: bool = False) -> dict[str, Any]:
         row = {"page": entry["path"], "chapter": entry.get("chapter"),
                "translation_state": entry.get("state"), "render_state": record.get("state"),
                "output": record.get("output"), "units": record.get("units")}  # fmt: skip
+        if record.get("virtual_applied"):
+            row["virtual_applied"] = sorted(record["virtual_applied"])
+        if pid in incomplete:
+            row["virtual_problem"] = incomplete[pid]
         if verify and record.get("render_file"):
             check = checks[pid]
             row["integrity_ok"] = check.current or check.stale
@@ -377,10 +419,19 @@ def render_status(project: Path, *, verify: bool = False) -> dict[str, Any]:
             row["stale"] = check.stale
             row["problems"] = check.reasons
         rows.append(row)
+    virtual_rows = [
+        {"virtual_page": v.get("path"), "pages": v.get("pages"), "state": v.get("state"),
+         "render_state": (v.get("render") or {}).get("state"),
+         "dropped": bool((v.get("render") or {}).get("dropped")),
+         "pending": bool((v.get("render") or {}).get("pending"))}
+        for _, v in sorted((manifest.get("virtual") or {}).items())
+    ]  # fmt: skip
     return {
         "summary": manifest.get("render_summary"),
         "work_mode": project_mode(manifest),
         "pages": rows,
+        "virtual": virtual_rows,
+        "seams": manifest.get("seams") or {},
     }
 
 
@@ -438,6 +489,7 @@ def plan_export(
 ) -> ExportPlan:
     """Decide o que entra na exportação; nada é gravado."""
     checks = _page_checks(project, manifest, load_bytes=True)
+    incomplete = vr.consistency(manifest)
     plan = ExportPlan(mode, [], [], 0, 0, set())
     for pid, entry in sorted(manifest["pages"].items(),
                              key=lambda kv: natural_key(str(kv[1]["path"]))):  # fmt: skip
@@ -450,6 +502,8 @@ def plan_export(
         if not check.current or check.data is None or check.output is None:
             prefix = "obsoleta: " if check.stale else ""
             reason = prefix + ("; ".join(check.reasons) or "sem imagem atual")
+        elif pid in incomplete:
+            reason = incomplete[pid]
         elif check.state == "review" and not include_review:
             reason = "em revisão (excluída por opção)"
         standing = page_standing(check.units)

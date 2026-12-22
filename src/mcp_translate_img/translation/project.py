@@ -129,6 +129,7 @@ FUTURE_PAGE_STATES = ("cleaning", "cleaned", "rendering", "rendered")
 _MANAGED_TOP = {
     "pages", "exports", PROJECT_FILE, REVIEW_FILE, MEMORY_FILE, LOCAL_FILE,
     "chapters", "layers", "visual-review.json",  # Fase 4 (renderização)
+    "virtual",  # 004-C: união virtual
 }  # fmt: skip
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _HASH_FIELDS = (
@@ -196,6 +197,8 @@ class ProjectOptions:
     llm: LlmSettings | None = None
     #: Segunda passagem seletiva de OCR (004-C §7). Ligada por padrão.
     ocr_second_pass: bool = True
+    #: União virtual de imagens consecutivas (004-C §10). Ligada por padrão.
+    virtual_union: bool = True
 
     def __post_init__(self) -> None:
         if self.contextual not in CONTEXTUAL_MODES:
@@ -227,6 +230,7 @@ class ProjectOptions:
             "contextual": self.contextual,
             "contextual_model": self.llm.model_path.name if self.llm else None,
             "ocr_second_pass": self.ocr_second_pass,
+            "virtual_union": self.virtual_union,
         }
 
 
@@ -356,6 +360,22 @@ def validate_manifest(data: dict[str, Any], where: str) -> dict[str, Any]:
     for name in ("history", "chapters"):
         if name in data and not isinstance(data[name], list):
             raise fail(f"'{name}' deve ser lista")
+    virtual = data.get("virtual", {})
+    if not isinstance(virtual, dict):
+        raise fail("'virtual' deve ser objeto")
+    for vid, ventry in virtual.items():
+        path = ventry.get("path") if isinstance(ventry, dict) else None
+        if not isinstance(path, str) or safe_page_path(path) is None or vid != page_id_for(path):
+            raise fail(f"página virtual {vid!r}: caminho ausente, inseguro ou sem correspondência")
+        parts = ventry.get("pages")
+        if parts is not None and (
+            not isinstance(parts, list) or len(parts) != 2 or not all(p in pages for p in parts)
+        ):
+            raise fail(f"página virtual {vid!r}: par de páginas inválido")
+        for name in _HASH_FIELDS:
+            value = ventry.get(name)
+            if value is not None and (not isinstance(value, str) or not _SHA256.match(value)):
+                raise fail(f"página virtual {vid!r}: {name} inválido")
     return data
 
 
@@ -531,7 +551,13 @@ def _previous_machine(
     return out
 
 
-def translation_key(ctx: _Context, analysis_sha: str, page_id: str, languages: set[str]) -> str:
+def translation_key(
+    ctx: _Context,
+    analysis_sha: str,
+    page_id: str,
+    languages: set[str],
+    merged: Mapping[str, str] | None = None,
+) -> str:
     provider = ctx.provider
     assert provider is not None
     routes: dict[str, Any] = {}
@@ -554,6 +580,8 @@ def translation_key(ctx: _Context, analysis_sha: str, page_id: str, languages: s
             "chapter_depth": ctx.options.chapter_depth,
             "min_language_confidence": ctx.config.language_min_confidence,
             **_contextual_identity(ctx),
+            # 004-C: grupos absorvidos por unidades virtuais (só quando há algum).
+            **({"virtual_merged": dict(sorted(merged.items()))} if merged else {}),
         }
     )
 
@@ -672,6 +700,7 @@ def _analyze_page(
     page_id: str | None = None,
     previous: dict[str, Any] | None = None,
     reuse_first_pass: bool = False,
+    image: Any = None,
 ) -> dict[str, Any]:
     from mcp_translate_img.analysis import _analyze_one  # reutiliza a Fase 2
     from mcp_translate_img.language.detect import manual_language
@@ -693,6 +722,7 @@ def _analyze_page(
         protected_regions=protected,
         allow_new_regions=allow_new,
         first_pass=(_first_pass_from(previous, item) if reuse_first_pass and previous else None),
+        image=image,
     )
     return {
         "schema": ANALYSIS_SCHEMA,
@@ -719,12 +749,15 @@ def _translate_page(
     *,
     previous: dict[str, Any] | None = None,
     forced: bool = False,
+    merged: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     parsed = parse_analysis(analysis, chapter_override={path: chapter})
     page = parsed.pages[0]
+    merged = merged or {}
     units = [
         replace(u, id=f"{page_id}/{u.group_id}", page_id=page_id, chapter_id=chapter)
         for u in page.units
+        if u.group_id not in merged  # absorvido por uma unidade virtual (004-C)
     ]
     structure: StructureResult = apply_structure(
         units, ctx.review.pages.get(page_id, {}), page_size=(page.width, page.height)
@@ -785,7 +818,12 @@ def _translate_page(
         "orphans": list(applied.orphans),
         "structure_issues": [i.to_dict() for i in structure.issues],
         "summary": _unit_summary(unit_dicts, len(structure.issues)),
-    }
+        **(
+            {"virtual_merged": [{"group_id": g, "virtual_page": v}
+                                for g, v in sorted(merged.items())]}
+            if merged else {}
+        ),
+    }  # fmt: skip
 
 
 _PRESERVED_FIELDS = ("raw_translation", "styled_translation", "final_translation", "origin")
@@ -1002,12 +1040,14 @@ def _process(
                 report.failed.append(err.name)
         items = sorted(batch.images, key=lambda i: natural_key(i.name))
         total = len(items)
+        selected: dict[str, IngestedImage] = {}
         for number, item in enumerate(items, start=1):
             pid = page_id_for(item.name)
             chapter = chapter_for(item.name, ctx.options.chapter_depth)
             seen.add(pid)
             if not _selected(item.name, chapter, ctx.options):
                 continue
+            selected[pid] = item
             entry = pages.setdefault(pid, {"path": item.name, "state": "pending"})
             entry.update(path=item.name, chapter=chapter)
             started = time.perf_counter()
@@ -1034,6 +1074,10 @@ def _process(
                 entry["seconds"] = round(elapsed, 4)
             say(f"[{number}/{total}] {item.name}: {action} ({entry['state']})")
             _save_manifest(out_dir, manifest)
+        # 004-C §10: emendas entre imagens consecutivas (depois de todas as páginas).
+        from mcp_translate_img.translation.virtual_project import process_virtual
+
+        process_virtual(ctx, selected, out_dir, manifest, report, say)
     for pid, entry in pages.items():
         if pid not in seen and entry.get("state") != "missing":
             entry["previous_state"] = entry.get("state")
@@ -1134,6 +1178,7 @@ def _process_page(
             ctx, item, page_id=pid, previous=analysis, reuse_first_pass=reuse_first
         )
         _write_json(out_dir, f"{rel}.analysis.json", analysis)
+        entry.pop("virtual_merged", None)  # grupos mudaram: a emenda é refeita depois
         entry.update(sha256=item.sha256, analysis_key=a_key, analysis_first_key=first_key,
                      state="analyzed", analysis_sha256=_digest(analysis["images"]),
                      analysis_reused_first_pass=reuse_first)  # fmt: skip
@@ -1142,6 +1187,37 @@ def _process_page(
         redo_translation = False
 
     # 2. Tradução — refeita se a análise, o motor, o estilo, o glossário ou a revisão mudaram.
+    return _translate_entry(
+        ctx, item.name, pid, chapter, entry, out_dir, analysis,
+        previous=previous_translation, forced=forced, redo=redo_translation,
+    )  # fmt: skip
+
+
+def merged_of(ctx: _Context, entry: Mapping[str, Any]) -> dict[str, str]:
+    """Grupos da página absorvidos por unidades virtuais (vazio com a união desligada)."""
+    merged = entry.get("virtual_merged")
+    if not ctx.options.virtual_union or not isinstance(merged, dict):
+        return {}
+    return {str(k): str(v) for k, v in merged.items()}
+
+
+def _translate_entry(
+    ctx: _Context,
+    name: str,
+    pid: str,
+    chapter: str,
+    entry: dict[str, Any],
+    out_dir: Path,
+    analysis: dict[str, Any],
+    *,
+    previous: dict[str, Any] | None,
+    forced: bool = False,
+    redo: bool = False,
+    rel: str | None = None,
+    extra: Mapping[str, Any] | None = None,
+) -> str:
+    """Traduz (ou reaproveita) uma página, real ou virtual, e atualiza ``entry``."""
+    rel = rel or f"pages/{name}"
     if ctx.provider is None:
         ctx.provider = ctx.make_provider()
     if ctx.options.contextual == "hybrid" and ctx.reviser is None:
@@ -1150,21 +1226,24 @@ def _process_page(
     languages = {
         str(g.get("language", {}).get("language") or "und") for g in analysis["images"][0]["groups"]
     }
-    t_key = translation_key(ctx, entry["analysis_sha256"], pid, languages)
+    merged = merged_of(ctx, entry)
+    t_key = translation_key(ctx, entry["analysis_sha256"], pid, languages, merged)
     if (
-        not redo_translation
+        not redo
         and not forced
         and entry.get("translation_key") == t_key
-        and previous_translation is not None
+        and previous is not None
         and entry.get("translation_analysis_sha256") == entry["analysis_sha256"]
         and entry.get("state") in ("translated", "needs_review")
     ):
-        _remember(ctx, chapter, previous_translation.get("units") or [])
+        _remember(ctx, chapter, previous.get("units") or [])
         return "reused"
     entry["state"] = "translating"
     translation = _translate_page(
-        ctx, analysis, pid, item.name, chapter, previous=previous_translation, forced=forced
+        ctx, analysis, pid, name, chapter, previous=previous, forced=forced, merged=merged
     )
+    if extra:
+        translation.update(extra)
     digest = _write_json(out_dir, f"{rel}.translation.json", translation)
     _remember(ctx, chapter, translation["units"])
     summary = translation["summary"]
@@ -1201,10 +1280,11 @@ def _finalize_manifest(
     states: dict[str, int] = {}
     for entry in pages.values():
         states[entry["state"]] = states.get(entry["state"], 0) + 1
-    report.units = sum(int(e.get("units", 0)) for e in pages.values() if e["state"] != "missing")
-    report.needs_review_units = sum(
-        int(e.get("needs_review", 0)) for e in pages.values() if e["state"] != "missing"
-    )
+    live = [e for e in pages.values() if e["state"] != "missing"]
+    live += [v for v in (manifest.get("virtual") or {}).values()
+             if v.get("state") in ("translated", "needs_review")]  # fmt: skip
+    report.units = sum(int(e.get("units", 0)) for e in live)
+    report.needs_review_units = sum(int(e.get("needs_review", 0)) for e in live)
     manifest.update(
         work={
             "id": ctx.options.work_id or Path(info.path).stem,
@@ -1249,6 +1329,8 @@ def _finalize_manifest(
 
 
 def _write_exports(ctx: _Context, out_dir: Path, manifest: dict[str, Any]) -> None:
+    from mcp_translate_img.translation.virtual_project import virtual_units_of
+
     pages_data = []
     for chapter in manifest["chapters"]:
         chapter_plain: list[str] = []
@@ -1273,6 +1355,18 @@ def _write_exports(ctx: _Context, out_dir: Path, manifest: dict[str, Any]) -> No
             script = exporter.script_text(data["units"], ctx.style)
             if script is not None:
                 chapter_script.append(f"{header}\n{script}")
+            for vpid, ventry in sorted((manifest.get("virtual") or {}).items()):
+                if (ventry.get("pages") or [None])[0] != pid:
+                    continue
+                vunits = virtual_units_of(out_dir, manifest, vpid)
+                if not vunits:
+                    continue
+                vheader = f"=== {ventry['path']} (união virtual) ==="
+                pages_data.append({"path": ventry["path"], "units": vunits, "orphans": []})
+                chapter_plain.append(f"{vheader}\n\n{exporter.plain_text(vunits)}")
+                vscript = exporter.script_text(vunits, ctx.style)
+                if vscript is not None:
+                    chapter_script.append(f"{vheader}\n{vscript}")
         folder = "" if chapter["id"] == "." else f"{chapter['id']}/"
         _write_text(out_dir, f"exports/{folder}capitulo.txt", "\n".join(chapter_plain))
         if chapter_script:
@@ -1322,6 +1416,7 @@ def options_from_manifest(manifest: dict[str, Any], **overrides: Any) -> Project
         # O modo é retomado; servidor e modelo (caminhos locais) vêm da linha de comando.
         "contextual": s.get("contextual", "off"),
         "ocr_second_pass": bool(s.get("ocr_second_pass", True)),
+        "virtual_union": bool(s.get("virtual_union", True)),
     }
     base.update({k: v for k, v in overrides.items() if v is not None})
     if not base["target_language"]:

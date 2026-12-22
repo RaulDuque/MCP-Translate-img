@@ -297,6 +297,10 @@ def _project_selection(parser: argparse.ArgumentParser) -> None:
         "--no-ocr-second-pass", action="store_true",
         help="desligar a segunda passagem seletiva de OCR (docs/ADVANCED_OCR.md)",
     )  # fmt: skip
+    parser.add_argument(
+        "--no-virtual-union", action="store_true",
+        help="não unir balões cortados entre imagens consecutivas (docs/VIRTUAL_PAGES.md)",
+    )  # fmt: skip
     parser.add_argument("--reading-order", choices=["ltr", "rtl"])
     llm = parser.add_argument_group(
         "motor contextual local (experimental; nada sai da máquina, sem download automático)"
@@ -448,6 +452,7 @@ def run_project_cmd(args: argparse.Namespace, config: AppConfig) -> int:
         "retry_failed": False if args.no_retry_failed else None,
         "ocr_profile": args.ocr_profile,
         "ocr_second_pass": False if args.no_ocr_second_pass else None,
+        "virtual_union": False if args.no_virtual_union else None,
         "reading_direction": args.reading_order,
         "global_glossary": args.glossary,
         "work_glossary": args.work_glossary,
