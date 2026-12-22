@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -277,6 +278,13 @@ def test_hybrid_revises_only_flagged_units_and_keeps_alternative() -> None:
     assert results[0].alternatives[0]["engine"] == "motor rápido"
     assert results[1].text == "Obrigado." and not results[1].alternatives
     assert "alternatives" in results[0].to_dict()
+    record = results[0].alternatives[0]
+    assert record["routed"] == ["possible_negation_loss"]
+    assert record["resolved"] == ["possible_negation_loss"] and record["introduced"] == []
+    assert record["reason"] == "resolves_routed_problem" and record["divergent"]
+    # Adotada, continua pendente de revisão humana (regra 21).
+    assert results[0].needs_review
+    assert "tradução contextual adotada: revisar" in results[0].review_reasons
 
 
 def test_hybrid_keeps_fast_translation_when_reviser_is_not_better() -> None:
@@ -313,6 +321,9 @@ def test_hybrid_reviser_failure_keeps_fast_translation() -> None:
 
 
 def _llm(tmp_path: Path) -> LlmSettings:
+    # Arquivos presentes (conteúdo falso): o servidor nunca é iniciado nestes testes.
+    (tmp_path / "llama-server.exe").write_bytes(b"x")
+    (tmp_path / "modelo-local.gguf").write_bytes(b"x")
     return LlmSettings(server_binary=tmp_path / "llama-server.exe",
                        model_path=tmp_path / "modelo-local.gguf")  # fmt: skip
 
@@ -322,7 +333,7 @@ def test_project_options_validate_contextual_mode(tmp_path: Path) -> None:
 
     with pytest.raises(ConfigError, match="inválido"):
         pj.ProjectOptions(target_language="pt-BR", contextual="sempre", llm=_llm(tmp_path))
-    with pytest.raises(ConfigError, match="servidor e o modelo"):
+    with pytest.raises(ConfigError, match="servidor e modelo locais não informados"):
         pj.ProjectOptions(target_language="pt-BR", contextual="full")
 
 
@@ -356,3 +367,71 @@ def test_project_context_never_crosses_chapters(tmp_path: Path) -> None:
     assert data["settings"]["contextual"] == "full"
     assert data["settings"]["contextual_model"] == "modelo-local.gguf"
     assert str(tmp_path) not in manifest and "llama-server" not in manifest
+
+
+def test_hybrid_fewer_alerts_alone_is_not_enough() -> None:
+    """004-C §15: a contextual que não resolve o problema encaminhado não é adotada,
+    mesmo com menos alertas no total."""
+    from mcp_translate_img.translation.engine import decide_second_opinion
+
+    fast = DictProvider({"I won't go.": "Eu vou."})
+    (current,) = translate_units(_units("I won't go."), fast, SETTINGS)
+    other = DictProvider({"I won't go.": "Vou."})
+    (alternative,) = translate_units(_units("I won't go."), other, SETTINGS)
+    decision = decide_second_opinion(current, alternative, ["possible_negation_loss"])
+    assert decision["adopted"] is False
+    assert decision["reason"] == "no_routed_problem_resolved"
+
+
+def test_hybrid_rejects_contextual_that_introduces_a_problem() -> None:
+    from mcp_translate_img.translation.engine import decide_second_opinion
+
+    fast = DictProvider({"I won't go to 3 places.": "Eu vou a 3 lugares."})
+    (current,) = translate_units(_units("I won't go to 3 places."), fast, SETTINGS)
+    llm = DictProvider({"I won't go to 3 places.": "Eu não vou a lugares."})
+    (alternative,) = translate_units(_units("I won't go to 3 places."), llm, SETTINGS)
+    codes = {c["code"] for c in alternative.checks}
+    assert "possible_number_loss" in codes
+    decision = decide_second_opinion(current, alternative, ["possible_negation_loss"])
+    assert decision["adopted"] is False and "possible_number_loss" in decision["introduced"]
+
+
+def test_hybrid_routes_glossary_violation() -> None:
+    from mcp_translate_img.translation.engine import routing_reasons
+
+    fast = DictProvider({"Hello.": "Olá."})
+    (result,) = translate_units(_units("Hello."), fast, SETTINGS)
+    assert routing_reasons(result) == []
+    flagged = replace(result, glossary_violations=({"term": "X", "blocking": True},))
+    assert routing_reasons(flagged) == ["glossary_violation"]
+
+
+def test_missing_model_fails_clearly_or_falls_back_explicitly(tmp_path: Any) -> None:
+    """004-C §16: sem modelo instalado, erro claro; com fallback explícito, o motor
+    rápido é usado e o manifesto registra pedido x efetivo."""
+    from mcp_translate_img.errors import ConfigError
+    from mcp_translate_img.translation.llm import LlmSettings
+    from mcp_translate_img.translation.project import ProjectOptions
+
+    llm = LlmSettings(server_binary=tmp_path / "srv.exe", model_path=tmp_path / "m.gguf")
+    with pytest.raises(ConfigError, match="contextual-fallback"):
+        ProjectOptions(target_language="pt-BR", contextual="hybrid", llm=llm)
+    with pytest.raises(ConfigError, match="não informados"):
+        ProjectOptions(target_language="pt-BR", contextual="full")
+    opts = ProjectOptions(target_language="pt-BR", contextual="hybrid", llm=llm,
+                          contextual_fallback=True)  # fmt: skip
+    assert opts.contextual == "off"
+    settings = opts.to_manifest()
+    assert settings["contextual"] == "off" and settings["contextual_model"] is None
+    assert settings["contextual_requested"] == "hybrid"
+    assert "m.gguf" in settings["contextual_fallback_reason"]
+
+
+def test_engine_profiles_are_suggestions() -> None:
+    from mcp_translate_img.translation.project import ENGINE_PROFILES, suggest_engine_profile
+
+    assert {k: v["contextual"] for k, v in ENGINE_PROFILES.items()} == {
+        "economico": "off", "equilibrado": "hybrid", "qualidade": "full"}  # fmt: skip
+    assert suggest_engine_profile(32, 8, model_available=False)[0] == "economico"
+    assert suggest_engine_profile(4, 0, model_available=True)[0] == "economico"
+    assert suggest_engine_profile(32, 8, model_available=True)[0] == "equilibrado"

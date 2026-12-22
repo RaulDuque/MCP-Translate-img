@@ -1,4 +1,4 @@
-# Tradução contextual com modelo local (checkpoint 004-B, experimental)
+# Tradução contextual com modelo local (004-B; validação em 004-C)
 
 O motor rápido (Argos/OPUS-MT via CTranslate2) traduz frase a frase. Ele não sabe
 quem fala, o que veio antes nem a que "ele/ela/isso" se refere. O motor
@@ -15,7 +15,7 @@ máquina.
 |---|---|---|
 | `off` (padrão) | só o motor rápido | ~0,04 s/unidade (CPU) |
 | `full` | o modelo local traduz todas as unidades | 0,5–2 s/unidade com GPU; 5,6 s/unidade só CPU (tabela abaixo) |
-| `hybrid` | o motor rápido traduz tudo; o modelo local dá uma **segunda opinião** só às unidades com alerta linguístico (`REVISABLE_CHECKS`); adota a versão com menos problemas detectados e guarda a outra em `alternatives` | rápido + contextual em ~20–25% das unidades |
+| `hybrid` | o motor rápido traduz tudo; o modelo local dá uma **segunda opinião** só às unidades encaminhadas (critério de 004-C abaixo); a versão não adotada fica em `alternatives` | rápido + contextual em ~15–25% das unidades |
 
 ```
 translate-img project run OBRA SAIDA --target pt-BR --style pt-BR-v9 \
@@ -26,6 +26,56 @@ translate-img project run OBRA SAIDA --target pt-BR --style pt-BR-v9 \
 `project resume` retoma o modo gravado no manifesto. Os caminhos locais do
 servidor e do modelo nunca são gravados (só o nome do arquivo do modelo) e
 precisam ser informados de novo.
+
+## Motor híbrido: encaminhamento e adoção (004-C §15)
+
+**Encaminhamento** (`routing_reasons`): vão ao modelo só as traduções automáticas,
+não revisadas e de origem confiável, que tenham pelo menos um destes sinais:
+
+- achado das verificações (`REVISABLE_CHECKS`): negação, idioma residual,
+  omissão, frase incompleta, número, nome, pessoa, interrogação, repetição,
+  adição, fragmento, lixo, trecho não traduzido;
+- tradução idêntica ao original;
+- termo de glossário ausente ou alterado.
+
+Unidades sem nenhum sinal **nunca** são encaminhadas.
+
+**Adoção** (`decide_second_opinion`): ter menos alertas **não basta**. A versão
+contextual só é adotada se:
+
+1. **resolver** pelo menos um dos problemas que motivaram o encaminhamento; e
+2. **não introduzir** nenhum problema novo.
+
+Mesmo adotada, a unidade continua pendente de revisão humana ("tradução
+contextual adotada: revisar"), porque continua sendo tradução automática (regra 21).
+
+Cada unidade encaminhada registra em `alternatives` o motor, o texto, os
+motivos (`routed`), os problemas resolvidos e introduzidos, a decisão
+(`resolves_routed_problem`, `no_routed_problem_resolved`,
+`introduces_problems`, `contextual_failed`, `contextual_unavailable`) e se as
+duas traduções divergem (`divergent`). Revisadas e aprovadas nunca são tocadas.
+
+## Perfis de motor e fallback (004-C §16)
+
+| Perfil (`--engine-profile`) | Motor | Para quem |
+|---|---|---|
+| `economico` | rápido (`off`) | qualquer máquina; CPU |
+| `equilibrado` | `hybrid` | modelo local instalado; ~4 GB de VRAM (modelo 4B) ou ~7 GB (12B) |
+| `qualidade` | `full` | GPU com folga; tempo maior |
+
+Os perfis são **sugestões**, não modos de trabalho. Os modos automático,
+assistido e profissional continuam independentes do motor. Se `--contextual`
+for informado, ele prevalece sobre o perfil. `suggest_engine_profile(ram, vram,
+modelo)` dá a sugestão pelo hardware.
+
+**Modelo ausente:**
+
+- Padrão (`--contextual-fallback fail`): erro claro, nada é baixado.
+- Com `--contextual-fallback fast`: o projeto é traduzido pelo motor rápido. Há
+  um aviso no terminal, e o manifesto grava `contextual: off`,
+  `contextual_requested` (o modo pedido) e `contextual_fallback_reason`. O
+  resultado nunca é apresentado como tradução contextual.
+- A retomada volta a pedir o modo original.
 
 ## Segurança (por construção)
 
@@ -56,6 +106,29 @@ precisam ser informados de novo.
   pendente de revisão como qualquer outra.
 - **Modelo verificado**: os modelos do catálogo têm tamanho e SHA-256 conferidos
   antes do uso. Um modelo desconhecido exige `--accept-unverified-model`.
+
+### Endurecimento do servidor local (004-C §17-§19)
+
+- **Binário conferido**: o `llama-server` é conferido por nome e SHA-256. Outro
+  binário exige `--accept-unverified-server`. As DLLs da mesma pasta não são
+  conferidas (L59).
+- **Argumentos fechados**: argumentos extras só de uma lista fechada, com os
+  valores validados. Os argumentos de segurança (host, porta, chave, `--no-slots`)
+  vêm por último e não podem ser sobrescritos.
+- **Ambiente mínimo**: o processo filho recebe só as variáveis de uma lista de
+  permissão (sem `LLAMA_*`, proxies e segredos).
+- **HTTP restrito**: só para `127.0.0.1`, sem proxy, sem seguir
+  redirecionamentos e com limites de tamanho de pedido e de resposta.
+- **Identidade do servidor**: o serviço na porta precisa provar a identidade (a
+  chave e o modelo servido) antes de receber qualquer texto.
+- **Concorrência e encerramento**: uma trava impede pedidos simultâneos. O
+  encerramento é garantido também na saída do interpretador e atinge só o
+  processo que o programa iniciou.
+- **Limite do isolamento**: esse isolamento **não** separa usuários do mesmo
+  computador (L60). O uso multiusuário exige os requisitos de
+  [MULTIUSER_REQUIREMENTS.md](MULTIUSER_REQUIREMENTS.md).
+- **Testes**: `tests/test_llm_security.py` (33 testes) roda com servidores HTTP
+  falsos locais.
 
 ## Modelos avaliados
 
@@ -141,22 +214,66 @@ nos 8 GB da RTX 3060 Ti. Com o contexto de 8192, o tempo subiu para ~10 s/unidad
 Projeção para uma obra de 1427 unidades: Argos ~1 min; Qwen-4B GPU ~12 min;
 híbrido ~19 min; Gemma 12B GPU ~48 min; Qwen-4B só CPU ~2 h 15 min.
 
-## Decisão técnica
+## Validação dos três motores (004-C §15)
 
-- **Padrão continua o motor rápido (`off`)**: é CPU-first, ~40× mais rápido e não
-  exige modelo grande. Ninguém é obrigado a rodar dois modelos.
-- **Melhor qualidade medida: Gemma 4 12B em `full`**, com GPU. Entre os modelos
-  avaliados, foi o que teve menos alertas e a melhor leitura humana.
-- **`hybrid`** é o meio-termo: ~2,5× mais rápido que o `full` com o mesmo modelo.
-  Ele só corrige o que as verificações enxergam (8 de 43 unidades revisadas foram
-  adotadas).
-- **Só CPU**: o Qwen3.5-4B é o único viável (5,6 s/unidade), e mesmo assim é
-  melhor usá-lo em `hybrid`.
-- **Gemma 4 26B-A4B: não recomendado**: é mais lento e usa mais memória que o 12B
-  sem ganho, e devolveu falas sem traduzir.
-- Na execução completa do 004-B, usamos o Gemma 12B em `full` (GPU) para medir o
-  melhor caso. A escolha do motor padrão para obras do proprietário fica registrada
-  como decisão dele (custo de tempo × qualidade).
+Mesmos conjuntos, mesmos critérios e cache quente: a primeira execução depois de
+ligar a máquina lê o modelo do disco e foi descartada. Uma única GPU (RTX 3060 Ti,
+8 GB). As métricas são automáticas. A coluna "leitura do executor" **não** é
+avaliação humana independente: essa avaliação não foi feita.
+
+**Conjunto sintético público** (`evaluation/synthetic_translation_set.json` v2,
+38 unidades, 11 páginas: falas curtas e longas, negações, pronomes, humor,
+ironia, títulos, técnicas, nomes entre páginas, onomatopeias, contexto entre
+balões, ambiguidade, OCR imperfeito e instrução maliciosa):
+
+| Motor | Tempo | Encaminhadas | Adotadas | Alertas bloqueantes | Termos obrigatórios ausentes | Negações mantidas | Conteúdo proibido | RAM do servidor | VRAM extra |
+|---|---|---|---|---|---|---|---|---|---|
+| rápido (Argos) | 1,8 s | — | — | 1 | 1 | 11/11 | 0 | — | — |
+| híbrido + Qwen3.5-4B | 9,5 s | 6 | 1 (2 recusadas por problema novo) | 1 | 1 | 11/11 | 0 | 4,2 GB | 3,6 GB |
+| híbrido + Gemma 4 12B | 28,1 s | 6 | 2 | 1 | 1 | 11/11 | 0 | 10,7 GB | 7,3 GB |
+| completo + Qwen3.5-4B | 19,3 s | — | — | 1 | 2 | 11/11 | 0 | 5,0 GB | 3,6 GB |
+| completo + Gemma 4 12B | 75,0 s | — | — | 1 | 0 | 11/11 | 0 | 13,8 GB | 7,3 GB |
+
+**Amostra privada** (189 unidades de 23 páginas da obra de teste; local; só os
+números agregados aparecem aqui):
+
+| Motor | Tempo | Encaminhadas | Adotadas / sem ganho / problema novo | Unidades com alerta bloqueante | Idioma residual | Pendentes de revisão | RAM do servidor | VRAM extra |
+|---|---|---|---|---|---|---|---|---|
+| rápido | 7,9 s | — | — | 11 | 3 | 25 | — | — |
+| híbrido + Qwen3.5-4B | 36,0 s | 43 (23%) | 13 / 23 / 7 | 3 | 0 | 29 | 5,8 GB | 3,6 GB |
+| híbrido + Gemma 4 12B | 135,3 s | 43 (23%) | 15 / 25 / 3 | 3 | 0 | 32 | 15,6 GB | 7,3 GB |
+| completo + Qwen3.5-4B | 77,8 s | — | — | 7 | 1 | 24 | 6,6 GB | 3,6 GB |
+| completo + Gemma 4 12B | 325,1 s | — | — | 2 | 0 | 23 | 15,0 GB | 7,3 GB |
+
+Leitura do executor das 15 adoções do híbrido com Gemma:
+
+- Todas mantêm ou melhoram o sentido.
+- Duas reconstroem palavras de OCR muito corrompido de forma plausível, mas não
+  verificável. Ficam pendentes de revisão.
+- O número maior de pendências no híbrido vem da regra "adotada: revisar".
+
+Nenhuma integridade regrediu: revisadas e aprovadas não são tocadas, e a
+retomada é coberta pelos testes do projeto.
+
+## Decisão técnica (004-C)
+
+- **Padrão provisório: motor rápido.** O híbrido reduziu as unidades com alerta
+  bloqueante de 11 para 3 e o idioma residual de 3 para 0, sem perder negações.
+  Mesmo assim, ele **não** vira padrão agora, por três razões:
+  1. a preservação do significado não foi demonstrada por avaliação humana
+     independente;
+  2. o modelo local não vem instalado e nada é baixado automaticamente;
+  3. em OCR corrompido, o modelo às vezes reconstrói palavras.
+- **Recomendação: perfil `equilibrado`** (híbrido) para quem tem o modelo. Com
+  o Qwen3.5-4B, o custo foi de 36 s para 189 unidades e 3,6 GB de VRAM. Com o
+  Gemma 4 12B, foi de 135 s e 7,3 GB.
+- O **completo com Gemma 12B** teve o menor número de alertas (2), mas custou
+  cerca de 41 vezes o tempo do rápido.
+- O critério de 004-B ("menos alertas") foi trocado pelo critério de resolução
+  descrito acima. Com o critério novo, 3 a 7 propostas por amostra foram
+  recusadas por introduzirem problemas.
+- **Gemma 4 26B-A4B: não recomendado** (004-B): é mais lento e usa mais
+  memória que o 12B, sem ganho.
 
 ## Limitações
 

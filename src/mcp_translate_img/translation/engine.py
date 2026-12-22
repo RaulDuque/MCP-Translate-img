@@ -542,22 +542,74 @@ REVISABLE_CHECKS = frozenset(
 )
 
 
+def routing_reasons(result: UnitResult) -> list[str]:
+    """Por que a unidade vai ao motor contextual (004-C §15); vazio = não vai.
+
+    Só tradução automática (não revisada) de origem confiável; motivos: achados
+    linguísticos conservadores, tradução idêntica ao original e termo de glossário
+    ausente ou alterado. Unidades sem problema detectado nunca são encaminhadas.
+    """
+    if result.origin != "machine" or result.source_suspect:
+        return []
+    if result.status not in ("translated", "needs_review"):
+        return []
+    reasons = sorted({str(c.get("code")) for c in result.checks} & REVISABLE_CHECKS)
+    if "tradução idêntica ao original" in result.review_reasons:
+        reasons.append("identical_to_source")
+    if any(v.get("blocking") for v in result.glossary_violations):
+        reasons.append("glossary_violation")
+    return reasons
+
+
 def needs_second_opinion(result: UnitResult) -> bool:
     """Tradução automática (não revisada) com problema linguístico detectado."""
-    if result.origin != "machine" or result.source_suspect:
-        return False
-    if result.status not in ("translated", "needs_review"):
-        return False
-    codes = {str(c.get("code")) for c in result.checks}
-    return bool(codes & REVISABLE_CHECKS) or (
-        "tradução idêntica ao original" in result.review_reasons
-    )
+    return bool(routing_reasons(result))
 
 
-def _problems(result: UnitResult) -> int:
-    blocking = sum(1 for c in result.checks if c.get("severity") != "aviso")
-    identical = "tradução idêntica ao original" in result.review_reasons
-    return blocking + int(identical) + int(result.status == "failed")
+def _problem_codes(result: UnitResult) -> set[str]:
+    """Problemas comparáveis entre os dois motores (códigos estáveis)."""
+    codes = {str(c.get("code")) for c in result.checks if c.get("severity") != "aviso"}
+    codes |= {str(c.get("code")) for c in result.checks} & REVISABLE_CHECKS
+    if "tradução idêntica ao original" in result.review_reasons:
+        codes.add("identical_to_source")
+    if any(v.get("blocking") for v in result.glossary_violations):
+        codes.add("glossary_violation")
+    if result.status == "failed" or not result.text:
+        codes.add("failed")
+    return codes
+
+
+def decide_second_opinion(
+    current: UnitResult, alternative: UnitResult, routed: Sequence[str]
+) -> dict[str, Any]:
+    """Decide entre a tradução rápida e a contextual (004-C §15).
+
+    Ter menos alertas **não basta**. A contextual só é adotada se resolver pelo
+    menos um dos problemas que motivaram o encaminhamento e não introduzir
+    nenhum problema novo; em qualquer caso a unidade continua pendente de
+    revisão humana (é tradução automática, regra 21).
+    """
+    before = _problem_codes(current)
+    after = _problem_codes(alternative)
+    resolved = sorted(set(routed) & before - after)
+    introduced = sorted(after - before)
+    if alternative.status == "failed" or not alternative.text:
+        adopt, reason = False, "contextual_failed"
+    elif introduced:
+        adopt, reason = False, "introduces_problems"
+    elif not resolved:
+        adopt, reason = False, "no_routed_problem_resolved"
+    else:
+        adopt, reason = True, "resolves_routed_problem"
+    same = (current.text or "").strip().casefold() == (alternative.text or "").strip().casefold()
+    return {
+        "routed": list(routed),
+        "resolved": resolved,
+        "introduced": introduced,
+        "adopted": adopt,
+        "reason": reason,
+        "divergent": not same,
+    }
 
 
 def _second_opinion(
@@ -568,10 +620,12 @@ def _second_opinion(
     overrides: Mapping[str, UnitOverride],
     context: PageContext | None,
 ) -> None:
-    """Estratégia híbrida (004-B §9): o motor contextual revisa só as unidades
-    sinalizadas. A tradução com menos problemas detectados é adotada; a outra
-    fica em ``alternatives``. Revisadas e aprovadas nunca são tocadas."""
-    flagged = [u for u in ordered if needs_second_opinion(results[u.id])]
+    """Estratégia híbrida (004-B §9, 004-C §15): o motor contextual revisa só as
+    unidades sinalizadas. A decisão segue ``decide_second_opinion``; a tradução
+    não adotada fica em ``alternatives`` e a divergência entre os motores é
+    registrada. Revisadas e aprovadas nunca são tocadas."""
+    routed = {u.id: routing_reasons(results[u.id]) for u in ordered}
+    flagged = [u for u in ordered if routed[u.id]]
     if not flagged:
         return
     flagged_ids = {u.id for u in flagged}
@@ -609,24 +663,33 @@ def _second_opinion(
             current = results[uid]
             if isinstance(out, Exception):
                 note = f"segunda opinião indisponível: {out}"
-                results[uid] = replace(current, warnings=(*current.warnings, note))
+                record = {"engine": engine_name, "routed": routed[uid], "adopted": False,
+                          "reason": "contextual_unavailable"}  # fmt: skip
+                results[uid] = replace(current, warnings=(*current.warnings, note),
+                                       alternatives=(*current.alternatives, record))  # fmt: skip
                 continue
             alt = _post_process(work, out, reviser, settings)
-            if _problems(alt) < _problems(current):
+            decision = decide_second_opinion(current, alt, routed[uid])
+            if decision["adopted"]:
                 record = {
                     "engine": "motor rápido",
                     "text": current.styled_translation,
                     "checks": [c.get("code") for c in current.checks],
+                    **decision,
                     "adopted": False,
                 }
-                note = f"tradução do motor contextual ({engine_name}) adotada: menos problemas"
-                results[uid] = replace(alt, alternatives=(record,), warnings=(*alt.warnings, note))
+                note = (
+                    f"tradução do motor contextual ({engine_name}) adotada: resolve "
+                    + ", ".join(decision["resolved"])
+                )
+                adopted = replace(alt, alternatives=(record,), warnings=(*alt.warnings, note))
+                results[uid] = adopted.with_review("tradução contextual adotada: revisar")
             else:
                 record = {
                     "engine": engine_name,
                     "text": alt.styled_translation,
                     "checks": [c.get("code") for c in alt.checks],
-                    "adopted": False,
+                    **decision,
                 }
                 results[uid] = replace(current, alternatives=(*current.alternatives, record))
 

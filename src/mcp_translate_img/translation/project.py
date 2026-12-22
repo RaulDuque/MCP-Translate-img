@@ -108,7 +108,7 @@ PROJECT_SCHEMA = "mcp-translate-img/project"
 PROJECT_VERSION = "1.0"
 TRANSLATION_SCHEMA = "mcp-translate-img/translation"
 TRANSLATION_VERSION = "1.0"
-ENGINE_VERSION = "phase4-c1"
+ENGINE_VERSION = "phase4-c2"
 #: Lógica que altera a ENTRADA do tradutor automático (proteção do glossário etc.).
 MACHINE_INPUT_VERSION = "2"  # muda quando a lógica de tradução muda (invalida o cache)
 PROJECT_FILE = "project.json"
@@ -170,6 +170,43 @@ def chapter_for(path: str, depth: int | None) -> str:
 #: Modos do motor contextual local (004-B §9 a §11).
 CONTEXTUAL_MODES = ("off", "full", "hybrid")
 
+#: Perfis de motor (004-C §16): sugestões de configuração, não modos de trabalho.
+#: Os modos automático/assistido/profissional continuam independentes do motor.
+ENGINE_PROFILES: dict[str, dict[str, Any]] = {
+    "economico": {"contextual": "off", "label": "Econômico: motor rápido",
+                  "needs": "CPU; ~1-2 GB de RAM para o tradutor"},
+    "equilibrado": {"contextual": "hybrid", "label": "Equilibrado: motor híbrido",
+                    "needs": "motor rápido + modelo local só para unidades suspeitas"},
+    "qualidade": {"contextual": "full", "label": "Qualidade contextual: motor contextual",
+                  "needs": "modelo local em todas as unidades; mais RAM/VRAM e tempo"},
+}  # fmt: skip
+
+
+def suggest_engine_profile(ram_gb: float, vram_gb: float, model_available: bool) -> tuple[str, str]:
+    """Sugestão de perfil pelo hardware (só sugestão; o usuário decide).
+
+    Sem modelo local instalado, só o econômico é possível (sem download automático).
+    Limites aproximados, medidos em 004-B/004-C com modelos de 4B a 12B quantizados.
+    """
+    if not model_available:
+        return "economico", "modelo contextual local não instalado"
+    if ram_gb < 8:
+        return "economico", f"RAM de {ram_gb:.0f} GB: pouca para o modelo local"
+    if vram_gb >= 8 or ram_gb >= 24:
+        return "equilibrado", "recursos suficientes; o híbrido só consulta o modelo quando preciso"
+    return "equilibrado", "recursos limitados: use modelo pequeno (4B) e o modo híbrido"
+
+
+def contextual_missing(llm: LlmSettings | None) -> str | None:
+    """Motivo de o motor contextual não estar disponível (``None`` = disponível)."""
+    if llm is None:
+        return "servidor e modelo locais não informados"
+    if not Path(llm.model_path).is_file():
+        return f"modelo local não encontrado: {Path(llm.model_path).name}"
+    if not Path(llm.server_binary).is_file():
+        return f"servidor local não encontrado: {Path(llm.server_binary).name}"
+    return None
+
 
 @dataclass(frozen=True)
 class ProjectOptions:
@@ -199,12 +236,28 @@ class ProjectOptions:
     ocr_second_pass: bool = True
     #: União virtual de imagens consecutivas (004-C §10). Ligada por padrão.
     virtual_union: bool = True
+    #: 004-C §16: sem o motor contextual instalado, usar o rápido (só com esta opção).
+    #: O manifesto registra o modo pedido, o efetivo e o motivo; nunca se apresenta
+    #: o resultado do motor rápido como tradução contextual.
+    contextual_fallback: bool = False
+    contextual_requested: str | None = None
+    contextual_fallback_reason: str | None = None
 
     def __post_init__(self) -> None:
         if self.contextual not in CONTEXTUAL_MODES:
             raise ConfigError(f"modo contextual inválido: {self.contextual!r}")
-        if self.contextual != "off" and self.llm is None:
-            raise ConfigError("o motor contextual exige o servidor e o modelo locais")
+        missing = contextual_missing(self.llm) if self.contextual != "off" else None
+        if missing is not None:
+            if not self.contextual_fallback:
+                raise ConfigError(
+                    f"motor contextual indisponível ({missing}); nada é baixado "
+                    "automaticamente. Instale o modelo ou use --contextual-fallback fast "
+                    "para traduzir com o motor rápido"
+                )
+            logger.warning("motor contextual indisponível (%s): usando o motor rápido", missing)
+            object.__setattr__(self, "contextual_requested", self.contextual)
+            object.__setattr__(self, "contextual_fallback_reason", missing)
+            object.__setattr__(self, "contextual", "off")
         object.__setattr__(self, "target_language", normalize_language_tag(self.target_language))
         if self.source_language:
             object.__setattr__(
@@ -228,7 +281,18 @@ class ProjectOptions:
             "use_memory": self.use_memory,
             "memory": "project" if self.memory_path is None else "external",
             "contextual": self.contextual,
-            "contextual_model": self.llm.model_path.name if self.llm else None,
+            "contextual_model": (
+                self.llm.model_path.name if self.llm and self.contextual != "off" else None
+            ),
+            # 004-C §16: motor pedido x efetivo (só quando houve fallback).
+            **(
+                {
+                    "contextual_requested": self.contextual_requested,
+                    "contextual_fallback_reason": self.contextual_fallback_reason,
+                }
+                if self.contextual_requested
+                else {}
+            ),
             "ocr_second_pass": self.ocr_second_pass,
             "virtual_union": self.virtual_union,
         }
@@ -1414,7 +1478,8 @@ def options_from_manifest(manifest: dict[str, Any], **overrides: Any) -> Project
         "use_memory": bool(s.get("use_memory", True)),
         "work_id": (manifest.get("work") or {}).get("id"),
         # O modo é retomado; servidor e modelo (caminhos locais) vêm da linha de comando.
-        "contextual": s.get("contextual", "off"),
+        # Depois de um fallback, a retomada volta a pedir o modo original.
+        "contextual": s.get("contextual_requested") or s.get("contextual", "off"),
         "ocr_second_pass": bool(s.get("ocr_second_pass", True)),
         "virtual_union": bool(s.get("virtual_union", True)),
     }

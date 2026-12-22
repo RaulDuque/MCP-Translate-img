@@ -11,7 +11,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from mcp_translate_img.config import AppConfig
 from mcp_translate_img.errors import InputValidationError
@@ -310,6 +310,19 @@ def _project_selection(parser: argparse.ArgumentParser) -> None:
         choices=["off", "full", "hybrid"],
         help="full: o modelo traduz tudo; hybrid: revisa só as sinalizadas",
     )
+    llm.add_argument(
+        "--engine-profile",
+        choices=["economico", "equilibrado", "qualidade"],
+        help="sugestão pronta: economico = rápido, equilibrado = hybrid, qualidade = full "
+        "(--contextual, se informado, prevalece)",
+    )
+    llm.add_argument(
+        "--contextual-fallback",
+        choices=["fail", "fast"],
+        default="fail",
+        help="sem o modelo local instalado: fail (padrão) para; fast usa o motor rápido "
+        "e registra o motor efetivo no manifesto",
+    )
     llm.add_argument("--llm-server", type=Path, metavar="EXE", help="llama-server do llama.cpp")
     llm.add_argument("--llm-model", type=Path, metavar="GGUF", help="modelo local (.gguf)")
     llm.add_argument("--llm-gpu-layers", type=int, default=0, metavar="N",
@@ -326,6 +339,14 @@ def _project_selection(parser: argparse.ArgumentParser) -> None:
         action="store_true",
         help="usar llama-server com SHA-256 fora do catálogo (decisão do proprietário)",
     )
+
+
+def _contextual_mode(args: argparse.Namespace) -> str | None:
+    if args.contextual is not None or args.engine_profile is None:
+        return cast("str | None", args.contextual)
+    from mcp_translate_img.translation.project import ENGINE_PROFILES
+
+    return str(ENGINE_PROFILES[args.engine_profile]["contextual"])
 
 
 def _llm_settings(args: argparse.Namespace) -> Any:
@@ -457,8 +478,9 @@ def run_project_cmd(args: argparse.Namespace, config: AppConfig) -> int:
         "global_glossary": args.glossary,
         "work_glossary": args.work_glossary,
         "accept_unverified_license": True if args.accept_unverified_license else None,
-        "contextual": args.contextual,
+        "contextual": _contextual_mode(args),
         "llm": _llm_settings(args),
+        "contextual_fallback": True if args.contextual_fallback == "fast" else None,
     }
     if args.action == "resume":
         manifest = pj.load_manifest(args.project)
@@ -478,6 +500,14 @@ def run_project_cmd(args: argparse.Namespace, config: AppConfig) -> int:
             **{k: v for k, v in selection.items() if v is not None},
         )
         source, output = args.input, args.output
+    if options.contextual_requested:
+        # Fallback explícito (004-C §16): avisa antes de traduzir, sem esconder.
+        print(
+            f"AVISO: motor contextual '{options.contextual_requested}' indisponível "
+            f"({options.contextual_fallback_reason}); traduzindo com o motor rápido. "
+            "O manifesto registra o motor efetivo.",
+            file=sys.stderr,
+        )
     report = pj.run_project(
         source,
         output,

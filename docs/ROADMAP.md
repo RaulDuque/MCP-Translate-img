@@ -66,20 +66,40 @@
 - [x] Idioma residual com posições e verificações ampliadas (pessoa, gênero, repetição, frase incompleta, adição, mistura de escritas).
 - [x] Motor contextual local opcional (llama.cpp), modos `full` e `hybrid`, com resposta validada e contexto limitado ao capítulo.
 - [x] Contêiner compartilhado, composição que evita arte e texto alheio, limpeza suave e halo do JPEG em fundo liso.
-- [ ] União virtual de imagens consecutivas (projeto em `docs/VIRTUAL_PAGES.md`).
-- [ ] Segunda passada de OCR (§16) e meta de 90% de cobertura: veja o relatório da Fase 4, seção 004-B.
+- [x] União virtual de imagens consecutivas: feita em 004-C (`docs/VIRTUAL_PAGES.md`).
+- [x] Segunda passagem de OCR: feita em 004-C (`docs/ADVANCED_OCR.md`). A meta de 90% está no relatório da Fase 4.
 
-## Fase 5 — Lote, exportação e MCP
+### Checkpoint 004-C (cobertura, motores, memória e preparação das fases 5 a 7)
+- [x] Auditoria de privacidade do servidor local e endurecimento (§4, §17-§19).
+- [x] Classificação textual e preservação intencional, separadas de falha (§5, §6).
+- [x] Segunda passagem seletiva de OCR (§7-§9).
+- [x] União virtual de duas imagens consecutivas (§10-§13).
+- [x] Validação dos três motores no mesmo conjunto: critério de adoção do híbrido, fallback explícito e perfis de hardware (§14-§16, §31).
+- [x] Eixo comum das linhas (L57) e pico de memória da renderização (§20, §21).
+- [x] Métricas de cobertura honestas, mantendo a histórica (§23, §24).
+- [ ] Meta de 90% de cobertura visual traduzível: veja o relatório da Fase 4, seção 004-C.
+
+Estado das fases (004-C §26): fases 1 a 3 concluídas, com melhorias evolutivas; a Fase 4 está em desenvolvimento; as fases 5 a 7 estão planejadas e **não** foram implementadas antecipadamente.
+
+## Fase 5 — MCP Server, API REST e integração externa (planejada e autorizada)
+Outros projetos devem poder usar o motor sem a interface gráfica. Os contratos estão em [WEB_INTEGRATION.md](WEB_INTEGRATION.md).
 - [x] Processar todas as imagens de pasta/ZIP com erros isolados por página (antecipado na Fase 3, para texto).
 - [x] Manifesto JSON e relatório por execução (Fase 3); ZIP/CBZ de imagens traduzidas (Fase 4).
-- [ ] Paralelismo entre páginas na renderização (L36).
 - [ ] MCP com ferramentas documentadas e testes de integração.
+- [ ] API REST assíncrona (tarefas, progresso, cancelamento, retomada, resultados, edição, exportação, exclusão), sobre o mesmo núcleo.
+- [ ] Paralelismo entre páginas na renderização (L36), com limite configurável.
 - [ ] Exemplo de instalação via `pip install git+https://github.com/RaulDuque/MCP-Translate-img.git` após pacote pronto.
 
-## Fase 6 — Interface e distribuição
+## Fase 6 — Interface gráfica e editor profissional (planejada)
 - [ ] **Editor lateral profissional (obrigatório)**: requisitos E1 a E17 em [EDITOR_REQUIREMENTS.md](EDITOR_REQUIREMENTS.md), construído sobre `mcp_translate_img.editor`.
 - [ ] Interface gráfica com upload/seleção de destino, pré-visualização e correção manual.
-- [ ] Versionamento semântico, release, guias de instalação Windows e outros sistemas.
-- [ ] Benchmark de qualidade/tempo/memória em lote.
+
+## Fase 7 — Distribuição e implantação web multiusuário (planejada e autorizada)
+Uso do motor em servidores, sites e aplicações públicas ou privadas. Os requisitos estão em [MULTIUSER_REQUIREMENTS.md](MULTIUSER_REQUIREMENTS.md). O projeto **não** está pronto para exposição pública na internet.
+- [ ] Autenticação, autorização e isolamento por usuário e por projeto.
+- [ ] Filas, workers e limites (concorrência, upload, armazenamento, RAM e VRAM).
+- [ ] Docker para CPU e GPU, gerenciamento administrativo de modelos e recuperação após falhas.
+- [ ] Versionamento semântico, release e guias de instalação.
+- [ ] Benchmark de qualidade, tempo e memória em lote.
 
 **Definição de pronto:** código + teste executado + documentação + relatório + commit/push confirmados + limitações registradas.
