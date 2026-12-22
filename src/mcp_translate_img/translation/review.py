@@ -60,6 +60,7 @@ from mcp_translate_img.errors import TranslationInputError
 from mcp_translate_img.models import normalize_language_tag
 from mcp_translate_img.safe_output import atomic_replace_file, path_kind
 from mcp_translate_img.translation.analysis_input import SourceUnit, union_bbox
+from mcp_translate_img.translation.classify import TEXT_CLASSES
 from mcp_translate_img.translation.engine import UnitOverride
 
 REVIEW_SCHEMA = "mcp-translate-img/review"
@@ -79,6 +80,8 @@ _UNIT_FIELDS = {
     "revision",
     "updated_at",
     "history",
+    "text_class",
+    "preserve",
 }
 #: Metadados de edição: não mudam o conteúdo e não invalidam a tradução.
 EDIT_METADATA = ("revision", "updated_at", "history")
@@ -124,9 +127,12 @@ def _check_unit(key: str, raw: Any) -> dict[str, Any]:
         value = raw.get(name)
         if value is not None and (not isinstance(value, str) or len(value) > 4000):
             raise TranslationInputError(f"{where}.{name}: texto de até 4000 caracteres")
-    for name in ("approved", "needs_review", "retranslate"):
+    for name in ("approved", "needs_review", "retranslate", "preserve"):
         if name in raw and not isinstance(raw[name], bool):
             raise TranslationInputError(f"{where}.{name}: true/false")
+    text_class = raw.get("text_class")
+    if text_class is not None and text_class not in TEXT_CLASSES:
+        raise TranslationInputError(f"{where}.text_class: uma de {', '.join(TEXT_CLASSES)}")
     basis = raw.get("approved_basis")
     if basis is not None and not (isinstance(basis, str) and re.fullmatch(r"[0-9a-f]{16}", basis)):
         raise TranslationInputError(f"{where}.approved_basis: 16 dígitos hexadecimais")
@@ -530,6 +536,8 @@ def overrides_for(units: Sequence[SourceUnit], review: ReviewFile) -> AppliedRev
             note=str(raw.get("note") or ""),
             retranslate=bool(raw.get("retranslate")),
             stale=stale,
+            text_class=raw.get("text_class"),
+            preserve=raw.get("preserve"),
         )
     return AppliedReview(overrides, tuple(sorted(orphans)), tuple(sorted(retranslate)))
 

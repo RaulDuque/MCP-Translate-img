@@ -82,6 +82,8 @@ editor.refresh(projeto, ["p1a2b3c4d5e6"])  # aplica (reaproveita a máquina)
 - `expected_source`, `source_text`, `source_language`
 - `final_translation`, `approved`, `needs_review`
 - `retranslate`, `note`
+- `text_class` (004-C): corrige a classe automática da unidade (uma de `TEXT_CLASSES`; ver [COVERAGE_METRICS.md](COVERAGE_METRICS.md)). A origem fica `manual`.
+- `preserve` (004-C): `true` mantém a unidade no idioma original por decisão do usuário (`preservation.kind: user_approved`); `false` anula a política do projeto para a unidade.
 - `approved_basis` (004-B): 16 hexadecimais, digest de (origem efetiva, tradução) no
   momento da aprovação. Se a origem ou a tradução mudarem depois, a aprovação fica
   **invalidada** (`approval_state: invalidated`) e a unidade volta para revisão.

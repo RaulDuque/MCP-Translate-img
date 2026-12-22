@@ -29,6 +29,12 @@ from mcp_translate_img.translation.analysis_input import SourceUnit
 from mcp_translate_img.translation.base import TranslationProvider
 from mcp_translate_img.translation.casing import names_from_mixed_case, sentence_case
 from mcp_translate_img.translation.checks import check_translation
+from mcp_translate_img.translation.classify import (
+    PreservationPolicy,
+    TextClass,
+    classify,
+    preservation_for,
+)
 from mcp_translate_img.translation.glossary import Glossary, Protected
 from mcp_translate_img.translation.llm import ContextItem, PageContext
 from mcp_translate_img.translation.reliability import INFO, MESSAGES, SUSPECT, source_alerts
@@ -61,6 +67,9 @@ class UnitOverride:
     retranslate: bool = False  # nova tradução automática pedida: memória só como sugestão
     #: Tradução revisada obsoleta ou aprovação invalidada (004-B §6.1): motivo de revisão.
     stale: str = ""
+    #: Classe do texto corrigida à mão (004-C §5) e decisão de preservar (§6).
+    text_class: str | None = None
+    preserve: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,6 +112,8 @@ class TranslationSettings:
     min_language_confidence: float = 0.0
     #: Normaliza texto em caixa alta antes do tradutor (004-B). Desligável.
     normalize_case: bool = True
+    #: Política de preservação intencional (004-C §6).
+    preservation: PreservationPolicy = field(default_factory=PreservationPolicy)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "target_language", normalize_language_tag(self.target_language))
@@ -120,6 +131,7 @@ class TranslationSettings:
             "glossary": self.glossary.to_dict(),
             "min_language_confidence": self.min_language_confidence,
             "normalize_case": self.normalize_case,
+            "preservation": self.preservation.to_dict(),
         }
 
 
@@ -153,6 +165,9 @@ class UnitResult:
     #: Outras traduções automáticas consideradas (motor híbrido, 004-B §9). Nunca
     #: substituem uma tradução revisada ou aprovada.
     alternatives: tuple[dict[str, Any], ...] = ()
+    #: Classe do texto (004-C §5) e preservação intencional válida (§6).
+    classification: dict[str, Any] | None = None
+    preservation: dict[str, Any] | None = None
 
     @property
     def source_suspect(self) -> bool:
@@ -234,6 +249,8 @@ class UnitResult:
             "source_suspect": self.source_suspect,
             "render_ready": self.render_ready,
             "alternatives": [dict(a) for a in self.alternatives],
+            "classification": self.classification,
+            "preservation": self.preservation,
         }
 
 
@@ -281,6 +298,20 @@ def _initial(
         alerts = source_alerts(unit.text, unit.regions, unit.page_width, language)
         result = replace(result, source_alerts=tuple(alerts))
         reasons.extend(f"OCR: {MESSAGES[a]}" for a in alerts if a not in INFO)
+    effective = corrected if corrected is not None else unit.text
+    if override and override.text_class:
+        text_class = TextClass(override.text_class, 1.0, ("corrigida à mão",), "manual")
+    else:
+        keep = [e.source for e in settings.glossary.entries if e.keep]
+        text_class = classify(effective, result.source_alerts, language, keep)
+    preserved = preservation_for(
+        text_class, settings.preservation, override.preserve if override else None
+    )
+    result = replace(
+        result,
+        classification=text_class.to_dict(),
+        preservation=preserved.to_dict() if preserved else None,
+    )
     work = _Work(result, reasons=reasons)
     work.warnings.extend(f"OCR: {MESSAGES[a]}" for a in result.source_alerts if a in INFO)
     if unit.language_source == "page" and not settings.source_language:

@@ -651,6 +651,11 @@ def _render_unit(
     # linguística vem só da tradução (``review.json`` → ``translation.json``).
     approved = ov is not None and ov.mark == "approved"
     human = raw.get("status") in ("reviewed", "approved") or raw.get("origin") == "manual"
+    keep = raw.get("preservation")
+    if isinstance(keep, dict) and (keep.get("kind") == "user_approved" or not human):
+        # Preservação intencional (004-C §6): fica no original por política ou decisão.
+        outcome.reasons.append(f"intentional_preservation: {keep.get('reason', '')}")
+        return outcome
     if raw.get("source_suspect") and not human:
         # Provável arte lida pelo OCR: desenhar a tradução cobriria a arte com ruído.
         outcome.reasons.append("ocr_suspect")

@@ -583,3 +583,18 @@ def test_ai_quality_gate_rejects_ghosts_and_accepts_faithful_fill() -> None:
     # área autorizada: fora dela nada muda.
     assert np.array_equal(tone[~authorized], snapshot[~authorized])
     assert res.pixels > int(removal.sum())
+
+
+def test_intentional_preservation_keeps_original_unless_reviewed() -> None:
+    image, units = make_page((800, 600), [NAH])
+    units[0]["preservation"] = {"kind": "policy", "reason": "política do projeto: url"}
+    raster, result = render(image, units)
+    assert result.outcomes[0].state == "preserved"
+    assert result.outcomes[0].reasons[0].startswith("intentional_preservation")
+    assert np.array_equal(result.final, raster.pixels)
+    units[0]["status"] = "reviewed"  # tradução revisada vence a política
+    _raster, result = render(image, units)
+    assert result.outcomes[0].state == "rendered"
+    units[0]["preservation"] = {"kind": "user_approved", "reason": "decisão do usuário"}
+    _raster, result = render(image, units)
+    assert result.outcomes[0].state == "preserved"

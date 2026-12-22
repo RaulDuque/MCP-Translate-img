@@ -258,6 +258,15 @@ def build_project_parser() -> argparse.ArgumentParser:
     validate = actions.add_parser("validate", help="validar translation.json")
     validate.add_argument("file", type=Path)
     _common(validate, models=False)
+    metrics = actions.add_parser(
+        "metrics", help="métricas de cobertura da obra (docs/COVERAGE_METRICS.md)"
+    )
+    metrics.add_argument("project", type=Path)
+    metrics.add_argument(
+        "--preserve", metavar="CLASSES",
+        help="classes preservadas de propósito, separadas por vírgula (padrão do projeto)",
+    )  # fmt: skip
+    _common(metrics, models=False)
     return parser
 
 
@@ -284,6 +293,10 @@ def _project_selection(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--memory", type=Path, metavar="ARQ", help="memória compartilhada (SQLite)")
     parser.add_argument("--no-retry-failed", action="store_true", help="não refazer falhas")
     parser.add_argument("--ocr-profile", choices=["auto", "multi", "korean"], help="padrão: auto")
+    parser.add_argument(
+        "--no-ocr-second-pass", action="store_true",
+        help="desligar a segunda passagem seletiva de OCR (docs/ADVANCED_OCR.md)",
+    )  # fmt: skip
     parser.add_argument("--reading-order", choices=["ltr", "rtl"])
     llm = parser.add_argument_group(
         "motor contextual local (experimental; nada sai da máquina, sem download automático)"
@@ -346,6 +359,44 @@ def _report_text(report: Any) -> str:
     )
 
 
+def _run_metrics(args: argparse.Namespace) -> int:
+    from mcp_translate_img.coverage import compute
+    from mcp_translate_img.translation.classify import DEFAULT_PRESERVE, PreservationPolicy
+
+    if not (args.project / "pages").is_dir():
+        raise InputValidationError(f"{args.project} não é uma pasta de saída de obra")
+    classes = DEFAULT_PRESERVE
+    if args.preserve is not None:
+        classes = tuple(c.strip() for c in args.preserve.split(",") if c.strip())
+    try:
+        policy = PreservationPolicy(classes)
+    except ValueError as exc:
+        raise InputValidationError(str(exc)) from exc
+    data = compute(args.project, policy)
+    t = data["total"]
+    integrity = data["visual_integrity"]
+
+    def pct(value: float | None) -> str:
+        return "n/d" if value is None else f"{value:.1f}%"
+
+    lines = [
+        f"unidades: {t['units']} (desenhadas {t['drawn']}, traduzíveis {t['translatable']}, "
+        f"não texto {t['not_text']}, preservação intencional {t['intentional_preservation']})",
+        f"cobertura visual do texto traduzível: {pct(t['translatable_visual_coverage'])}",
+        f"cobertura linguística: {pct(t['linguistic_coverage'])}",
+        f"taxa de conclusão: {pct(t['completion_rate'])}; taxa de falha: {pct(t['failure_rate'])}",
+        f"cobertura total (histórica): {pct(t['historical_total_coverage'])}",
+        f"falsos positivos do OCR: {pct(t['false_positive_rate'])}",
+        f"integridade visual: {integrity.get('pages_check_ok', 0)}/"
+        f"{integrity.get('pages_rendered', 0)} páginas; "
+        f"{integrity.get('pixels_outside_masks', 0)} pixels fora das máscaras",
+        f"falhas: {t['failures']}",
+        "cobertura do OCR: exige referência anotada (não estimada)",
+    ]
+    emit(data, args.json, "\n".join(lines))
+    return 0
+
+
 def run_project_cmd(args: argparse.Namespace, config: AppConfig) -> int:
     from mcp_translate_img.translation import pipeline
     from mcp_translate_img.translation import project as pj
@@ -379,6 +430,8 @@ def run_project_cmd(args: argparse.Namespace, config: AppConfig) -> int:
         result = pipeline.export_translation(args.project, args.zip)
         emit(result, args.json, f"{result['files']} arquivos em {result['zip']}")
         return 0
+    if args.action == "metrics":
+        return _run_metrics(args)
     if args.action == "validate":
         result = pipeline.validate_translation(args.file)
         text = "válido" if result["valid"] else "INVÁLIDO:\n  " + "\n  ".join(result["problems"])
@@ -394,6 +447,7 @@ def run_project_cmd(args: argparse.Namespace, config: AppConfig) -> int:
         "memory_path": args.memory,
         "retry_failed": False if args.no_retry_failed else None,
         "ocr_profile": args.ocr_profile,
+        "ocr_second_pass": False if args.no_ocr_second_pass else None,
         "reading_direction": args.reading_order,
         "global_glossary": args.glossary,
         "work_glossary": args.work_glossary,
