@@ -44,7 +44,12 @@ MESSAGES = {
     "possible_drawn_sfx": "letras muito grandes e poucas palavras (provável onomatopeia desenhada)",
     "ocr_low_confidence": "confiança do OCR baixa em alguma linha",
     "large_lettering": "letras muito grandes lidas com confiança (grito ou letreiro; conferir)",
+    "ocr_second_pass": "linha relida pela segunda passagem do OCR",
+    "ocr_recovered_missing": "texto recuperado pela segunda passagem (a primeira não o achou)",
+    "ocr_uncertain": "leitura incerta mesmo depois da segunda passagem do OCR",
 }
+#: Só aviso (não põe a unidade em revisão sozinho).
+INFO = frozenset({"ocr_second_pass"})
 _LATIN_SCRIPT = {"en", "pt", "es", "fr", "it", "de", "nl", "ca", "ro", "pl", "sv", "id", "vi"}
 
 
@@ -87,4 +92,11 @@ def source_alerts(
         confident = bool(confidences) and min(confidences) >= CONFIDENT_LETTERING
         alone = not (SUSPECT & set(alerts)) and "ocr_low_confidence" not in alerts
         alerts.append("large_lettering" if confident and alone else "possible_drawn_sfx")
+    passes = {getattr(r, "ocr_pass", "first") for r in regions}
+    if "missing" in passes:
+        alerts.append("ocr_recovered_missing")
+    elif "second" in passes:
+        alerts.append("ocr_second_pass")
+    if any(getattr(r, "uncertain", False) for r in regions):
+        alerts.append("ocr_uncertain")
     return alerts

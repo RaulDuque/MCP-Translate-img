@@ -171,6 +171,21 @@ class RapidOcrEngine:
             result.append(_RawBox(quad=points, text=str(text), score=float(score)))
         return result
 
+    def read_line(self, bgr: Any) -> tuple[str, float]:
+        """Reconhece UMA linha já recortada (BGR uint8), sem detecção.
+
+        Usado pela segunda passagem: o detector amplia o recorte até o lado menor
+        ter ~736 px, e uma linha de 350x60 viraria ~4300x736 (segundos por
+        tentativa). O reconhecimento direto leva milissegundos.
+        """
+        with self._lock:
+            output = self._engine(bgr, use_det=False, use_cls=False, use_rec=True)
+        txts = getattr(output, "txts", None) or ()
+        scores = getattr(output, "scores", None) or ()
+        if not txts:
+            return "", 0.0
+        return str(txts[0]), float(scores[0]) if scores else 0.0
+
     def read(self, image: Image.Image) -> OcrResult:
         """Detecta e reconhece texto. Coordenadas no espaço de pixels de ``image``."""
         import numpy as np

@@ -31,7 +31,7 @@ from mcp_translate_img.translation.casing import names_from_mixed_case, sentence
 from mcp_translate_img.translation.checks import check_translation
 from mcp_translate_img.translation.glossary import Glossary, Protected
 from mcp_translate_img.translation.llm import ContextItem, PageContext
-from mcp_translate_img.translation.reliability import MESSAGES, SUSPECT, source_alerts
+from mcp_translate_img.translation.reliability import INFO, MESSAGES, SUSPECT, source_alerts
 from mcp_translate_img.translation.style import apply_style
 
 logger = logging.getLogger(__name__)
@@ -280,8 +280,9 @@ def _initial(
     if corrected is None:  # texto corrigido por uma pessoa dispensa os sinais do OCR
         alerts = source_alerts(unit.text, unit.regions, unit.page_width, language)
         result = replace(result, source_alerts=tuple(alerts))
-        reasons.extend(f"OCR: {MESSAGES[a]}" for a in alerts)
+        reasons.extend(f"OCR: {MESSAGES[a]}" for a in alerts if a not in INFO)
     work = _Work(result, reasons=reasons)
+    work.warnings.extend(f"OCR: {MESSAGES[a]}" for a in result.source_alerts if a in INFO)
     if unit.language_source == "page" and not settings.source_language:
         work.warnings.append(f"idioma herdado da página ({unit.language}): frase curta")
     return work

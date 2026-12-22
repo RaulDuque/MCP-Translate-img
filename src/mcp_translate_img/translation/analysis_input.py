@@ -45,15 +45,25 @@ class RegionRef:
     text: str = ""
     #: Confiança do OCR na linha (de 0 a 1), quando a análise informa.
     confidence: float | None = None
+    #: Passagem de OCR de onde veio o texto: ``first``, ``second`` (relida) ou
+    #: ``missing`` (texto que a primeira passagem não achou). Checkpoint 004-C.
+    ocr_pass: str = "first"
+    #: Leitura continua incerta depois da segunda passagem.
+    uncertain: bool = False
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
             "id": self.id,
             "bbox": dict(self.bbox),
             "polygon": [list(p) for p in self.polygon],
             "text": self.text,
             "confidence": self.confidence,
         }
+        if self.ocr_pass != "first":
+            data["ocr_pass"] = self.ocr_pass
+        if self.uncertain:
+            data["uncertain"] = True
+        return data
 
 
 def union_bbox(boxes: list[dict[str, int]]) -> dict[str, int]:
@@ -226,6 +236,8 @@ def _page(entry: Any, index: int, chapter_override: dict[str, str] | None) -> Pa
             polygon=_polygon(region.get("polygon"), f"{r_where}.polygon", width, height),
             text=_str(region.get("text", ""), f"{r_where}.text").strip(),
             confidence=_confidence(region.get("confidence"), f"{r_where}.confidence"),
+            ocr_pass=str(region.get("ocr_pass") or "first"),
+            uncertain=bool(region.get("uncertain")),
         )
         region_info[rid] = (
             str(region.get("region_type") or "unknown"),

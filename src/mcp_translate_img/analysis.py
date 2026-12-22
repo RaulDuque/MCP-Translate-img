@@ -202,15 +202,46 @@ def _analyze_one(
     direction: str,
     config: AppConfig,
     diagnostics_dir: Path | None,
+    second_pass: Any = None,
+    protected_regions: frozenset[str] = frozenset(),
+    allow_new_regions: bool = True,
+    first_pass: OcrResult | None = None,
 ) -> tuple[dict[str, Any], Path | None]:
+    """Analisa uma imagem.
+
+    ``first_pass``: resultado de OCR já existente (reaproveitado; não relê a página).
+    ``second_pass``: ``SecondPassSettings`` da segunda passagem seletiva (004-C),
+    ou ``None`` para não executá-la.
+    """
     from mcp_translate_img.language.detect import aggregate_languages
 
     started = time.perf_counter()
     image = load_rgb(item.path)
     if image.size != (item.info.width, item.info.height):  # pragma: no cover - defensivo
         raise InputValidationError("dimensões mudaram entre a validação e a leitura")
-    ocr = engine.read(image)
-    grouping = group_regions(ocr.regions, direction=direction)
+    ocr = first_pass if first_pass is not None else engine.read(image)
+    regions_in = ocr.regions
+    second_record: dict[str, Any] | None = None
+    notes: dict[str, dict[str, Any]] = {}
+    if second_pass is not None and second_pass.enabled and hasattr(engine, "read_line"):
+        import numpy as np
+
+        from mcp_translate_img.ocr.second_pass import run_second_pass
+
+        language = manual.language if manual is not None else "und"
+        reader: Any = engine  # tem read_line (verificado acima)
+        regions_list, record, notes = run_second_pass(
+            reader,
+            np.asarray(image),
+            list(ocr.regions),
+            language,
+            second_pass,
+            protected=protected_regions,
+            allow_new=allow_new_regions,
+        )
+        regions_in = tuple(regions_list)
+        second_record = record.to_dict()
+    grouping = group_regions(regions_in, direction=direction)
 
     if manual is not None:
         groups = tuple(_with_language(g, manual) for g in grouping.groups)
@@ -266,6 +297,7 @@ def _analyze_one(
             {
                 **r.to_dict(),
                 "low_confidence": r.confidence is not None and r.confidence < config.review_score,
+                **{k: v for k, v in notes.get(r.id, {}).items() if k != "ocr_pass" or v != "first"},
             }
             for r in grouping.regions
         ],
@@ -273,8 +305,14 @@ def _analyze_one(
         "needs_review": bool(reasons),
         "review_reasons": reasons,
         "warnings": warnings,
+        **({"ocr_second_pass": second_record} if second_record is not None else {}),
         "timing": {
             "ocr_seconds": ocr.elapsed_seconds,
+            **(
+                {"ocr_second_pass_seconds": second_record["seconds"]}
+                if second_record is not None
+                else {}
+            ),
             "total_seconds": round(time.perf_counter() - started, 4),
         },
         "diagnostic_image": (

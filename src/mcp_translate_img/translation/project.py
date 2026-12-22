@@ -64,7 +64,7 @@ from mcp_translate_img.errors import (
 from mcp_translate_img.ingestion.ingest import IngestedImage, ingest, natural_key
 from mcp_translate_img.ingestion.paths import validate_relative_name
 from mcp_translate_img.layout import GROUPING_METHOD
-from mcp_translate_img.models import normalize_language_tag
+from mcp_translate_img.models import BoundingBox, OcrResult, TextRegion, normalize_language_tag
 from mcp_translate_img.safe_output import (
     OutputLock,
     atomic_replace_file,
@@ -133,7 +133,7 @@ _MANAGED_TOP = {
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _HASH_FIELDS = (
     "sha256", "analysis_key", "analysis_sha256", "translation_key", "translation_sha256",
-    "translation_analysis_sha256",
+    "translation_analysis_sha256", "analysis_first_key",
 )  # fmt: skip
 #: Segundos que comandos de revisão/exportação esperam por outra execução na mesma pasta.
 LOCK_WAIT_SECONDS = 30.0
@@ -194,6 +194,8 @@ class ProjectOptions:
     #: (motor rápido em tudo; o contextual dá segunda opinião às unidades sinalizadas).
     contextual: str = "off"
     llm: LlmSettings | None = None
+    #: Segunda passagem seletiva de OCR (004-C §7). Ligada por padrão.
+    ocr_second_pass: bool = True
 
     def __post_init__(self) -> None:
         if self.contextual not in CONTEXTUAL_MODES:
@@ -224,6 +226,7 @@ class ProjectOptions:
             "memory": "project" if self.memory_path is None else "external",
             "contextual": self.contextual,
             "contextual_model": self.llm.model_path.name if self.llm else None,
+            "ocr_second_pass": self.ocr_second_pass,
         }
 
 
@@ -449,11 +452,23 @@ def _style(options: ProjectOptions, config: AppConfig) -> tuple[StyleProfile | N
     return style, digest
 
 
-def analysis_key(ctx: _Context, image_sha: str) -> str:
+def _second_pass_settings(ctx: _Context) -> Any:
+    if not ctx.options.ocr_second_pass:
+        return None
+    from mcp_translate_img.ocr.second_pass import SecondPassSettings
+
+    return SecondPassSettings()
+
+
+def analysis_key(ctx: _Context, image_sha: str, *, first_only: bool = False) -> str:
+    """Chave da análise. ``first_only``: só a primeira passagem (fórmula anterior ao
+    004-C, para reaproveitar o OCR já feito e aplicar apenas a segunda passagem)."""
     ocr = ctx.engine.describe() if ctx.engine is not None else {"name": "não carregado"}
     detector = ctx.detector.describe() if ctx.detector is not None else None
+    second = None if first_only else _second_pass_settings(ctx)
     return _digest(
         {
+            **({"second_pass": second.to_dict()} if second is not None else {}),
             "image": image_sha,
             "ocr": ocr,
             "detector": detector,
@@ -601,12 +616,71 @@ def _selected(path: str, chapter: str, options: ProjectOptions) -> bool:
     return not options.pages or any(fnmatch.fnmatchcase(path, p) for p in options.pages)
 
 
-def _analyze_page(ctx: _Context, item: IngestedImage) -> dict[str, Any]:
+def _first_pass_from(analysis: dict[str, Any], item: IngestedImage) -> OcrResult:
+    """OCR da primeira passagem de uma análise gravada (sem reler a página)."""
+    image = analysis["images"][0]
+    raw = (image.get("ocr_second_pass") or {}).get("first_pass_regions") or image["regions"]
+    regions = tuple(
+        TextRegion(
+            id=str(r["id"]),
+            bbox=BoundingBox(**r["bbox"]),
+            text=str(r.get("text") or ""),
+            polygon=tuple((int(p[0]), int(p[1])) for p in r.get("polygon") or ()),
+            confidence=r.get("confidence"),
+        )
+        for r in raw
+    )
+    item_warnings = set(item.info.warnings)
+    return OcrResult(
+        regions=regions,
+        width=int(image["width"]),
+        height=int(image["height"]),
+        elapsed_seconds=float((image.get("timing") or {}).get("ocr_seconds") or 0.0),
+        warnings=tuple(
+            w for w in image.get("warnings") or ()
+            if w not in item_warnings and w != "nenhum texto detectado nesta imagem"
+        ),
+    )  # fmt: skip
+
+
+def _manual_protection(
+    ctx: _Context, page_id: str, previous: dict[str, Any] | None
+) -> tuple[frozenset[str], bool]:
+    """Regiões com OCR corrigido à mão (não são relidas) e se a página aceita texto novo.
+
+    Página com qualquer correção manual (texto ou estrutura) não ganha regiões novas:
+    elas mudariam a numeração dos grupos e deixariam as correções órfãs.
+    """
+    prefix = page_id + "/"
+    touched = [k for k in ctx.review.units if k.startswith(prefix)]
+    corrected = {
+        k[len(prefix):] for k in touched if (ctx.review.units[k] or {}).get("source_text")
+    }  # fmt: skip
+    protected: set[str] = set()
+    if previous is not None and corrected:
+        for group in previous["images"][0].get("groups") or []:
+            if str(group.get("id")) in corrected:
+                protected.update(str(r) for r in group.get("region_ids") or [])
+    allow_new = not touched and page_id not in ctx.review.pages
+    return frozenset(protected), allow_new
+
+
+def _analyze_page(
+    ctx: _Context,
+    item: IngestedImage,
+    *,
+    page_id: str | None = None,
+    previous: dict[str, Any] | None = None,
+    reuse_first_pass: bool = False,
+) -> dict[str, Any]:
     from mcp_translate_img.analysis import _analyze_one  # reutiliza a Fase 2
     from mcp_translate_img.language.detect import manual_language
 
     manual = manual_language(ctx.options.source_language) if ctx.options.source_language else None
     single = replace(item, index=1, id="img-0001")
+    protected, allow_new = (
+        _manual_protection(ctx, page_id, previous) if page_id else (frozenset(), True)
+    )
     entry, _ = _analyze_one(
         single,
         engine=ctx.engine,
@@ -615,6 +689,10 @@ def _analyze_page(ctx: _Context, item: IngestedImage) -> dict[str, Any]:
         direction=ctx.options.reading_direction or ctx.config.reading_direction,
         config=ctx.config,
         diagnostics_dir=None,
+        second_pass=_second_pass_settings(ctx),
+        protected_regions=protected,
+        allow_new_regions=allow_new,
+        first_pass=(_first_pass_from(previous, item) if reuse_first_pass and previous else None),
     )
     return {
         "schema": ANALYSIS_SCHEMA,
@@ -1036,6 +1114,7 @@ def _process_page(
 
     # 1. Análise (OCR) — refeita se imagem, motor ou configuração mudaram.
     a_key = analysis_key(ctx, item.sha256)
+    first_key = analysis_key(ctx, item.sha256, first_only=True)
     analysis = _verified_analysis(analysis_path, entry, item)
     if (
         forced
@@ -1043,11 +1122,21 @@ def _process_page(
         or entry.get("sha256") != item.sha256
         or entry.get("analysis_key") != a_key
     ):
+        # Mesma imagem e mesmo OCR da primeira passagem: só a segunda é refeita.
+        reuse_first = (
+            not forced
+            and analysis is not None
+            and entry.get("sha256") == item.sha256
+            and first_key in (entry.get("analysis_key"), entry.get("analysis_first_key"))
+        )
         entry["state"] = "analyzing"
-        analysis = _analyze_page(ctx, item)
+        analysis = _analyze_page(
+            ctx, item, page_id=pid, previous=analysis, reuse_first_pass=reuse_first
+        )
         _write_json(out_dir, f"{rel}.analysis.json", analysis)
-        entry.update(sha256=item.sha256, analysis_key=a_key, state="analyzed",
-                     analysis_sha256=_digest(analysis["images"]))  # fmt: skip
+        entry.update(sha256=item.sha256, analysis_key=a_key, analysis_first_key=first_key,
+                     state="analyzed", analysis_sha256=_digest(analysis["images"]),
+                     analysis_reused_first_pass=reuse_first)  # fmt: skip
         redo_translation = True
     else:
         redo_translation = False
@@ -1232,6 +1321,7 @@ def options_from_manifest(manifest: dict[str, Any], **overrides: Any) -> Project
         "work_id": (manifest.get("work") or {}).get("id"),
         # O modo é retomado; servidor e modelo (caminhos locais) vêm da linha de comando.
         "contextual": s.get("contextual", "off"),
+        "ocr_second_pass": bool(s.get("ocr_second_pass", True)),
     }
     base.update({k: v for k, v in overrides.items() if v is not None})
     if not base["target_language"]:
