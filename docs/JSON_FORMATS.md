@@ -54,7 +54,7 @@ A validação (`translation/analysis_input.py`) confere:
 | `memory` | sugestão ou reaproveitamento da memória |
 | `note` | nota da revisão |
 | `linguistic_checks` | achados das verificações conservadoras (`code`, `message`, `severity`; `docs/LIMITATIONS.md` L38). `residual_language` traz `spans` (`start`, `end`, `text`, `reason`: `common`/`copied`) com as posições na tradução (004-B) |
-| `alternatives` | (004-B, estratégia híbrida) outras traduções automáticas consideradas: `engine`, `text`, `checks`, `adopted`. Nunca substituem tradução revisada ou aprovada |
+| `alternatives` | (004-B, estratégia híbrida) outras traduções automáticas consideradas: `engine`, `text`, `checks`, `adopted`. Desde 004-C também `routed` (motivos do encaminhamento), `resolved`, `introduced`, `reason` (`resolves_routed_problem`, `no_routed_problem_resolved`, `introduces_problems`, `contextual_failed`, `contextual_unavailable`) e `divergent`. Nunca substituem tradução revisada ou aprovada |
 | `source_alerts`, `source_suspect` | sinais de que a origem é arte/SFX lida pelo OCR (L39) |
 | `classification` | (004-C §5) `{class, confidence, reasons, origin: auto\|manual, version}`; classes em `translation/classify.py` (`TEXT_CLASSES`). Corrigível em `review.json → text_class` |
 | `preservation` | (004-C §6) `null` ou `{kind: policy\|user_approved, reason}`: a unidade fica no idioma original **de propósito**. Nunca conta como traduzida; falha técnica nunca vira preservação. Decisão em `review.json → preserve` (true/false) |
@@ -181,3 +181,13 @@ Correções visuais por página e unidade:
 Cada alteração incrementa a `version` da unidade, acrescenta uma entrada a `history` e
 guarda `basis`, a impressão digital da geometria. Quando a geometria muda, a correção
 fica **obsoleta** e é listada em vez de aplicada. Detalhes em `docs/VISUAL_REVIEW.md`.
+
+### 004-C: motor efetivo e tempos por etapa
+
+- `project.json → settings`: com fallback explícito (`--contextual-fallback fast`),
+  `contextual` é `off` e aparecem `contextual_requested` (o modo pedido) e
+  `contextual_fallback_reason`.
+- Relatório de `project run/resume` (`--json`): `stages` traz o tempo de parede por
+  etapa (`ocr_first_pass_and_layout`, `ocr_second_pass`, `translation`,
+  `virtual_union`; veja L66), e `llm_units` traz as unidades enviadas ao modelo local.
+

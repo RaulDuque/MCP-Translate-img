@@ -1,4 +1,4 @@
-# Arquitetura — v0.4 (Fase 4)
+# Arquitetura — v0.4 (Fase 4, checkpoint 004-C)
 
 ## Objetivos e interfaces
 
@@ -25,7 +25,9 @@ src/mcp_translate_img/
   api.py            # plan_job, translate_analysis/project, resume_project, validate/export
   bubbles.py        # contrato BubbleDetector (Fase 3) + associação geométrica
   cli_render.py     # render | visual | inpaint-models | project render/render-status/export/mode
-  editor.py         # API do editor (004-A): camadas, revisões, histórico, aprovações, prévia
+  editor.py         # API do editor (004-A; 004-C: alternativas, classe, estrutura)
+  coverage.py       # métricas de cobertura honestas (004-C)
+  virtual.py        # emendas entre imagens consecutivas: plano, janela, travessia (004-C)
   workflow.py       # modos de trabalho automatic/assisted/professional e situação das unidades
   cli_translate.py  # mt-models | translate | project | review | memory
   analysis.py       # analyze_image / analyze_batch -> analysis.json (esquema 1.0)
@@ -42,7 +44,8 @@ src/mcp_translate_img/
     ingest.py       # ingest(): imagem | pasta | ZIP -> temporário isolado
   ocr/
     models.py       # catálogo com SHA-256, perfis, prepare_models, manifest.json
-    rapid.py        # RapidOcrEngine (CPU, faixas para webtoon, deduplicação)
+    rapid.py        # RapidOcrEngine (CPU, faixas para webtoon, deduplicação, read_line)
+    second_pass.py  # segunda passagem seletiva e texto ausente (004-C)
     auto.py         # perfil "auto": segunda leitura coreana por evidência
   translation/
     base.py         # TranslationProvider (Protocol) + MockTranslationProvider
@@ -51,7 +54,9 @@ src/mcp_translate_img/
     analysis_input.py # validação rigorosa do analysis.json -> SourceUnit/PageInput
     glossary.py     # camadas, proteção ZXQn, artigos, validação
     style.py        # perfis de estilo (pt-BR-v9) e modo neutro
-    engine.py       # translate_units: idioma, memória, glossário, estilo, revisão; híbrido (004-B)
+    engine.py       # translate_units: idioma, memória, glossário, estilo, revisão; híbrido
+                    # (004-B; 004-C: encaminhamento e decisão por resolução)
+    classify.py     # classe textual e preservação intencional (004-C)
     casing.py       # caixa de frase só na entrada do tradutor (004-B)
     checks.py       # verificações linguísticas conservadoras (sinalizam, não corrigem)
     residual.py     # idioma residual com posições (004-B)
@@ -59,7 +64,9 @@ src/mcp_translate_img/
     memory.py       # memória SQLite (approved/reviewed/machine), JSONL
     review.py       # review.json: correções, aprovação, merge/split/order, órfãs
     export.py       # texto, roteiro v9, relatório de revisão
-    project.py      # obras: manifesto, chaves de validade, retomada, incremental
+    project.py      # obras: manifesto, chaves de validade, retomada, incremental,
+                    # perfis de motor, fallback explícito, tempos por etapa (004-C)
+    virtual_project.py # páginas virtuais: análise e tradução das janelas (004-C)
     pipeline.py     # translate_analysis (transacional), validate, export ZIP
   language/detect.py  # scripts Unicode + py3langid, "und", agregação
   layout/grouping.py  # heuristic_proximity_v1, ordem ltr/rtl, join_lines
@@ -81,6 +88,7 @@ src/mcp_translate_img/
     document.py     # render.json, chave de cache, gravação atômica
     api.py          # render_image, validate_render, componentes
     project.py      # render_project (retomada, isolamento), status, exportação
+    virtual_render.py # partes virtuais por imagem, consistência do par (004-C)
 scripts/benchmark_ocr.py, scripts/smoke_clean_install.py,
 scripts/convert_opus_mt.py (conversão local OPUS-MT -> CTranslate2), scripts/eval_phase3.py,
 scripts/eval_phase4.py (OCR + tradução + renderização reais), scripts/eval_spanish.py
@@ -88,7 +96,14 @@ assets/fonts/ (OFL), config/render/ (perfis visuais)
 tests/ (unitários com motor falso; integração com OCR real: marcador "ocr")
 ```
 
-Módulos planejados para as próximas fases: `mcp_server/` (Fase 5) e a interface gráfica (Fase 6).
+Módulos planejados para as próximas fases (sem implementação antecipada):
+
+- `mcp_server/` e a API REST assíncrona: Fase 5, [WEB_INTEGRATION.md](WEB_INTEGRATION.md);
+- a interface gráfica: Fase 6;
+- a implantação multiusuário: Fase 7, [MULTIUSER_REQUIREMENTS.md](MULTIUSER_REQUIREMENTS.md).
+
+O núcleo continua independente de framework web. CLI, MCP, REST e interface
+reutilizam o mesmo motor.
 
 ## Fase 4: fluxo de renderização
 

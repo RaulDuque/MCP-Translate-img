@@ -312,6 +312,9 @@ class ProjectReport:
     interrupted: bool = False
     dry_run: bool = False
     plan: list[dict[str, str]] = field(default_factory=list)
+    #: 004-C §22: tempo de parede por etapa (s) e unidades enviadas ao modelo local.
+    stages: dict[str, float] = field(default_factory=dict)
+    llm_units: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -323,6 +326,8 @@ class ProjectReport:
             "units": self.units,
             "needs_review_units": self.needs_review_units,
             "seconds": round(self.seconds, 3),
+            "stages": {k: round(v, 3) for k, v in sorted(self.stages.items())},
+            "llm_units": self.llm_units,
             "interrupted": self.interrupted,
             "dry_run": self.dry_run,
             "plan": self.plan,
@@ -507,6 +512,12 @@ class _Context:
     reviser: TranslationProvider | None = None
     #: Últimas falas traduzidas de cada capítulo (contexto; nunca cruza capítulos).
     recent: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
+    #: 004-C §22: tempos por etapa e unidades enviadas ao modelo local (relatório).
+    stages: dict[str, float] = field(default_factory=dict)
+    llm_units: int = 0
+
+    def add_stage(self, name: str, seconds: float) -> None:
+        self.stages[name] = self.stages.get(name, 0.0) + max(0.0, seconds)
 
 
 def _load_glossary(options: ProjectOptions) -> tuple[Glossary, list[str]]:
@@ -1141,7 +1152,10 @@ def _process(
         # 004-C §10: emendas entre imagens consecutivas (depois de todas as páginas).
         from mcp_translate_img.translation.virtual_project import process_virtual
 
+        t0 = time.perf_counter()
         process_virtual(ctx, selected, out_dir, manifest, report, say)
+        ctx.add_stage("virtual_union", time.perf_counter() - t0)
+        report.stages, report.llm_units = dict(ctx.stages), ctx.llm_units
     for pid, entry in pages.items():
         if pid not in seen and entry.get("state") != "missing":
             entry["previous_state"] = entry.get("state")
@@ -1238,9 +1252,15 @@ def _process_page(
             and first_key in (entry.get("analysis_key"), entry.get("analysis_first_key"))
         )
         entry["state"] = "analyzing"
+        t0 = time.perf_counter()
         analysis = _analyze_page(
             ctx, item, page_id=pid, previous=analysis, reuse_first_pass=reuse_first
         )
+        spent = time.perf_counter() - t0
+        timing = analysis["images"][0].get("timing") or {}
+        second = float(timing.get("ocr_second_pass_seconds") or 0.0)
+        ctx.add_stage("ocr_second_pass", second)
+        ctx.add_stage("ocr_first_pass_and_layout", spent - second)
         _write_json(out_dir, f"{rel}.analysis.json", analysis)
         entry.pop("virtual_merged", None)  # grupos mudaram: a emenda é refeita depois
         entry.update(sha256=item.sha256, analysis_key=a_key, analysis_first_key=first_key,
@@ -1303,9 +1323,19 @@ def _translate_entry(
         _remember(ctx, chapter, previous.get("units") or [])
         return "reused"
     entry["state"] = "translating"
+    t0 = time.perf_counter()
     translation = _translate_page(
         ctx, analysis, pid, name, chapter, previous=previous, forced=forced, merged=merged
     )
+    ctx.add_stage("translation", time.perf_counter() - t0)
+    if ctx.options.contextual == "full":
+        ctx.llm_units += sum(1 for u in translation["units"] if u.get("origin") == "machine")
+    elif ctx.options.contextual == "hybrid":
+        ctx.llm_units += sum(
+            1
+            for u in translation["units"]
+            if any("routed" in a for a in u.get("alternatives") or [])
+        )
     if extra:
         translation.update(extra)
     digest = _write_json(out_dir, f"{rel}.translation.json", translation)

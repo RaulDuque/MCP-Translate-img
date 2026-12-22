@@ -1,4 +1,4 @@
-# Qualidade da tradução (checkpoint 004-B)
+# Qualidade da tradução (checkpoints 004-B e 004-C)
 
 Este documento reúne o que o programa faz para evitar tradução errada silenciosa.
 Nada aqui **corrige** texto sozinho: as verificações explicam o problema e põem a
@@ -68,9 +68,13 @@ unidade, e o CLI e o editor recusam aprovar uma tradução obsoleta.
 ## Motor contextual e estratégia híbrida (§9 a §11)
 
 Ver `docs/CONTEXTUAL_TRANSLATION.md`. A saída do modelo passa pelas mesmas
-verificações. Na estratégia híbrida, o modelo só revisa unidades com alertas
-(`REVISABLE_CHECKS`) e só é adotado quando tem **menos** alertas. A outra versão
-fica em `alternatives`. Traduções revisadas e aprovadas nunca vão ao modelo.
+verificações. Na estratégia híbrida, o modelo só revisa as unidades encaminhadas
+(achados de `REVISABLE_CHECKS`, tradução idêntica, termo de glossário).
+
+**Desde 004-C §15**, ter menos alertas não basta: a versão contextual só é
+adotada quando resolve um problema encaminhado sem introduzir outro, e continua
+pendente de revisão. A outra versão e a decisão ficam em `alternatives`.
+Traduções revisadas e aprovadas nunca vão ao modelo.
 
 ## Compatibilidade com o PT-BR v9 (§12)
 

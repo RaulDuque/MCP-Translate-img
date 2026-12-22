@@ -1,6 +1,6 @@
 # MCP Translate IMG — Andvarion Forge
 
-**Estado: Fase 4 (v0.4.0). OCR, tradução offline e reconstrução visual (imagens traduzidas) funcionam, com preservação verificada da arte original. O servidor MCP é da Fase 5; a interface gráfica, da Fase 6.**
+**Estado: Fase 4 (v0.4.0), checkpoint 004-C. OCR, tradução offline e reconstrução visual (imagens traduzidas) funcionam, com preservação verificada da arte original. O servidor MCP e a API REST são da Fase 5; a interface gráfica, da Fase 6; a implantação web multiusuário, da Fase 7 ([ROADMAP](docs/ROADMAP.md)). O projeto não está pronto para exposição pública na internet.**
 
 O programa lê imagens, pastas e ZIPs com segurança, inclusive obras inteiras com capítulos em pastas aninhadas. Ele:
 - reconhece o texto em CPU (RapidOCR + ONNX Runtime), com seleção automática do reconhecedor coreano;
@@ -75,10 +75,14 @@ Documentação:
 | Verificações linguísticas conservadoras (negação, números, nomes, links, pessoa, idioma residual com posições, repetição, frase incompleta…) e detecção de arte/SFX lida pelo OCR | ✅ testado (sinalizam; não corrigem; `docs/TRANSLATION_QUALITY.md`) |
 | Caixa alta normalizada só na entrada do tradutor (corrige omissões do OPUS-MT em texto todo em maiúsculas) | ✅ testado; medido na obra de teste |
 | Aprovação vinculada ao conteúdo (editar origem ou tradução invalida a aprovação) | ✅ testado |
-| Tradução contextual com modelo **local** (llama.cpp + GGUF fornecido pelo usuário), modos `full` e `hybrid` | 🟡 experimental, desligado por padrão (`docs/CONTEXTUAL_TRANSLATION.md`) |
-| União virtual de imagens consecutivas (balão cortado entre arquivos) | ❌ projetada, não implementada (`docs/VIRTUAL_PAGES.md`) |
+| Tradução contextual com modelo **local** (llama.cpp + GGUF fornecido pelo usuário), modos `full` e `hybrid`; perfis `economico`/`equilibrado`/`qualidade`; fallback explícito para o motor rápido | 🟡 validado por métricas automáticas; padrão provisório continua o motor rápido (`docs/CONTEXTUAL_TRANSLATION.md`) |
+| Segunda passagem seletiva de OCR (regiões suspeitas, texto ausente em balões claros) | ✅ testado com OCR real (`docs/ADVANCED_OCR.md`) |
+| Classificação textual e preservação intencional (créditos, URLs, nomes), separadas de falha | ✅ testado (`docs/COVERAGE_METRICS.md`) |
+| Métricas de cobertura honestas (`project metrics`), mantendo a histórica | ✅ testado (`docs/COVERAGE_METRICS.md`) |
+| União virtual de duas imagens consecutivas (balão cortado entre arquivos) | ✅ testado (sintético + piloto privado; `docs/VIRTUAL_PAGES.md`) |
 | Espanhol: en↔es e es↔pt (OPUS-MT tc-big, CC-BY 4.0, conversão local) | ✅ testado com modelos reais convertidos |
-| Servidor MCP | ❌ Fase 5 |
+| Servidor MCP completo e API REST | ❌ Fase 5 (contratos em `docs/WEB_INTEGRATION.md`) |
+| Uso multiusuário | ❌ Fase 7 (requisitos em `docs/MULTIUSER_REQUIREMENTS.md`) |
 
 Idiomas avaliados com OCR real:
 
@@ -210,7 +214,14 @@ translate-img project status D:\saidas\minha-obra
 translate-img review list D:\saidas\minha-obra --needs-review
 translate-img review set D:\saidas\minha-obra p1a2b3c4d5e6/g001 --translation "cadê o jack?" --approve
 translate-img project export D:\saidas\minha-obra --zip D:\resultado.zip
+translate-img project metrics D:\saidas\minha-obra           # cobertura (docs/COVERAGE_METRICS.md)
 ```
+
+Motor de tradução (004-C): o padrão é o motor rápido. Com um modelo local
+instalado, `--engine-profile equilibrado` usa o híbrido. Sem o modelo, o
+programa para com uma mensagem clara; com `--contextual-fallback fast`, segue
+com o motor rápido e registra isso no manifesto. Detalhes em
+`docs/CONTEXTUAL_TRANSLATION.md`.
 
 Resultados:
 - `translation.json` por página, com cada etapa preservada (OCR, OCR corrigido, tradução bruta, com estilo, final revisada) e os motivos de revisão;

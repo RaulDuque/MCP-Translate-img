@@ -1,4 +1,4 @@
-# Controle de qualidade (Fase 4 e checkpoint 004-B)
+# Controle de qualidade (Fase 4, checkpoints 004-B e 004-C)
 
 Toda página renderizada passa por verificações automáticas. O resultado fica no
 `render.json` (`check`, `state`, `units[].reasons`) e no `project.json` (`render`).
@@ -42,6 +42,8 @@ As verificações automáticas **não** substituem a revisão humana: a página 
 | `stale_visual_review: …`, `visual_lines_mismatch` | correção visual incompatível; não aplicada, mas mantida no arquivo |
 | `manual_mark`, `locked`, `visual_review_pending` | marcas da revisão visual |
 | geometria (`duplicate_unit`, `bad_polygon`, `analysis_mismatch`, …) | unidade `blocked` |
+| `intentional_preservation` | (004-C) preservação intencional válida (crédito, URL, nome…, pela política ou por decisão do usuário); conta como concluída, não como traduzida |
+| `virtual_conflict: …` (página), `virtual_problem` (status) | (004-C) a parte virtual colidiria com o que a página já alterou, ou a união do par está incompleta; a exportação é bloqueada até a próxima renderização |
 
 Alertas de balão acrescentados no checkpoint 004-B (não bloqueiam sozinhos):
 
@@ -70,6 +72,13 @@ Por página, em `render.json` → `metrics`:
 - bytes de saída.
 
 Por obra, em `project.json` → `render_summary`: estados por página e tempos.
+
+Desde 004-C:
+
+- `translate-img project metrics` calcula a cobertura visual traduzível, a
+  linguística, a de conclusão e a histórica ([COVERAGE_METRICS.md](COVERAGE_METRICS.md));
+- o relatório de `project run` traz o tempo por etapa (`stages`) e as unidades
+  enviadas ao modelo local (`llm_units`).
 
 Os números reais da Fase 4 estão no relatório
 `reports/2026-12-21_fase-4.md`. Nenhuma métrica é estimada ou inventada.
