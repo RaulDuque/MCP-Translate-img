@@ -323,3 +323,38 @@ def test_unexpected_fields_are_refused() -> None:
     raw = json.dumps({"traducoes": [{"id": "u1", "texto": "olá"}], "extra": 1})
     found, problems = validate_response(raw, ["u1"], {"u1": "hello"})
     assert any("inesperados" in p for p in problems)
+
+
+def test_generation_is_capped(tmp_path: Path) -> None:
+    """004-C §17: o pedido leva max_tokens; o teto cresce com a origem e para em meio contexto."""
+    seen: list[dict[str, Any]] = []
+
+    class Capture(_Handler):
+        routes: ClassVar[dict[str, tuple[int, dict[str, str], bytes]]] = {
+            "/v1/chat/completions": (
+                200, {}, json.dumps({"choices": [{"message": {"content": "ok"}}]}).encode()
+            )
+        }  # fmt: skip
+
+        def do_POST(self) -> None:
+            seen.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            self._answer()
+
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Capture)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        server = _running(LlamaServer(_settings(tmp_path)), int(httpd.server_address[1]))
+        server.chat([{"role": "user", "content": "oi"}], {}, 0.2, max_tokens=300)
+        server.chat([{"role": "user", "content": "oi"}], {}, 0.2)
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+    assert seen[0]["max_tokens"] == 300
+    assert "max_tokens" not in seen[1]
+    short = llm.max_new_tokens(["Hi."], 8192)
+    longer = llm.max_new_tokens(["Hi." * 100] * 5, 8192)
+    assert llm.TOKENS_BASE <= short < longer <= 8192 // 2
+    assert llm.max_new_tokens(["x" * 100_000], 8192) == 8192 // 2
+    # Uma resposta válida (até MAX_EXPANSION vezes a origem) cabe no teto.
+    text = "A fairly ordinary line of dialogue."
+    assert llm.max_new_tokens([text], 8192) * 2 >= len(text) * llm.MAX_EXPANSION

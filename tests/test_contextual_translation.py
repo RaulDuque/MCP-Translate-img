@@ -228,9 +228,16 @@ def test_request_retries_failed_units_one_by_one(tmp_path: Path) -> None:
     )
     answers = [_answer(("u1", "um")), _answer(("u1", "dois"))]  # 2ª unidade faltou no 1º
     sent: list[int] = []
+    limits: list[int | None] = []
 
-    def chat(messages: list[dict[str, str]], schema: dict[str, Any], temperature: float) -> str:
+    def chat(
+        messages: list[dict[str, str]],
+        schema: dict[str, Any],
+        temperature: float,
+        max_tokens: int | None = None,
+    ) -> str:
         sent.append(len(schema["properties"]["traducoes"]["items"]["properties"]["id"]["enum"]))
+        limits.append(max_tokens)
         return answers.pop(0)
 
     provider.server.start = lambda: None  # type: ignore[method-assign]
@@ -241,6 +248,8 @@ def test_request_retries_failed_units_one_by_one(tmp_path: Path) -> None:
     # IDs reais nunca vão ao modelo; a resposta volta mapeada para eles.
     assert found == {"p1/g000": "um", "p1/g001": "dois"}
     assert sent == [2, 1]
+    # 004-C §17: todo pedido tem teto de geração, menor para menos unidades.
+    assert limits[0] is not None and limits[1] is not None and limits[0] > limits[1]
     assert any("ausentes" in p for p in provider.problems)
 
 

@@ -77,6 +77,19 @@ LOOPBACK = "127.0.0.1"
 #: Limites do canal local (bytes).
 MAX_REQUEST_BYTES = 1 << 20
 MAX_RESPONSE_BYTES = 2 << 20
+#: 004-C §17: tokens gerados por pedido. Sem teto, uma geração degenerada só para
+#: no fim do contexto. O teto acompanha MAX_EXPANSION (uma resposta mais longa seria
+#: rejeitada de qualquer forma) com folga para o JSON de cada unidade.
+TOKENS_BASE = 128
+TOKENS_PER_UNIT = 24
+
+
+def max_new_tokens(texts: Sequence[str], context_tokens: int) -> int:
+    """Teto de tokens gerados para traduzir ``texts`` (nunca mais que meio contexto)."""
+    budget = TOKENS_BASE + TOKENS_PER_UNIT * len(texts)
+    budget += int(sum(len(t) for t in texts) * MAX_EXPANSION / 2)
+    return max(TOKENS_BASE, min(budget, context_tokens // 2))
+
 
 #: Binários ``llama-server`` conferidos (SHA-256 do executável).
 LLAMA_SERVER_BINARIES: dict[str, str] = {
@@ -528,9 +541,9 @@ class LlamaServer:
         if proc is not None:
             _terminate(proc)
 
-    def chat(self, messages: list[dict[str, str]], schema: dict[str, Any], temperature: float
-             ) -> str:  # fmt: skip
-        body = {
+    def chat(self, messages: list[dict[str, str]], schema: dict[str, Any], temperature: float,
+             max_tokens: int | None = None) -> str:  # fmt: skip
+        body: dict[str, Any] = {
             "messages": messages,
             "temperature": temperature,
             "response_format": {"type": "json_schema",
@@ -538,6 +551,8 @@ class LlamaServer:
             "chat_template_kwargs": {"enable_thinking": False},
             "stream": False,
         }  # fmt: skip
+        if max_tokens is not None:
+            body["max_tokens"] = int(max_tokens)
         payload = json.dumps(body).encode("utf-8")
         if len(payload) > MAX_REQUEST_BYTES:
             raise ValueError(f"pedido acima de {MAX_REQUEST_BYTES} bytes")
@@ -635,7 +650,9 @@ class LlmContextProvider:
         messages = build_messages([ContextItem(k, v.text) for k, v in local.items()],
                                   context, source, target)  # fmt: skip
         try:
-            raw = self.server.chat(messages, response_schema(ids), self.settings.temperature)
+            limit = max_new_tokens([v.text for v in local.values()], self.settings.context_tokens)
+            raw = self.server.chat(messages, response_schema(ids), self.settings.temperature,
+                                   max_tokens=limit)  # fmt: skip
         except (urllib.error.URLError, OSError, KeyError, ValueError) as exc:
             self.problems.append(f"falha na chamada ao modelo: {exc}")
             return {}

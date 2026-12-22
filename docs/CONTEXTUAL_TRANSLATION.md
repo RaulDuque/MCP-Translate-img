@@ -119,6 +119,11 @@ modelo)` dá a sugestão pelo hardware.
   permissão (sem `LLAMA_*`, proxies e segredos).
 - **HTTP restrito**: só para `127.0.0.1`, sem proxy, sem seguir
   redirecionamentos e com limites de tamanho de pedido e de resposta.
+- **Teto de geração**: cada pedido leva `max_tokens`, proporcional ao tamanho da
+  origem e coerente com `MAX_EXPANSION` (no máximo metade do contexto). Uma
+  geração degenerada para no teto, e a resposta truncada cai na validação
+  (nova tentativa por unidade, depois falha explícita). Conferido no modelo real
+  com 0 respostas válidas cortadas.
 - **Identidade do servidor**: o serviço na porta precisa provar a identidade (a
   chave e o modelo servido) antes de receber qualquer texto.
 - **Concorrência e encerramento**: uma trava impede pedidos simultâneos. O
@@ -127,7 +132,7 @@ modelo)` dá a sugestão pelo hardware.
 - **Limite do isolamento**: esse isolamento **não** separa usuários do mesmo
   computador (L60). O uso multiusuário exige os requisitos de
   [MULTIUSER_REQUIREMENTS.md](MULTIUSER_REQUIREMENTS.md).
-- **Testes**: `tests/test_llm_security.py` (33 testes) roda com servidores HTTP
+- **Testes**: `tests/test_llm_security.py` (34 testes) roda com servidores HTTP
   falsos locais.
 
 ## Modelos avaliados
