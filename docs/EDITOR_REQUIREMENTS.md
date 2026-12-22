@@ -74,6 +74,30 @@ Desfazer e refazer: a interface mantém a pilha local da sessão. No disco, desf
   traduções automáticas consideradas (estratégia híbrida), para o editor oferecer
   como sugestão. Nenhuma delas substitui o texto sozinha.
 
+### Contratos ampliados no 004-C §25 (`EDITOR_API_VERSION` 3)
+
+| Pedido da §25 | Função |
+|---|---|
+| consultar alternativas de OCR | `alternatives(project, unit_id)["ocr"]`: por região, com a leitura atual, a da primeira passagem e as tentativas da segunda |
+| selecionar um resultado OCR | `select_ocr_alternative(..., region_id, index, expected_revision=)`: vira correção de origem; só troca quando a leitura atual aparece uma única vez no texto (senão, `edit_source`) |
+| corrigir o texto manualmente | `edit_source` |
+| consultar alternativas de tradução e selecionar motor | `alternatives(...)["translation"]`: a automática (indica se veio do motor contextual), as alternativas do híbrido (com a decisão) e a revisada; `select_translation_alternative(...)` torna a escolhida revisada, sem aprová-la. O motor que traduz a obra é escolhido por projeto (`--contextual`, `--engine-profile`) |
+| retraduzir uma unidade | `request_retranslation` + `refresh` |
+| alterar a classificação textual e preservar intencionalmente | `set_classification(..., text_class=, preserve=, expected_revision=)`; `None` volta à automática |
+| unir ou separar unidades | `page_structure(project, page_id)` e `set_page_structure(..., expected_digest=, merge=, split=)` |
+| revisar unidades virtuais | as funções de unidade aceitam páginas virtuais; `set_page_structure(..., seam_below="independent")` desfaz uma emenda |
+| ajustar máscaras e tipografia | `set_visual` |
+| aprovar tradução e visual | `approve` e `approve_visual` (independentes) |
+| histórico e restauração | `history` e `restore` |
+
+**Invalidação só dos dependentes:**
+
+- uma correção de unidade ou de estrutura muda apenas o digest da sua página, e
+  `refresh` refaz só essa página (e o par virtual, numa emenda);
+- as aprovações são vinculadas ao conteúdo: unidades que não mudam continuam
+  aprovadas. Há teste com a aprovação de outra página preservada;
+- a estrutura da página tem controle de concorrência pelo digest (`EditConflictError`).
+
 ## 4. O que fica para a Fase 6
 
 - A interface (Qt, web local ou outra; decisão da Fase 6), os atalhos e a pilha de
@@ -82,3 +106,5 @@ Desfazer e refazer: a interface mantém a pilha local da sessão. No disco, desf
   cada uma com sua revisão.
 - Edição de máscara com pincel: hoje só polígonos.
 - Prévia incremental por unidade: hoje a prévia é da página inteira, em memória.
+- Forçar o motor contextual numa única unidade: hoje o motor é escolhido por
+  projeto; por unidade, escolhe-se entre as alternativas já registradas.

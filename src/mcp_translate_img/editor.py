@@ -60,7 +60,7 @@ from mcp_translate_img.translation.review import (
     unit_revision,
 )
 
-EDITOR_API_VERSION = "2"
+EDITOR_API_VERSION = "3"
 
 
 class EditConflictError(InputValidationError):
@@ -569,6 +569,216 @@ def approve_visual(project: Path, unit_id: str, *, expected_version: int) -> dic
 
 def unapprove_visual(project: Path, unit_id: str, *, expected_version: int) -> dict[str, Any]:
     return _visual_edit(project, unit_id, {"mark": None}, expected_version)
+
+
+# ------------------------------------------- alternativas, classe e estrutura (004-C §25)
+
+
+def _analysis(project: Path, manifest: Mapping[str, Any], page_id: str) -> dict[str, Any]:
+    """Análise íntegra da página (real ou virtual): mesmo digest do manifesto."""
+    entry = _entry(manifest, page_id)
+    if _is_virtual(manifest, page_id):
+        from mcp_translate_img.translation.virtual_project import virtual_rel
+
+        path: Path | None = project / f"{virtual_rel(str(entry['path']))}.analysis.json"
+    else:
+        path = pj.page_file(project, entry, ".analysis.json")
+    data = None if path is None else pj._read_json(path)
+    if (
+        data is None
+        or not isinstance(data.get("images"), list)
+        or entry.get("analysis_sha256") != pj._digest(data["images"])
+    ):
+        raise InputValidationError(f"análise da página {page_id!r} ausente ou alterada")
+    return data
+
+
+def _ocr_options(analysis: Mapping[str, Any], unit: Mapping[str, Any]) -> list[dict[str, Any]]:
+    image = (analysis.get("images") or [{}])[0]
+    second = image.get("ocr_second_pass") or {}
+    targets = {str(t.get("region_id")): t for t in second.get("targets") or []}
+    out = []
+    for region in unit.get("regions") or []:
+        rid = str(region.get("id"))
+        current = str(region.get("text") or "")
+        options: list[dict[str, Any]] = [{"origin": "current", "text": current,
+                                          "confidence": region.get("confidence")}]  # fmt: skip
+        target = targets.get(rid) or {}
+        first = target.get("first_pass") or {}
+        candidates = [("first_pass", first)] if first else []
+        candidates += [(str(a.get("strategy")), a) for a in target.get("attempts") or []]
+        for origin, item in candidates:
+            text = str(item.get("text") or "").strip()
+            if text and all(text != o["text"] for o in options):
+                options.append({"origin": origin, "text": text,
+                                "confidence": item.get("confidence")})  # fmt: skip
+        out.append({"region_id": rid, "options": options})
+    return out
+
+
+def _translation_options(unit: Mapping[str, Any], raw: Mapping[str, Any]) -> list[dict[str, Any]]:
+    options: list[dict[str, Any]] = []
+    machine = unit.get("styled_translation")
+    adopted = [a for a in unit.get("alternatives") or [] if a.get("engine") == "motor rápido"]
+    if machine:
+        engine = "contextual" if adopted else "automático"
+        options.append({"origin": "machine", "engine": engine, "text": machine})
+    for alt in unit.get("alternatives") or []:
+        text = alt.get("text")
+        if text and all(text != o["text"] for o in options):
+            options.append({
+                "origin": "alternative", "engine": alt.get("engine"), "text": text,
+                "decision": alt.get("reason"), "checks": alt.get("checks"),
+            })  # fmt: skip
+    reviewed = raw.get("final_translation")
+    if reviewed and all(reviewed != o["text"] for o in options):
+        options.append({"origin": "reviewed", "engine": "pessoa", "text": reviewed})
+    return options
+
+
+def alternatives(project: Path, unit_id: str) -> dict[str, Any]:
+    """Alternativas de OCR (por região) e de tradução (por motor) de uma unidade.
+
+    OCR: a leitura atual, a da primeira passagem e as tentativas da segunda
+    passagem (``ocr_second_pass``). Tradução: a automática, as alternativas
+    registradas pelo motor híbrido (com a decisão) e a revisada.
+    """
+
+    def read() -> dict[str, Any]:
+        manifest = _manifest(project)
+        page_id = unit_id.split("/")[0]
+        data = _translation(project, manifest, page_id)
+        unit = next((u for u in data["units"] if u.get("id") == unit_id), None)
+        if unit is None:
+            raise InputValidationError(f"unidade {unit_id!r} não encontrada")
+        review = load_review(project / REVIEW_FILE)
+        raw = review.units.get(unit_id) or {}
+        analysis = _analysis(project, manifest, page_id)
+        return {
+            "id": unit_id,
+            "revision": unit_revision(review, unit_id),
+            "ocr": _ocr_options(analysis, unit),
+            "translation": _translation_options(unit, raw),
+        }
+
+    return dict(_consistent(project, read))
+
+
+def select_ocr_alternative(
+    project: Path, unit_id: str, region_id: str, index: int, *, expected_revision: int
+) -> dict[str, Any]:
+    """Usa outra leitura de OCR para uma região (vira correção de origem).
+
+    A troca só é feita se a leitura atual da região aparece exatamente uma vez no
+    texto da unidade; caso contrário, use ``edit_source`` com o texto completo.
+    """
+    found = alternatives(project, unit_id)
+    region = next((r for r in found["ocr"] if r["region_id"] == region_id), None)
+    if region is None or not 0 <= index < len(region["options"]):
+        raise InputValidationError(f"{unit_id}: alternativa de OCR inexistente")
+    current, chosen = region["options"][0]["text"], region["options"][index]["text"]
+    unit = get_unit(project, unit_id)
+    source = unit["layers"]["ocr_corrected"] or unit["layers"]["ocr_raw"] or ""
+    if not current or source.count(current) != 1:
+        raise InputValidationError(
+            f"{unit_id}: a leitura da região não aparece uma única vez no texto; "
+            "use edit_source com o texto completo"
+        )
+    return edit_source(
+        project, unit_id, source.replace(current, chosen), expected_revision=expected_revision
+    )
+
+
+def select_translation_alternative(
+    project: Path, unit_id: str, index: int, *, expected_revision: int, approve: bool = False
+) -> dict[str, Any]:
+    """Escolhe uma tradução alternativa (de outro motor): passa a ser a revisada."""
+    options = alternatives(project, unit_id)["translation"]
+    if not 0 <= index < len(options):
+        raise InputValidationError(f"{unit_id}: alternativa de tradução inexistente")
+    return edit_translation(project, unit_id, str(options[index]["text"]),
+                            expected_revision=expected_revision, approve=approve)  # fmt: skip
+
+
+def set_classification(
+    project: Path,
+    unit_id: str,
+    *,
+    expected_revision: int,
+    text_class: str | None = None,
+    preserve: bool | None = None,
+) -> dict[str, Any]:
+    """Classe textual manual e preservação intencional aprovada pelo usuário (§5/§6).
+
+    ``None`` remove a decisão manual (volta a valer a classificação automática).
+    Muda só a tradução e a renderização desta página.
+    """
+
+    def change(cur: dict[str, Any], _unit: Mapping[str, Any]) -> None:
+        cur["text_class"] = text_class
+        cur["preserve"] = preserve
+
+    return _edit(project, unit_id, expected_revision, "set_classification", change)
+
+
+def page_structure(project: Path, page_id: str) -> dict[str, Any]:
+    """Correções estruturais da página (uniões, divisões, emenda) e seu digest."""
+
+    def read() -> dict[str, Any]:
+        _entry(_manifest(project), page_id)
+        review = load_review(project / REVIEW_FILE)
+        page = review.pages.get(page_id) or {}
+        return {"page_id": page_id, "structure": dict(page),
+                "digest": review.page_digest(page_id)}  # fmt: skip
+
+    return dict(_consistent(project, read))
+
+
+def set_page_structure(
+    project: Path,
+    page_id: str,
+    *,
+    expected_digest: str,
+    merge: Sequence[Sequence[str]] | None = None,
+    split: Mapping[str, Sequence[Sequence[str]]] | None = None,
+    seam_below: str | None = None,
+) -> dict[str, Any]:
+    """Une ou separa unidades (grupos do OCR) e decide a emenda com a próxima imagem.
+
+    ``None`` mantém o valor atual; lista ou mapa vazio, ou ``"auto"`` na emenda,
+    remove a correção. Só esta página (e, na emenda, o par virtual) é refeita; as
+    aprovações de unidades que não mudam continuam valendo, porque estão
+    vinculadas ao conteúdo.
+    """
+    with OutputLock(project, timeout=pj.LOCK_WAIT_SECONDS):
+        _entry(_manifest(project), page_id)
+        review = load_review(project / REVIEW_FILE)
+        if review.page_digest(page_id) != expected_digest:
+            raise EditConflictError(
+                f"{page_id}: a estrutura da página mudou; recarregue. Nada foi gravado"
+            )
+        page = dict(review.pages.get(page_id) or {})
+        if merge is not None:
+            page["merge"] = [list(g) for g in merge]
+        if split is not None:
+            page["split"] = {k: [list(p) for p in v] for k, v in split.items()}
+        if seam_below is not None:
+            page["seam_below"] = seam_below
+        page = {k: v for k, v in page.items()
+                if v not in ([], {}, None) and not (k == "seam_below" and v == "auto")}  # fmt: skip
+        try:
+            from mcp_translate_img.translation.review import _check_page
+
+            checked = _check_page(page_id, page)
+        except TranslationInputError as exc:
+            raise InputValidationError(str(exc)) from exc
+        if checked:
+            review.pages[page_id] = checked
+        else:
+            review.pages.pop(page_id, None)
+        save_review(project / REVIEW_FILE, review)
+        return {"page_id": page_id, "digest": review.page_digest(page_id),
+                "pending_refresh": True}  # fmt: skip
 
 
 # ----------------------------------------------------------- prévia e aplicação
