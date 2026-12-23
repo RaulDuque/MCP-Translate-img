@@ -140,3 +140,72 @@ def test_disposition() -> None:
 def test_summary(glossary: SfxGlossary) -> None:
     items = [adapt_sfx(t, "en", glossary) for t in ("쾅", "GRRR", "움찔", "ZORBLAX")]
     assert sfx_summary(items) == {"adapted": 2, "equivalent": 1, "mimetic": 1, "no_entry": 1}
+
+
+# ---------------------------------------------------------------- integração no motor
+
+
+def _translate(*texts: str, overrides: dict[str, object] | None = None, sfx: bool = True):  # type: ignore[no-untyped-def]
+    from mcp_translate_img.translation import MockTranslationProvider
+    from mcp_translate_img.translation.engine import TranslationSettings, translate_units
+    from tests.test_translation_core import units_of
+
+    settings = TranslationSettings("pt-BR", sfx=load_sfx_glossary("pt-BR") if sfx else None)
+    return translate_units(
+        units_of(*texts), MockTranslationProvider(), settings,
+        overrides=overrides,  # type: ignore[arg-type]
+    )  # fmt: skip
+
+
+def test_engine_adapts_known_effect_and_records_it() -> None:
+    (boom,) = _translate("BOOOM!")
+    assert boom.origin == "sfx_glossary" and boom.text == "BUUM!"
+    assert boom.sfx is not None and boom.sfx["original"] == "BOOOM!"
+    assert boom.to_dict()["sfx"]["entry"] == "en-boom"
+    assert boom.preservation is None
+
+
+def test_engine_equivalent_effect_is_preserved_not_translated() -> None:
+    (growl,) = _translate("GRRRR...")
+    assert growl.origin == "sfx_glossary"
+    assert growl.preservation is not None and growl.preservation["kind"] == "policy"
+    assert "glossário de SFX" in growl.preservation["reason"]
+
+
+def test_engine_dialogue_and_unknown_effects_go_to_the_translator() -> None:
+    dialogue, unknown = _translate("THE GATE IS OPEN.", "ZORBLAX!")
+    assert dialogue.origin == "machine" and dialogue.sfx is None
+    assert unknown.origin == "machine" and unknown.sfx is None
+
+
+def test_engine_without_glossary_keeps_previous_behaviour() -> None:
+    (boom,) = _translate("BOOOM!", sfx=False)
+    assert boom.origin == "machine" and boom.sfx is None
+
+
+def test_engine_manual_translation_and_refusal_win() -> None:
+    from mcp_translate_img.translation.engine import UnitOverride
+
+    manual, refused = _translate("BOOOM!", "GRRRR...", overrides={
+        "img-0001/g000": UnitOverride(final_translation="KABUM!"),
+        "img-0001/g001": UnitOverride(preserve=False),
+    })  # fmt: skip
+    assert manual.origin == "manual" and manual.text == "KABUM!"
+    assert refused.origin == "machine" and refused.preservation is None
+
+
+def test_engine_suspect_reading_is_never_adapted() -> None:
+    from dataclasses import replace
+
+    from mcp_translate_img.translation import MockTranslationProvider
+    from mcp_translate_img.translation.analysis_input import RegionRef
+    from mcp_translate_img.translation.engine import TranslationSettings, translate_units
+    from tests.test_translation_core import units_of
+
+    (unit,) = units_of("BOOOM!")
+    weak = RegionRef(id="r000", bbox=dict(unit.bbox), polygon=None, text="BOOOM!",
+                     confidence=0.05)  # fmt: skip
+    unit = replace(unit, regions=(weak,), page_width=800)
+    settings = TranslationSettings("pt-BR", sfx=load_sfx_glossary("pt-BR"))
+    (out,) = translate_units([unit], MockTranslationProvider(), settings)
+    assert out.source_suspect and out.sfx is None and out.origin != "sfx_glossary"

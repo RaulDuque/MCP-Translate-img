@@ -236,6 +236,8 @@ class ProjectOptions:
     ocr_second_pass: bool = True
     #: União virtual de imagens consecutivas (004-C §10). Ligada por padrão.
     virtual_union: bool = True
+    #: 004-D §24: glossário de efeitos sonoros do destino (embutido). Ligado por padrão.
+    sfx_glossary: bool = True
     #: 004-C §16: sem o motor contextual instalado, usar o rápido (só com esta opção).
     #: O manifesto registra o modo pedido, o efetivo e o motivo; nunca se apresenta
     #: o resultado do motor rápido como tradução contextual.
@@ -295,6 +297,7 @@ class ProjectOptions:
             ),
             "ocr_second_pass": self.ocr_second_pass,
             "virtual_union": self.virtual_union,
+            "sfx_glossary": self.sfx_glossary,
         }
 
 
@@ -657,8 +660,27 @@ def translation_key(
             **_contextual_identity(ctx),
             # 004-C: grupos absorvidos por unidades virtuais (só quando há algum).
             **({"virtual_merged": dict(sorted(merged.items()))} if merged else {}),
+            # 004-D: glossário de efeitos sonoros (só quando ligado e existente).
+            **({"sfx": _sfx_digest(ctx)} if _sfx_digest(ctx) else {}),
         }
     )
+
+
+def _sfx_glossary(ctx: _Context) -> Any:
+    if not ctx.options.sfx_glossary:
+        return None
+    from mcp_translate_img.translation.sfx import load_sfx_glossary
+
+    return load_sfx_glossary(ctx.options.target_language)
+
+
+def _sfx_digest(ctx: _Context) -> str | None:
+    glossary = _sfx_glossary(ctx)
+    if glossary is None:
+        return None
+    return _digest([[e.id, e.source, e.target, e.type, e.keep_source, e.repeat,
+                     e.unit, e.pattern.pattern if e.pattern else None]
+                    for e in glossary.entries])  # fmt: skip
 
 
 def _contextual_identity(ctx: _Context) -> dict[str, Any]:
@@ -845,6 +867,7 @@ def _translate_page(
         style=ctx.style,
         glossary=ctx.glossary,
         min_language_confidence=ctx.config.language_min_confidence,
+        sfx=_sfx_glossary(ctx),
     )
     assert ctx.provider is not None
     identity = machine_identity(ctx, {u.language for u in units})
@@ -1512,6 +1535,7 @@ def options_from_manifest(manifest: dict[str, Any], **overrides: Any) -> Project
         "contextual": s.get("contextual_requested") or s.get("contextual", "off"),
         "ocr_second_pass": bool(s.get("ocr_second_pass", True)),
         "virtual_union": bool(s.get("virtual_union", True)),
+        "sfx_glossary": bool(s.get("sfx_glossary", True)),
     }
     base.update({k: v for k, v in overrides.items() if v is not None})
     if not base["target_language"]:

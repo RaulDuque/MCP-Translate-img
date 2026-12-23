@@ -38,6 +38,7 @@ from mcp_translate_img.translation.classify import (
 from mcp_translate_img.translation.glossary import Glossary, Protected
 from mcp_translate_img.translation.llm import ContextItem, PageContext
 from mcp_translate_img.translation.reliability import INFO, MESSAGES, SUSPECT, source_alerts
+from mcp_translate_img.translation.sfx import SFX_CLASSES, SFX_VERSION, SfxGlossary, adapt_sfx
 from mcp_translate_img.translation.style import apply_style
 
 logger = logging.getLogger(__name__)
@@ -50,7 +51,7 @@ UNIT_STATUSES = (
     "reviewed",  # corrigida manualmente, ainda não aprovada
     "approved",  # aprovada: nunca sobrescrita sem autorização explícita
 )
-ORIGINS = ("machine", "memory", "manual", "none")
+ORIGINS = ("machine", "memory", "manual", "sfx_glossary", "none")
 MAX_LENGTH_RATIO = 4.0
 
 
@@ -114,6 +115,8 @@ class TranslationSettings:
     normalize_case: bool = True
     #: Política de preservação intencional (004-C §6).
     preservation: PreservationPolicy = field(default_factory=PreservationPolicy)
+    #: 004-D §24: glossário de efeitos sonoros do idioma de destino (None: desligado).
+    sfx: SfxGlossary | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "target_language", normalize_language_tag(self.target_language))
@@ -132,7 +135,11 @@ class TranslationSettings:
             "min_language_confidence": self.min_language_confidence,
             "normalize_case": self.normalize_case,
             "preservation": self.preservation.to_dict(),
-        }
+            "sfx": None if self.sfx is None else {
+                "target": self.sfx.target, "entries": len(self.sfx.entries),
+                "version": SFX_VERSION,
+            },
+        }  # fmt: skip
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,6 +175,9 @@ class UnitResult:
     #: Classe do texto (004-C §5) e preservação intencional válida (§6).
     classification: dict[str, Any] | None = None
     preservation: dict[str, Any] | None = None
+    #: 004-D §24: adaptação do efeito sonoro pelo glossário (original, leitura,
+    #: adaptação, alternativas, tipo de som).
+    sfx: dict[str, Any] | None = None
 
     @property
     def source_suspect(self) -> bool:
@@ -251,6 +261,7 @@ class UnitResult:
             "alternatives": [dict(a) for a in self.alternatives],
             "classification": self.classification,
             "preservation": self.preservation,
+            **({"sfx": self.sfx} if self.sfx is not None else {}),
         }
 
 
@@ -338,6 +349,48 @@ def _effective_text(work: _Work) -> str:
     return r.source_text_corrected if r.source_text_corrected is not None else r.source_text
 
 
+SFX_EQUIVALENT_REASON = "efeito sonoro com forma já usada no destino (glossário de SFX)"
+
+
+def _sfx_result(
+    work: _Work, text: str, settings: TranslationSettings, override: UnitOverride | None
+) -> UnitResult | None:
+    """004-D §24: efeito sonoro adaptado pelo glossário (só leitura não suspeita).
+
+    Origem suspeita não passa: a adaptação de uma leitura errada pareceria certa.
+    Forma equivalente no destino (GRRR, CRASH) vira preservação intencional por
+    política: conta como concluída, nunca como traduzida, e o original fica.
+    """
+    if settings.sfx is None or work.result.source_suspect:
+        return None
+    if override is not None and override.retranslate:
+        return None
+    cls = (work.result.classification or {}).get("class")
+    if cls not in SFX_CLASSES:
+        return None
+    adapted = adapt_sfx(text, work.result.source_language, settings.sfx)
+    if adapted is None:
+        return None
+    work.result = replace(work.result, sfx=adapted.to_dict())
+    if adapted.equivalent:
+        user = override.preserve if override is not None else None
+        if user is False:  # pessoa pediu para não preservar: segue o caminho normal
+            return None
+        preservation = work.result.preservation or {
+            "kind": "policy", "reason": SFX_EQUIVALENT_REASON,
+        }  # fmt: skip
+        return _finish(
+            work, styled_translation=adapted.adaptation, status="translated",
+            origin="sfx_glossary", preservation=preservation,
+        )  # fmt: skip
+    work.warnings.append(f"efeito sonoro adaptado pelo glossário de SFX ({adapted.entry})")
+    if adapted.needs_review:
+        work.reasons.append("efeito sonoro mimético (ação, não som): confira a adaptação")
+    return _finish(
+        work, styled_translation=adapted.adaptation, status="translated", origin="sfx_glossary"
+    )
+
+
 def translate_units(
     units: Sequence[SourceUnit],
     provider: TranslationProvider,
@@ -399,6 +452,10 @@ def translate_units(
             continue
         if not text.strip():
             results[unit.id] = _finish(work, status="skipped")
+            continue
+        sfx = _sfx_result(work, text, settings, override)
+        if sfx is not None:
+            results[unit.id] = sfx
             continue
         source = work.result.source_language
         if source == UNDETERMINED_LANGUAGE:
