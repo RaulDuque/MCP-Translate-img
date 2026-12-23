@@ -82,7 +82,10 @@ _UNIT_FIELDS = {
     "history",
     "text_class",
     "preserve",
+    "engine",
 }
+#: 004-D §17 (L65): motor pedido para uma unidade na retradução.
+UNIT_ENGINES = ("fast", "contextual")
 #: Metadados de edição: não mudam o conteúdo e não invalidam a tradução.
 EDIT_METADATA = ("revision", "updated_at", "history")
 MAX_HISTORY = 100
@@ -130,6 +133,9 @@ def _check_unit(key: str, raw: Any) -> dict[str, Any]:
     for name in ("approved", "needs_review", "retranslate", "preserve"):
         if name in raw and not isinstance(raw[name], bool):
             raise TranslationInputError(f"{where}.{name}: true/false")
+    engine = raw.get("engine")
+    if engine is not None and engine not in UNIT_ENGINES:
+        raise TranslationInputError(f"{where}.engine: uma de {', '.join(UNIT_ENGINES)}")
     text_class = raw.get("text_class")
     if text_class is not None and text_class not in TEXT_CLASSES:
         raise TranslationInputError(f"{where}.text_class: uma de {', '.join(TEXT_CLASSES)}")
@@ -540,6 +546,7 @@ def overrides_for(units: Sequence[SourceUnit], review: ReviewFile) -> AppliedRev
             stale=stale,
             text_class=raw.get("text_class"),
             preserve=raw.get("preserve"),
+            engine=raw.get("engine"),
         )
     return AppliedReview(overrides, tuple(sorted(orphans)), tuple(sorted(retranslate)))
 

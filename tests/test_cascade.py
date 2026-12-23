@@ -262,3 +262,63 @@ def test_cascade_requires_both_models(tmp_path: Path) -> None:
     opts = _cascade_options(tmp_path)
     with pytest.raises(ConfigError, match="segundo modelo"):
         pj.ProjectOptions(target_language="pt-BR", contextual="cascade", llm=opts.llm)
+
+
+# --------------------------------------------------- motor por unidade (L65, §17)
+
+
+def test_person_can_send_one_unit_to_the_contextual_engine() -> None:
+    from mcp_translate_img.translation.engine import UnitOverride
+
+    fast = DictProvider({"Thank you.": "Obrigado.", "See you.": "Até."})
+    llm = Named("qwen", {"Thank you.": "Valeu.", "See you.": "Até mais."})
+    a, b = translate_units(_units("Thank you.", "See you."), fast, SETTINGS, reviser=llm,
+                           overrides={"p1/g000": UnitOverride(engine="contextual")})  # fmt: skip
+    ((items, _),) = llm.calls
+    assert [i.text for i in items] == ["Thank you."], "sem problema, só vai quem foi pedido"
+    assert a.text == "Valeu." and a.alternatives[0]["reason"] == "user_requested"
+    assert a.needs_review, "tradução de modelo continua pendente"
+    assert b.text == "Até." and not b.alternatives
+
+
+def test_person_can_keep_one_unit_on_the_fast_engine() -> None:
+    from mcp_translate_img.translation.engine import UnitOverride
+
+    fast = DictProvider({"I won't go.": "Eu vou."})
+    llm = Named("qwen", {"I won't go.": "Eu não vou."})
+    (out,) = translate_units(_units("I won't go."), fast, SETTINGS, reviser=llm,
+                             overrides={"p1/g000": UnitOverride(engine="fast")})  # fmt: skip
+    assert not llm.calls and out.text == "Eu vou." and out.needs_review
+
+
+def test_user_request_still_rejects_new_problems() -> None:
+    from mcp_translate_img.translation.engine import UnitOverride
+
+    fast = DictProvider({"I have 3 swords.": "Eu tenho 3 espadas."})
+    llm = Named("qwen", {"I have 3 swords.": "Eu tenho espadas."})
+    (out,) = translate_units(_units("I have 3 swords."), fast, SETTINGS, reviser=llm,
+                             overrides={"p1/g000": UnitOverride(engine="contextual")})  # fmt: skip
+    assert out.text == "Eu tenho 3 espadas."
+    assert out.alternatives[0]["reason"] == "introduces_problems"
+
+
+def test_contextual_request_without_model_is_flagged() -> None:
+    from mcp_translate_img.translation.engine import UnitOverride
+
+    fast = DictProvider({"Thank you.": "Obrigado."})
+    (out,) = translate_units(_units("Thank you."), fast, SETTINGS,
+                             overrides={"p1/g000": UnitOverride(engine="contextual")})  # fmt: skip
+    assert out.needs_review and any("não tem modelo" in r for r in out.review_reasons)
+
+
+def test_review_file_and_editor_accept_only_known_engines(tmp_path: Path) -> None:
+    from mcp_translate_img.errors import TranslationInputError
+    from mcp_translate_img.translation.review import _check_unit
+
+    assert _check_unit("p/g1", {"engine": "contextual"})["engine"] == "contextual"
+    with pytest.raises(TranslationInputError, match="engine"):
+        _check_unit("p/g1", {"engine": "gpt"})
+    from mcp_translate_img import editor
+
+    with pytest.raises(editor.InputValidationError, match="motor inválido"):
+        editor.request_retranslation(tmp_path, "p/g1", expected_revision=0, engine="gpt")

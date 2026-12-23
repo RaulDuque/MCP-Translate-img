@@ -71,6 +71,8 @@ class UnitOverride:
     #: Classe do texto corrigida à mão (004-C §5) e decisão de preservar (§6).
     text_class: str | None = None
     preserve: bool | None = None
+    #: 004-D §17 (L65): motor pedido para esta unidade (``fast`` ou ``contextual``).
+    engine: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -532,6 +534,14 @@ def translate_units(
     for stage, engine in enumerate(chain, start=1):
         _second_opinion(ordered, results, engine, settings, overrides, context,
                         stage=stage if len(chain) > 1 else None)  # fmt: skip
+    if not chain and not getattr(provider, "contextual", False):
+        for unit in ordered:
+            override = overrides.get(unit.id)
+            if override is not None and override.engine == "contextual":
+                results[unit.id] = results[unit.id].with_review(
+                    "motor contextual pedido para a unidade, mas o projeto não tem modelo "
+                    "local configurado (use --contextual hybrid ou cascade)"
+                )
     return [results[u.id] for u in ordered]
 
 
@@ -630,6 +640,26 @@ def routing_reasons(result: UnitResult) -> list[str]:
     return reasons
 
 
+def _routed(result: UnitResult, override: UnitOverride | None, *, first: bool) -> list[str]:
+    """Motivos de encaminhamento com a escolha de motor da pessoa (004-D §17, L65).
+
+    ``fast``: a unidade nunca vai ao modelo. ``contextual``: vai ao primeiro motor de
+    revisão mesmo sem problema detectado (origem suspeita e texto revisado, não).
+    """
+    engine = override.engine if override is not None else None
+    if engine == "fast":
+        return []
+    reasons = routing_reasons(result)
+    if (
+        engine == "contextual"
+        and first
+        and result.origin == "machine"
+        and not (result.source_suspect or result.status not in ("translated", "needs_review"))
+    ):
+        reasons.append("user_requested")
+    return reasons
+
+
 def needs_second_opinion(result: UnitResult) -> bool:
     """Tradução automática (não revisada) com problema linguístico detectado."""
     return bool(routing_reasons(result))
@@ -666,6 +696,9 @@ def decide_second_opinion(
         adopt, reason = False, "contextual_failed"
     elif introduced:
         adopt, reason = False, "introduces_problems"
+    elif "user_requested" in routed:
+        # 004-D §17 (L65): uma pessoa pediu o motor contextual para esta unidade.
+        adopt, reason = True, "user_requested"
     elif not resolved:
         adopt, reason = False, "no_routed_problem_resolved"
     else:
@@ -695,7 +728,8 @@ def _second_opinion(
     unidades sinalizadas. A decisão segue ``decide_second_opinion``; a tradução
     não adotada fica em ``alternatives`` e a divergência entre os motores é
     registrada. Revisadas e aprovadas nunca são tocadas."""
-    routed = {u.id: routing_reasons(results[u.id]) for u in ordered}
+    routed = {u.id: _routed(results[u.id], overrides.get(u.id), first=stage in (None, 1))
+              for u in ordered}  # fmt: skip
     flagged = [u for u in ordered if routed[u.id]]
     if not flagged:
         return

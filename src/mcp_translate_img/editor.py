@@ -170,6 +170,7 @@ def _unit_view(
         "translation_state": translation_state(raw, unit),
         "approval_state": approval_state(raw, unit),
         "retranslate_requested": bool(raw.get("retranslate")),
+        "engine_requested": raw.get("engine"),
         "visual": {
             "version": vis.get("version"),
             "mark": vis.get("mark"),
@@ -430,11 +431,24 @@ def unapprove(project: Path, unit_id: str, *, expected_revision: int) -> dict[st
     return _edit(project, unit_id, expected_revision, "unapprove", change)
 
 
-def request_retranslation(project: Path, unit_id: str, *, expected_revision: int) -> dict[str, Any]:
-    """Pede nova tradução automática da unidade (a revisada fica no histórico)."""
+def request_retranslation(
+    project: Path, unit_id: str, *, expected_revision: int, engine: str | None = None
+) -> dict[str, Any]:
+    """Pede nova tradução automática da unidade (a revisada fica no histórico).
+
+    ``engine`` (004-D §17, L65): ``fast`` (só o motor rápido) ou ``contextual`` (o
+    modelo local revisa esta unidade mesmo sem problema detectado; exige o projeto em
+    ``hybrid`` ou ``cascade``). ``None`` mantém a escolha anterior, se houver.
+    """
+    from mcp_translate_img.translation.review import UNIT_ENGINES
+
+    if engine is not None and engine not in UNIT_ENGINES:
+        raise InputValidationError(f"motor inválido {engine!r}: use {', '.join(UNIT_ENGINES)}")
 
     def change(cur: dict[str, Any], _unit: Mapping[str, Any]) -> None:
         cur.update(retranslate=True)
+        if engine is not None:
+            cur["engine"] = engine
         for key in ("approved", "approved_basis", "final_translation", "translation_source"):
             cur.pop(key, None)
 
@@ -619,9 +633,11 @@ def _ocr_options(analysis: Mapping[str, Any], unit: Mapping[str, Any]) -> list[d
 def _translation_options(unit: Mapping[str, Any], raw: Mapping[str, Any]) -> list[dict[str, Any]]:
     options: list[dict[str, Any]] = []
     machine = unit.get("styled_translation")
-    adopted = [a for a in unit.get("alternatives") or [] if a.get("engine") == "motor rápido"]
+    alts = unit.get("alternatives") or []
+    replaced = [a.get("replaced_by") for a in alts if a.get("replaced_by")]
+    adopted = replaced or [a for a in alts if a.get("engine") == "motor rápido"]
     if machine:
-        engine = "contextual" if adopted else "automático"
+        engine = (replaced[-1] if replaced else "contextual") if adopted else "automático"
         options.append({"origin": "machine", "engine": engine, "text": machine})
     for alt in unit.get("alternatives") or []:
         text = alt.get("text")
