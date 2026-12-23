@@ -1,5 +1,46 @@
 # MCP Translate IMG — Andvarion Forge
 
+> [!IMPORTANT]
+> ## Aviso legal e isenção de responsabilidade
+>
+> **Leia antes de usar.**
+>
+> - **Ferramenta, não conteúdo.** Este projeto é software livre (licença MIT)
+>   que roda **no seu próprio computador**. Ele não contém, não hospeda, não
+>   distribui e não indica mangás, manhwas, HQs ou qualquer obra de terceiros.
+> - **A responsabilidade é de quem usa.** Você responde integralmente pelas
+>   imagens que processa e pelo que faz com o resultado. Confirme que tem
+>   direito ou autorização para traduzir, modificar, compartilhar ou publicar
+>   cada obra. Respeite os direitos autorais e as leis do seu país.
+> - **Sem garantia.** O software é fornecido "COMO ESTÁ", sem garantia de
+>   nenhum tipo, conforme a [licença MIT](LICENSE). Os autores e mantenedores
+>   **não se responsabilizam** por danos, perdas, uso indevido, violação de
+>   direitos de terceiros ou consequências legais do uso do programa ou dos
+>   arquivos que ele gera.
+> - **Tradução automática pode errar.** O OCR e a tradução são automáticos e
+>   podem conter erros de leitura e de sentido. Revise tudo antes de publicar.
+> - **Modelos de terceiros têm licenças próprias.** Os modelos de OCR,
+>   tradução e IA não vêm neste repositório: cada usuário os baixa à parte e
+>   deve cumprir as licenças deles (por exemplo, a CC-BY 4.0 do OPUS-MT exige
+>   citar a autoria). Veja [THIRD_PARTY_LICENSES](docs/THIRD_PARTY_LICENSES.md).
+>   Os modelos marcados como experimentais (LaMa ONNX e OnnxTR) não têm a
+>   licença dos pesos comprovada e não devem ser usados para fins comerciais.
+> - **Privacidade.** Nada é enviado para a internet: as imagens e os textos
+>   ficam no seu computador. Os downloads de modelos só acontecem quando você
+>   pede.
+> - **Uso local.** O programa foi feito para uso pessoal, no próprio computador.
+>   Ele **não está pronto** para ser oferecido como serviço aberto na internet
+>   a várias pessoas (Fase 7). Quem fizer isso assume os riscos de segurança
+>   sozinho.
+>
+> Ao usar este software, você declara que leu e concorda com este aviso.
+>
+> *English summary: this is a free, local tool (MIT license). It ships no
+> third-party content. You are solely responsible for having the rights to
+> the images you process and for what you do with the output. The software
+> is provided "AS IS", without warranty; the authors accept no liability for
+> any use. Third-party models have their own licenses.*
+
 **Estado: Fase 4 (v0.4.0), checkpoint 004-D em andamento. OCR, tradução offline e reconstrução visual (imagens traduzidas) funcionam, com preservação verificada da arte original. O servidor MCP e a API REST são da Fase 5; a interface gráfica, da Fase 6; a implantação web multiusuário, da Fase 7 ([ROADMAP](docs/ROADMAP.md)). O projeto não está pronto para exposição pública na internet.**
 
 O programa lê imagens, pastas e ZIPs com segurança, inclusive obras inteiras com capítulos em pastas aninhadas. Ele:
@@ -25,7 +66,6 @@ O objetivo do projeto é um pacote instalável para traduzir mangás, manhwas e 
 - **Regras:** preservar a arte e a geometria dos balões, e nunca sobrescrever o original.
 
 - Repositório: https://github.com/RaulDuque/MCP-Translate-img
-- Pasta local: `D:\Progr\Andvarion-Forge\Mcp-translate-img`
 
 Referências visuais locais: `reference/image-english.png` e `reference/image-portugues.png`. Elas não são versionadas (`reference/*` está no `.gitignore`) e nunca são publicadas.
 
