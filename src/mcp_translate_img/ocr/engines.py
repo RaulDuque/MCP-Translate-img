@@ -65,6 +65,9 @@ class OcrReading:
     limitations: tuple[str, ...] = ()
     #: Campos próprios do motor (ex.: classificação do modelo visual).
     extra: dict[str, Any] = field(default_factory=dict)
+    #: Escritas que o motor consegue representar (vazio = qualquer uma). Um leitor
+    #: só latino não contesta uma leitura em coreano (``reconcile``).
+    scripts: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {
@@ -87,6 +90,8 @@ class OcrReading:
             data["limitations"] = list(self.limitations)
         if self.extra:
             data["extra"] = dict(self.extra)
+        if self.scripts:
+            data["scripts"] = list(self.scripts)
         return data
 
 
@@ -236,7 +241,7 @@ class ParseqRecognizer:
             engine=self.name, family=self.family, model=str(PARSEQ_MODEL["file"]), profile="latin",
             text=" ".join(words), confidence=float(min(confs)) if confs else None,
             confidence_scale="parseq_word_softmax_product_min", preprocessing=preprocessing,
-            seconds=time.perf_counter() - started,
+            seconds=time.perf_counter() - started, scripts=("latin",),
             limitations=("palavra a palavra; o espaço vem da segmentação por vãos",
                          "vocabulário latino: não lê coreano, japonês ou chinês"),
         )  # fmt: skip

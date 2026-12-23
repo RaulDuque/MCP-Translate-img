@@ -13,7 +13,11 @@ Princípios:
 - duas leituras da **mesma família** (ex.: perfis ``multi`` e ``korean`` do PP-OCR)
   não se confirmam entre si;
 - **desacordo** não escolhe ninguém: a unidade continua incerta e as leituras vão
-  para a revisão como alternativas.
+  para a revisão como alternativas;
+- **contestação** (004-D, piloto privado): dois reconhecedores latinos podem
+  "concordar" no mesmo lixo ao ler letras coreanas desenhadas. Se uma leitura de
+  outra família vê **outra escrita** (com 2 letras ou mais), a concordância não
+  confirma nada (``contested``).
 
 Só o estado ``confirmed`` pode tirar a suspeita de origem de uma unidade. Nenhum
 estado autoriza máscara por si: a máscara continua vindo da geometria detectada.
@@ -27,15 +31,16 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from mcp_translate_img.ocr.engines import OcrReading
+from mcp_translate_img.ocr.engines import OcrReading, script_of
 
 RECONCILE_VERSION = "1"
 #: Similaridade mínima (texto normalizado) para duas leituras concordarem.
 AGREEMENT = 0.85
 #: Mínimo de caracteres normalizados para uma concordância valer como confirmação.
 MIN_CONFIRM_CHARS = 2
-STATES = ("manual", "confirmed", "same_family_only", "suggestion_only", "disagreement",
-          "no_text", "unread")  # fmt: skip
+STATES = ("manual", "confirmed", "contested", "same_family_only", "suggestion_only",
+          "disagreement", "no_text", "unread")  # fmt: skip
+_KNOWN_SCRIPTS = frozenset({"latin", "hangul", "kana", "han"})
 
 
 def normalize(text: str) -> str:
@@ -87,6 +92,20 @@ def _pairs(readings: Sequence[OcrReading]) -> list[tuple[float, OcrReading, OcrR
     return sorted(out, key=lambda t: -t[0])
 
 
+def _other_script(text: str, others: Sequence[OcrReading], families: set[str]) -> OcrReading | None:
+    mine = script_of(text)
+    if mine not in _KNOWN_SCRIPTS:
+        return None
+    for other in others:
+        theirs = script_of(other.text)
+        letters = sum(1 for c in other.text if c.isalpha())
+        known = theirs in _KNOWN_SCRIPTS and theirs != mine
+        able = not other.scripts or mine in other.scripts  # sabe ler a escrita contestada?
+        if other.family not in families and known and able and letters >= 2:
+            return other
+    return None
+
+
 def reconcile(readings: Sequence[OcrReading], manual: str | None = None) -> Reconciliation:
     """Estado da leitura de um recorte a partir de leituras independentes."""
     readings = tuple(readings)
@@ -110,6 +129,14 @@ def reconcile(readings: Sequence[OcrReading], manual: str | None = None) -> Reco
         visual = a if a.kind == "visual" else b
         if len(normalize(visual.text)) < MIN_CONFIRM_CHARS:
             continue
+        rival = _other_script(visual.text, [r for r in texted if r not in (a, b)],
+                              {a.family, b.family})  # fmt: skip
+        if rival is not None:
+            return Reconciliation(
+                "contested", None, (), readings,
+                f"{a.family} e {b.family} concordam, mas {rival.family} lê outra escrita "
+                f"({script_of(rival.text)})",
+            )  # fmt: skip
         return Reconciliation(
             "confirmed", visual.text, tuple(sorted({a.family, b.family})), readings,
             f"concordância {score:.2f} entre famílias independentes",

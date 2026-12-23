@@ -81,6 +81,27 @@ def test_vision_model_can_confirm_a_visual_reading() -> None:
     assert r.state == "confirmed" and r.text == "KIEEEK!"
 
 
+def test_latin_readers_agreeing_on_garbage_are_contested_by_another_script() -> None:
+    """Piloto 004-D: dois leitores latinos leram letras coreanas desenhadas como lixo."""
+    r = reconcile([
+        _reading("or LL", "pp-ocr", conf=0.3),
+        _reading("or LL", "doctr", conf=0.2),
+        _reading("하하", "vlm:qwen", kind="visual_llm", conf=None),
+    ])  # fmt: skip
+    assert r.state == "contested" and r.text is None and not r.lifts_suspicion
+    # Uma letra solta de outra escrita não contesta.
+    ok = reconcile([_reading("BOOM", "pp-ocr"), _reading("BOOM", "doctr"),
+                    _reading("붐", "vlm:qwen", kind="visual_llm", conf=None)])  # fmt: skip
+    assert ok.state == "confirmed"
+    # Leitor só latino não contesta uma leitura coreana confirmada por outros.
+    latin_only = OcrReading(engine="p", family="doctr", model="m", profile="latin",
+                            text="or LL", scripts=("latin",))  # fmt: skip
+    korean = reconcile([_reading("하하", "pp-ocr"),
+                        _reading("하하", "vlm:qwen", kind="visual_llm", conf=None),
+                        latin_only])  # fmt: skip
+    assert korean.state == "confirmed" and korean.text == "하하"
+
+
 def test_disagreement_picks_nobody_even_with_high_confidence() -> None:
     r = reconcile([_reading("HOUSE", "pp-ocr", conf=0.99), _reading("MOUSE TRAP", "doctr",
                                                                     conf=0.2)])  # fmt: skip
