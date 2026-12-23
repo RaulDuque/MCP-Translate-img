@@ -408,8 +408,11 @@ def test_migan_inpainting_real(tmp_path: Path) -> None:
         provider = load_provider("migan", None)
     except InpaintModelError:
         pytest.skip("modelo MI-GAN não preparado (translate-img inpaint-models prepare migan)")
+    # 004-D: em "auto" a retícula vai para a reconstrução pela trama; aqui a IA é
+    # forçada para continuar exercitando o portão de qualidade.
     tone = _migan_case(tmp_path, "tone", "screentone",
-                       make_options(profile="pt-BR-v9", inpainting=provider))  # fmt: skip
+                       make_options(profile="pt-BR-v9", inpainting=provider,
+                                    clean_method="ai"))  # fmt: skip
     unit = tone["units"][0]
     assert unit["state"] == "preserved"
     assert any("resultado da IA rejeitado" in r for r in unit["reasons"]), unit["reasons"]

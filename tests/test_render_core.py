@@ -282,13 +282,24 @@ def test_cleaning_methods_and_preservation() -> None:
     res = clean_unit(grad, authorized, removal)
     assert res.method == "gradient"
     assert np.abs(grad[removal].astype(int) - expected[removal]).max() <= 3
-    # Retícula: nenhum método seguro → original preservado.
+    # Retícula (004-D): reconstruída da própria trama, exata, só dentro da máscara.
     tone = np.full((120, 200, 3), 210, np.uint8)
     tone[::5, ::5] = 60
+    truth = tone.copy()
     tone[removal] = 0
     snapshot = tone.copy()
     res = clean_unit(tone, authorized, removal)
-    assert res.method == "preserve" and not res.applied and np.array_equal(tone, snapshot)
+    assert res.method == "pattern" and res.applied
+    assert res.background is not None and res.background["kind"] == "periodic"
+    assert np.array_equal(tone[removal], truth[removal])
+    assert np.array_equal(tone[~removal], snapshot[~removal])
+    # Textura sem período (ruído): nenhum método seguro → original preservado.
+    noise = np.random.default_rng(7).integers(0, 255, (120, 200, 3), dtype=np.uint8)
+    noise[removal] = 0
+    snapshot = noise.copy()
+    res = clean_unit(noise, authorized, removal)
+    assert res.method == "preserve" and not res.applied and np.array_equal(noise, snapshot)
+    assert res.background is not None and res.background["kind"] == "complex"
     # Transparência: o canal alfa nunca muda na limpeza.
     rgba = np.dstack([np.full((120, 200, 3), 230, np.uint8), np.full((120, 200), 77, np.uint8)])
     rgba[removal, :3] = 0
@@ -296,16 +307,28 @@ def test_cleaning_methods_and_preservation() -> None:
     assert (rgba[:, :, 3] == 77).all()
 
 
-def test_textured_background_is_preserved_not_smeared() -> None:
+def test_screentone_is_rebuilt_from_its_own_pattern() -> None:
+    """004-D §20: retícula reconstruída pela trama; desenho sinalizado (sem balão)."""
     image, units = make_page((800, 600), [
         Bubble(["WHAT?"], (300, 200), "o quê?", shape="none", ink=(255, 255, 255), font_size=40),
     ], art="screentone")  # fmt: skip
-    raster, result = render(image, units)
+    _raster, result = render(image, units)
     outcome = result.outcomes[0]
-    assert outcome.state == "preserved"
-    assert any("unsafe_background" in r for r in outcome.reasons)
-    assert np.array_equal(result.final, raster.pixels)
+    assert outcome.clean is not None and outcome.clean.method == "pattern"
+    assert outcome.clean.background is not None
+    assert outcome.clean.background["kind"] == "periodic"
+    assert outcome.state == "review" and "no_bubble_found" in outcome.reasons
     assert result.state == "review"
+
+
+def test_periodic_check_refuses_texture_without_period() -> None:
+    from mcp_translate_img.render.pattern import pattern_fill
+
+    rng = np.random.default_rng(3)
+    work = rng.integers(0, 255, (160, 240, 3), dtype=np.uint8)
+    removal = np.zeros((160, 240), bool)
+    removal[60:100, 80:170] = True
+    assert isinstance(pattern_fill(work, np.ones_like(removal), removal), str)
 
 
 def test_text_over_art_removes_only_ink() -> None:

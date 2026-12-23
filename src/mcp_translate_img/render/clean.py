@@ -6,6 +6,8 @@ O método é escolhido pelas características do fundo **em volta** da tinta
 * ``uniform`` — fundo liso: preenche a tinta com a cor mediana local;
 * ``gradient`` — fundo com degradê suave: ajusta um plano por canal
   (mínimos quadrados) e preenche com ele;
+* ``pattern`` — fundo periódico (retícula, hachura, trama): cópia do pixel
+  equivalente da própria trama, com autoverificação (004-D, ``pattern.py``);
 * ``telea`` / ``ns`` — inpainting convencional do OpenCV para fundos com
   pouca textura e áreas pequenas;
 * ``ai`` — provedor de inpainting local, se configurado;
@@ -52,6 +54,8 @@ class CleanResult:
     reason: str
     context_std: float
     pixels: int
+    #: 004-D §18: classe do fundo (tipo, confiança, motivos e estratégia).
+    background: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -60,7 +64,38 @@ class CleanResult:
             "reason": self.reason,
             "context_std": round(self.context_std, 2),
             "pixels": self.pixels,
+            **({"background": self.background} if self.background else {}),
         }
+
+
+BACKGROUND_KINDS = ("flat", "gradient", "smooth", "periodic", "textured", "complex")
+
+
+def classify_background(
+    std: float, texture: float, plane_rms: float | None, pattern: Any = None
+) -> dict[str, Any]:
+    """Classe do fundo em volta da tinta, com confiança e motivos (004-D §18)."""
+    reasons = [f"desvio {std:.1f}", f"textura {texture:.3f}"]
+    if plane_rms is not None:
+        reasons.append(f"resíduo do plano {plane_rms:.1f}")
+    if std <= FLAT_STD and texture <= MAX_TEXTURE_UNIFORM:
+        kind, confidence, strategy = "flat", 0.95, "uniform"
+    elif plane_rms is not None and plane_rms <= GRADIENT_MAX_RMS and texture <= MAX_TEXTURE_CV:
+        kind, confidence, strategy = "gradient", 0.85, "gradient"
+    elif std <= SMOOTH_MAX_STD and texture <= MAX_TEXTURE_CV:
+        kind, confidence, strategy = "smooth", 0.75, "smooth"
+    elif isinstance(pattern, tuple):
+        info = pattern[1]
+        reasons.append(f"período {info['lattice']['vectors']}, erro {info['self_error']}")
+        kind, strategy = "periodic", "pattern"
+        confidence = round(min(1.0, float(info["lattice"]["strength"])), 3)
+    elif std <= CV_INPAINT_MAX_STD and texture <= MAX_TEXTURE_CV:
+        kind, confidence, strategy = "textured", 0.6, "telea"
+    else:
+        if isinstance(pattern, str):
+            reasons.append(pattern)
+        kind, confidence, strategy = "complex", 0.5, "ai_or_preserve"
+    return {"kind": kind, "confidence": confidence, "reasons": reasons, "strategy": strategy}
 
 
 def color_channels(pixels: Pixels) -> int:
@@ -152,6 +187,29 @@ def clean_unit(
     if method == "preserve":
         return CleanResult("preserve", False, "preservação solicitada", std, 0)
 
+    pattern: Any = None
+    smooth_enough = std <= SMOOTH_MAX_STD and texture <= MAX_TEXTURE_CV
+    planar = plane_fit is not None and plane_fit[1] <= GRADIENT_MAX_RMS
+    if method == "pattern" or (
+        method == "auto" and texture > MAX_TEXTURE_CV and not smooth_enough and not planar
+    ):
+        from mcp_translate_img.render.pattern import pattern_fill
+
+        pattern = pattern_fill(work, context, removal)
+    background = classify_background(
+        std, texture, plane_fit[1] if plane_fit is not None else None, pattern
+    )
+    result = _clean(work, context, removal, samples, std, texture, plane_fit, pattern,
+                    method, provider, authorized, count, channels)  # fmt: skip
+    result.background = background
+    return result
+
+
+def _clean(
+    work: np.ndarray, context: Mask, removal: Mask, samples: np.ndarray, std: float,
+    texture: float, plane_fit: Any, pattern: Any, method: str,
+    provider: InpaintingProvider | None, authorized: Mask, count: int, channels: int,
+) -> CleanResult:  # fmt: skip
     chosen = method
     if method == "auto":
         plane = plane_fit
@@ -161,6 +219,8 @@ def clean_unit(
             chosen = "gradient"
         elif std <= SMOOTH_MAX_STD and texture <= MAX_TEXTURE_CV:
             chosen = "smooth"
+        elif isinstance(pattern, tuple):
+            chosen = "pattern"
         elif (
             std <= CV_INPAINT_MAX_STD
             and texture <= MAX_TEXTURE_CV
@@ -188,6 +248,15 @@ def clean_unit(
         problem = ai_fill_problem(filled.astype(np.float64), samples)
         if problem:
             return CleanResult("preserve", False, f"preenchimento rejeitado: {problem}", std, 0)
+        work[removal] = filled
+    elif chosen == "pattern":
+        if not isinstance(pattern, tuple):
+            reason = pattern if isinstance(pattern, str) else "sem periodicidade no fundo"
+            return CleanResult("preserve", False, f"trama não reconstruída: {reason}", std, 0)
+        filled = pattern[0]
+        problem = ai_fill_problem(filled.astype(np.float64), samples)
+        if problem:
+            return CleanResult("preserve", False, f"trama rejeitada: {problem}", std, 0)
         work[removal] = filled
     elif chosen in ("telea", "ns"):
         _cv_inpaint(work, removal, chosen)
