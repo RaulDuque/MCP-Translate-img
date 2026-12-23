@@ -33,10 +33,14 @@ def test_side_by_side_copies_images_untouched_and_lists_texts(tmp_path: Path) ->
         copy = dest / "imagens" / original.relative_to(work)
         assert _sha(copy) == _sha(original), "cópia idêntica byte a byte"
     page = (dest / "Capítulo_001.html").read_text(encoding="utf-8")
-    assert "PAGE 1 OK" in page and "Tradução (pt-BR)" in page
+    assert "PAGE 1 OK" in page and 'class="card' in page
+    for control in ('data-filter="speech"', 'data-filter="untr"', 'id="overlay"', 'id="font"'):
+        assert control in page, control
+    assert "http://" not in page and "https://" not in page, "nenhum recurso externo"
     assert 'class="box"' in page and "imagens/Capítulo 001/001.png" in page
     assert "pendente de revisão" in page, "tradução automática aparece como pendente"
-    assert "<script" not in page and "http" not in page, "sem script nem recurso externo"
+    # Script só embutido: nada carregado de fora, nenhuma requisição de rede.
+    assert "<script src" not in page and "fetch(" not in page and "XMLHttpRequest" not in page
     index = (dest / "index.html").read_text(encoding="utf-8")
     assert "Capítulo_001.html" in index and "Capítulo_002.html" in index
 
