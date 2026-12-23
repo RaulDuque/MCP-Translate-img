@@ -91,9 +91,9 @@ function ovApply(o){var d=o._d;o.style.fontFamily=d.font||'';o.style.color=d.fg;
 function ovSave(o){var st=o.parentNode,w=st.clientWidth,h=st.clientHeight,d=o._d;
  d.x=100*o.offsetLeft/w;d.y=100*o.offsetTop/h;d.w=100*o.offsetWidth/w;d.h=100*o.offsetHeight/h;
  d.text=(o.dataset.edited||o.classList.contains('new'))?o.innerText:'';put(o.dataset.key,JSON.stringify(d))}
-function ovBuild(st,n,box,cls,orig,key){var o=document.createElement('div'),d=load(key);
+function ovBuild(st,n,box,cls,orig,key,auto){var o=document.createElement('div'),d=load(key);
  o.dataset.n=n;o.dataset.key=key;o.className='ov'+cls;o.dataset.orig=orig;
- o._d=Object.assign({},DEF,d);
+ o._auto=auto||{};o._d=Object.assign({},DEF,o._auto,d);
  o.style.left=d.x!=null?d.x+'%':box.left;o.style.top=d.y!=null?d.y+'%':box.top;
  o.style.width=d.w!=null?d.w+'%':box.width;o.style.height=d.h!=null?d.h+'%':box.height;
  if(d.text){o.dataset.edited='1'}else o.textContent=orig;
@@ -104,7 +104,7 @@ function ovMake(st){var page=st.closest('.page'),path=pathOf(st);
   if(!card||st.querySelector('.ov[data-n="'+n+'"]'))return;
   ovBuild(st,n,b.style,(b.classList.contains('untr')?' untr':'')+
    (b.classList.contains('other')?' other':''),card.querySelector('.tgt').innerText,
-   'ov.'+path+'#'+n)});
+   'ov.'+path+'#'+n,b.dataset.bg?{bg:b.dataset.bg,fg:b.dataset.fg}:null)});
  newIds(path).forEach(function(id){if(st.querySelector('.ov[data-n="n'+id+'"]'))return;
   ovBuild(st,'n'+id,{left:'30%',top:'10%',width:'40%',height:'4%'},' new','novo texto',
    'ov.'+path+'#n'+id)})}
@@ -138,6 +138,7 @@ $('overlay').onclick=function(){overlay(!body.classList.contains('overlay'))};
 $('font').onchange=function(e){each(function(d){d.font=e.target.value})};
 $('fg').oninput=function(e){each(function(d){d.fg=e.target.value})};
 $('bg').oninput=function(e){each(function(d){d.bg=e.target.value;d.clear=false});select(sel)};
+$('auto').onclick=function(){each(function(d,o){d.bg=o._auto.bg||DEF.bg;d.fg=o._auto.fg||DEF.fg;d.clear=false});select(sel);say('cores automáticas aplicadas')};
 $('clear').onclick=function(){var on=!(sel?sel._d.clear:false);each(function(d){d.clear=on});select(sel)};
 function bump(k){each(function(d){d.fs=+Math.max(0.6,Math.min(10,d.fs*k)).toFixed(2)})}
 $('ovsmall').onclick=function(){bump(1/1.1)};$('ovbig').onclick=function(){bump(1.1)};
@@ -196,24 +197,96 @@ function render(st,img){var W=img.naturalWidth,H=img.naturalHeight,k=W/st.client
   var lines=wrap(ctx,o.innerText,w-10*k),lh=fpx*1.15,y0=-(lines.length-1)*lh/2;
   lines.forEach(function(l,i){ctx.fillText(l,0,y0+i*lh)});ctx.restore()});
  return c}
-function download(c,name){c.toBlob(function(b){var a=document.createElement('a');
- a.href=URL.createObjectURL(b);a.download=name;a.click();
- setTimeout(function(){URL.revokeObjectURL(a.href)},5000);say('imagem exportada: '+name)},'image/png')}
-$('ovexport').onclick=function(){var st=currentStage();if(!st)return;
+function loadImg(src){return new Promise(function(ok,bad){var i=new Image();
+ i.onload=function(){ok(i)};i.onerror=bad;i.src=src})}
+function readable(img){try{var c=document.createElement('canvas');c.width=c.height=1;
+ var x=c.getContext('2d');x.drawImage(img,0,0,1,1);x.getImageData(0,0,1,1);return true}
+ catch(e){return false}}
+function outName(st){var f=pathOf(st).split('/').pop(),jpg=/\.jpe?g$/i.test(f);
+ return {name:f.replace(/\.[^.]+$/,'')+'-traduzida'+(jpg?'.jpg':'.png'),
+  type:jpg?'image/jpeg':'image/png'}}
+function toBlob(c,type){return new Promise(function(ok){c.toBlob(ok,type,0.95)})}
+function save(blob,name){var a=document.createElement('a');a.href=URL.createObjectURL(blob);
+ a.download=name;a.click();setTimeout(function(){URL.revokeObjectURL(a.href)},10000)}
+function askFiles(stages){return new Promise(function(ok){
+ var names=stages.map(function(st){return pathOf(st).split('/').pop()});
+ if(!confirm('O navegador não deixa a página ler as imagens abertas direto do disco.\n\n'+
+  'Clique OK e selecione '+(names.length>1?'TODAS as imagens deste capítulo (Ctrl+A)':
+  'a imagem '+names[0])+' na pasta imagens/'+pathOf(stages[0]).split('/').slice(0,-1).join('/')+
+  '.\nNada é enviado para fora do computador e o original não é alterado.')){ok(null);return}
+ if(!pickInput){pickInput=document.createElement('input');pickInput.type='file';
+  pickInput.accept='image/*'}
+ pickInput.multiple=names.length>1;pickInput.value='';
+ pickInput.onchange=function(){var m={};Array.prototype.forEach.call(pickInput.files,
+  function(f){m[f.name]=f});ok(m)};pickInput.click()})}
+function sources(stages){var tests=stages.map(function(st){
+  return loadImg(st.querySelector('img').src).then(function(i){return i},function(){return null})});
+ return Promise.all(tests).then(function(imgs){
+  if(imgs.every(function(i){return i&&readable(i)}))return imgs;
+  return askFiles(stages).then(function(m){if(!m)return null;
+   return Promise.all(stages.map(function(st,k){var f=m[pathOf(st).split('/').pop()];
+    if(!f)return null;var u=URL.createObjectURL(f);
+    return loadImg(u).then(function(i){var ref=st.querySelector('img');
+     if(i.naturalWidth!==ref.naturalWidth&&ref.naturalWidth)return null;return i},
+     function(){return null})}))})})}
+function exportStages(stages,zipName){if(!stages.length)return;
  if(!body.classList.contains('overlay'))overlay(true);
- var img=st.querySelector('img'),base=pathOf(st).split('/').pop().replace(/\.[^.]+$/,'');
- var name=base+'-traduzida.png';
- function viaFile(){if(!confirm('O navegador não deixa exportar uma imagem aberta direto do disco. '+
-  'Clique OK e escolha o arquivo dessa mesma imagem ('+pathOf(st).split('/').pop()+
-  ', na pasta imagens). O original não é alterado.'))return;
-  if(!pickInput){pickInput=document.createElement('input');pickInput.type='file';pickInput.accept='image/*'}
-  pickInput.value='';pickInput.onchange=function(){var f=pickInput.files[0];if(!f)return;
-   var u=URL.createObjectURL(f),im=new Image();im.onload=function(){
-    if(im.naturalWidth!==img.naturalWidth||im.naturalHeight!==img.naturalHeight){
-     say('essa não é a mesma imagem (tamanho diferente)');return}
-    download(render(st,im),name);URL.revokeObjectURL(u)};im.src=u};pickInput.click()}
- try{var c=render(st,img);c.toDataURL('image/png').length;download(c,name)}
- catch(e){viaFile()}};
+ stages.forEach(function(st){ovMake(st)});select(null);say('preparando exportação…');
+ sources(stages).then(function(imgs){if(!imgs)return;var files=[],skipped=0;
+  var chain=Promise.resolve();
+  stages.forEach(function(st,k){chain=chain.then(function(){var im=imgs[k];
+   if(!im){skipped++;return}var o=outName(st);
+   return toBlob(render(st,im),o.type).then(function(b){files.push({name:o.name,blob:b})})})});
+  return chain.then(function(){if(!files.length){say('nenhuma imagem exportada');return}
+   if(!zipName){save(files[0].blob,files[0].name);say('imagem exportada: '+files[0].name);return}
+   return zip(files).then(function(z){save(z,zipName);
+    say(files.length+' imagens exportadas em '+zipName+(skipped?' ('+skipped+' faltaram)':''))})})})}
+var CRC=(function(){var t=[];for(var n=0;n<256;n++){var c=n;
+ for(var k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
+function crc32(u){var c=0xFFFFFFFF;for(var i=0;i<u.length;i++)c=CRC[(c^u[i])&255]^(c>>>8);
+ return (c^0xFFFFFFFF)>>>0}
+function zip(files){return Promise.all(files.map(function(f){return f.blob.arrayBuffer()}))
+ .then(function(bufs){var parts=[],central=[],off=0,enc=new TextEncoder();
+  files.forEach(function(f,i){var data=new Uint8Array(bufs[i]),name=enc.encode(f.name),
+   crc=crc32(data),h=new DataView(new ArrayBuffer(30));
+   h.setUint32(0,0x04034b50,true);h.setUint16(4,20,true);h.setUint16(6,0x0800,true);
+   h.setUint32(14,crc,true);h.setUint32(18,data.length,true);h.setUint32(22,data.length,true);
+   h.setUint16(26,name.length,true);parts.push(h.buffer,name,data);
+   var c=new DataView(new ArrayBuffer(46));c.setUint32(0,0x02014b50,true);
+   c.setUint16(4,20,true);c.setUint16(6,20,true);c.setUint16(8,0x0800,true);
+   c.setUint32(16,crc,true);c.setUint32(20,data.length,true);c.setUint32(24,data.length,true);
+   c.setUint16(28,name.length,true);c.setUint32(42,off,true);central.push(c.buffer,name);
+   off+=30+name.length+data.length});
+  var size=central.reduce(function(s,b){return s+b.byteLength},0),e=new DataView(new ArrayBuffer(22));
+  e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);
+  e.setUint32(12,size,true);e.setUint32(16,off,true);
+  return new Blob(parts.concat(central,[e.buffer]),{type:'application/zip'})})}
+$('ovexport').onclick=function(){var st=currentStage();if(st)exportStages([st])};
+$('exportall').onclick=function(){
+ exportStages(Array.prototype.slice.call(document.querySelectorAll('.stage')),
+  document.title.split(' —')[0].replace(/[^\w\u00C0-\u017F-]+/g,'_')+'-traduzido.zip')};
+document.querySelectorAll('.pexp').forEach(function(b){b.onclick=function(){
+ exportStages([b.closest('.page').querySelector('.stage')])}});
+var ctxbar=document.createElement('div');ctxbar.className='ctxbar';
+ctxbar.innerHTML='<button data-do="ovdel" class="danger" title="apagar este balão (Delete)">🗑 apagar</button>'+
+ '<button data-do="rotl" title="girar para a esquerda">⟲</button>'+
+ '<button data-do="rotr" title="girar para a direita">⟳</button>'+
+ '<button data-do="ovsmall" title="texto menor">a&minus;</button>'+
+ '<button data-do="ovbig" title="texto maior">a+</button>'+
+ '<button data-do="pickbg" title="conta-gotas: cor do balão">💧</button>'+
+ '<button data-do="clear" title="sem fundo">sem fundo</button>'+
+ '<button data-do="edit" title="editar o texto">✎</button>';
+ctxbar.addEventListener('pointerdown',function(e){e.stopPropagation()});
+ctxbar.querySelectorAll('button').forEach(function(b){b.onclick=function(e){e.stopPropagation();
+ if(b.dataset.do==='edit'){if(sel){sel.contentEditable='true';sel.focus()}return}
+ $(b.dataset.do).click();placeCtx()}});
+function placeCtx(){if(!sel||!sel.parentNode||sel.classList.contains('gone')){ctxbar.remove();return}
+ var st=sel.parentNode;st.appendChild(ctxbar);
+ var top=sel.offsetTop-ctxbar.offsetHeight-6;if(top<0)top=sel.offsetTop+sel.offsetHeight+6;
+ ctxbar.style.top=top+'px';
+ ctxbar.style.left=Math.max(0,Math.min(st.clientWidth-ctxbar.offsetWidth,sel.offsetLeft))+'px'}
+var _select=select;select=function(o){_select(o);placeCtx()};
+document.addEventListener('pointerup',function(){if(sel)setTimeout(placeCtx,0)});
 overlay(get('overlay','0')==='1');
 mode(get('mode','both'));boxes(get('boxes','1')==='1');size(parseFloat(get('fs','15')));
 })();

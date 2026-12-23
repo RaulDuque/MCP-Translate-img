@@ -89,6 +89,9 @@ class _Block:
     width: int
     height: int
     boxes: list[tuple[int, dict[str, int]]] = field(default_factory=list)
+    #: Cor automática por caixa (fundo, texto), medida na imagem original.
+    colors: dict[int, tuple[str, str]] = field(default_factory=dict)
+    source: Path | None = None
     rows: list[_Row] = field(default_factory=list)
 
 
@@ -163,7 +166,7 @@ def build_side_by_side(
                 raise InputValidationError(f"cópia de {rel} difere do original")
         page = data.get("page") or {}
         width, height = _size(original, page, entry)
-        block = _Block(rel, f"{IMAGES_DIR}/{rel}", width, height)
+        block = _Block(rel, f"{IMAGES_DIR}/{rel}", width, height, source=original)
         for unit in data.get("units") or []:
             _add(block, unit, unit.get("bbox"))
         blocks[pid] = block
@@ -194,6 +197,8 @@ def build_side_by_side(
                     target.boxes.append((number, {"x": int(box["x"]), "y": top,
                                                  "width": int(box["width"]),
                                                  "height": bottom - top}))  # fmt: skip
+    for block in blocks.values():
+        _auto_colors(block)
     dest.mkdir(parents=True, exist_ok=True)
     links = []
     order = sorted(by_chapter, key=natural_key)
@@ -255,6 +260,39 @@ def _asset(name: str) -> str:
 
 _CSS = _asset("side_by_side.css")
 _JS = _asset("side_by_side.js")
+
+
+def _auto_colors(block: _Block) -> None:
+    """Fundo dominante sob cada caixa -> balão dessa cor, letra preta ou branca.
+
+    Só lê a imagem original (nada é gravado). A mediana ignora os traços do
+    texto, que ocupam a menor parte da caixa.
+    """
+    if block.source is None or not block.boxes:
+        return
+    import numpy as np
+    from PIL import Image
+
+    with Image.open(block.source) as image:
+        rgb = np.asarray(image.convert("RGB"))
+    height, width = rgb.shape[:2]
+    for number, box in block.boxes:
+        if number in block.colors:
+            continue
+        x0, y0 = max(int(box["x"]), 0), max(int(box["y"]), 0)
+        x1 = min(x0 + max(int(box["width"]), 1), width)
+        y1 = min(y0 + max(int(box["height"]), 1), height)
+        if x1 <= x0 or y1 <= y0:
+            continue
+        crop = rgb[y0:y1, x0:x1].reshape(-1, 3)
+        r, g, b = (int(v) for v in np.median(crop, axis=0))
+        luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        block.colors[number] = (f"#{r:02x}{g:02x}{b:02x}", "#111111" if luma >= 140 else "#ffffff")
+
+
+def _color_attrs(block: _Block, number: int) -> str:
+    color = block.colors.get(number)
+    return f' data-bg="{color[0]}" data-fg="{color[1]}"' if color else ""
 
 
 def _flags(block: _Block, number: int) -> str:
@@ -320,7 +358,7 @@ def _chapter_html(chapter: str, blocks: list[_Block], nav: list[tuple[str, str]]
         '<button data-filter="untr" title="só textos sem tradução ou iguais ao original">'
         "só não traduzidos</button></div>"
         '<div class="grp"><button id="overlay" title="tradução em quadros móveis sobre a imagem">'
-        "sobrepor</button>"
+        "✎ editar balões</button>"
         '<button id="boxes" title="mostrar caixas na imagem">caixas</button>'
         '<button id="smaller" title="letra menor">A&minus;</button>'
         '<button id="bigger" title="letra maior">A+</button>'
@@ -354,18 +392,22 @@ def _chapter_html(chapter: str, blocks: list[_Block], nav: list[tuple[str, str]]
         '<label title="cor do balão">balão <input id="bg" type="color" value="#ffffff"></label>'
         '<button id="pickbg" title="conta-gotas: pegar a cor do balão na tela">💧</button>'
         '<button id="clear" title="balão sem fundo (transparente)">sem fundo</button>'
+        '<button id="auto" title="cor do balão igual ao fundo da imagem; letra preta ou branca">'
+        "cor automática</button>"
         '<div class="grp"><button id="rotl" title="girar 5° para a esquerda">⟲</button>'
         '<input id="rot" type="range" min="-180" max="180" step="1" value="0" '
         'aria-label="girar"><button id="rotr" title="girar 5° para a direita">⟳</button>'
         '<span id="rotv">0°</span></div>'
-        '<button id="ovexport" title="baixar esta imagem com os balões aplicados (PNG)">'
-        "exportar imagem</button>"
+        '<button id="ovexport" title="baixar a imagem que está na tela, com os balões">'
+        "⤓ exportar imagem</button>"
+        '<button id="exportall" title="baixar todas as imagens do capítulo num .zip">'
+        "⤓ exportar capítulo (.zip)</button>"
         '<span id="selinfo"></span></div></div>'
     )
     sections = []
     for block in blocks:
         boxes = "".join(
-            f'<div class="box{_flags(block, n)}" data-n="{n}" '
+            f'<div class="box{_flags(block, n)}" data-n="{n}"{_color_attrs(block, n)} '
             f'style="left:{100 * b["x"] / block.width:.3f}%;'
             f"top:{100 * b['y'] / block.height:.3f}%;width:{100 * b['width'] / block.width:.3f}%;"
             f'height:{100 * b["height"] / block.height:.3f}%"><b>{n}</b></div>'
@@ -377,7 +419,8 @@ def _chapter_html(chapter: str, blocks: list[_Block], nav: list[tuple[str, str]]
         )
         sections.append(
             f'<section class="page" data-path="{e(block.path)}">'
-            f'<div class="pname">{e(block.path)}</div>'
+            f'<div class="pname">{e(block.path)}<button class="pexp" '
+            'title="baixar esta imagem com os balões editados">⤓ exportar imagem</button></div>'
             f'<div class="stage"><img loading="lazy" src="{e(block.image_rel)}" '
             f'width="{block.width}" height="{block.height}" alt="{e(block.path)}">{boxes}</div>'
             f'<div class="notes">{cards}</div></section>'

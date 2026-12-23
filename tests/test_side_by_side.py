@@ -107,3 +107,24 @@ def test_cli(tmp_path: Path) -> None:
     res = run_cli("project", "side-by-side", str(out), "--input", str(work), "--json")
     assert res.returncode == 0, res.stderr
     assert json.loads(res.stdout)["images"] == 1
+
+
+def test_auto_colors_follow_background(tmp_path: Path) -> None:
+    from PIL import Image
+
+    from mcp_translate_img.translation.side_by_side import _auto_colors, _Block
+
+    image = Image.new("RGB", (100, 100), (255, 255, 255))
+    image.paste((10, 10, 10), (0, 50, 100, 100))  # metade de baixo preta
+    for y in range(60, 70):  # traço de "texto" branco no fundo preto
+        image.putpixel((20, y), (255, 255, 255))
+    path = tmp_path / "p.png"
+    image.save(path)
+    before = path.read_bytes()
+    block = _Block("p.png", "imagens/p.png", 100, 100, source=path)
+    block.boxes = [(1, {"x": 10, "y": 5, "width": 80, "height": 30}),
+                   (2, {"x": 10, "y": 55, "width": 80, "height": 30})]  # fmt: skip
+    _auto_colors(block)
+    assert block.colors[1] == ("#ffffff", "#111111"), "fundo branco: balão branco, letra preta"
+    assert block.colors[2] == ("#0a0a0a", "#ffffff"), "fundo preto: balão preto, letra branca"
+    assert path.read_bytes() == before, "original só é lido"
