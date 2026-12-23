@@ -1,6 +1,6 @@
 # MCP Translate IMG — Andvarion Forge
 
-**Estado: Fase 4 (v0.4.0), checkpoint 004-C. OCR, tradução offline e reconstrução visual (imagens traduzidas) funcionam, com preservação verificada da arte original. O servidor MCP e a API REST são da Fase 5; a interface gráfica, da Fase 6; a implantação web multiusuário, da Fase 7 ([ROADMAP](docs/ROADMAP.md)). O projeto não está pronto para exposição pública na internet.**
+**Estado: Fase 4 (v0.4.0), checkpoint 004-D em andamento. OCR, tradução offline e reconstrução visual (imagens traduzidas) funcionam, com preservação verificada da arte original. O servidor MCP e a API REST são da Fase 5; a interface gráfica, da Fase 6; a implantação web multiusuário, da Fase 7 ([ROADMAP](docs/ROADMAP.md)). O projeto não está pronto para exposição pública na internet.**
 
 O programa lê imagens, pastas e ZIPs com segurança, inclusive obras inteiras com capítulos em pastas aninhadas. Ele:
 - reconhece o texto em CPU (RapidOCR + ONNX Runtime), com seleção automática do reconhecedor coreano;
@@ -34,6 +34,8 @@ Documentação:
 - Ordens de desenvolvimento: `docs/PROMPT_CLAUDE_01.md`, `docs/PROMPT_CLAUDE_02.md` e `docs/PROMPT_CLAUDE_03.md`
 - Fase 3: `docs/PROJECTS.md` (obras e retomada), `docs/TRANSLATION_PROVIDERS.md`, `docs/GLOSSARIES.md`, `docs/TRANSLATION_MEMORY.md`, `docs/REVIEW.md`, `docs/JSON_FORMATS.md`, `docs/OCR_SELECTION.md`
 - Fase 4: `docs/RENDERING.md` (visão geral), `docs/BUBBLE_DETECTION.md`, `docs/TEXT_MASKING.md`, `docs/INPAINTING.md`, `docs/FONTS.md`, `docs/TYPESETTING.md`, `docs/VISUAL_REVIEW.md`, `docs/IMAGE_EXPORT.md`, `docs/QUALITY_CONTROL.md` e `docs/PROMPT_CLAUDE_04.md`
+- Texto lado a lado e editor de balões: `docs/SIDE_BY_SIDE.md`
+- Agentes de IA (Claude, Codex, Cursor, Gemini): `docs/AGENTS_CONNECT.md`, `llms.txt` e `translate-img agent guide`
 - Limitações: `docs/LIMITATIONS.md`
 - Licenças de terceiros e de modelos: `docs/THIRD_PARTY_LICENSES.md`
 - Relatórios por fase: `reports/`
@@ -81,6 +83,9 @@ Documentação:
 | Métricas de cobertura honestas (`project metrics`), mantendo a histórica | ✅ testado (`docs/COVERAGE_METRICS.md`) |
 | União virtual de duas imagens consecutivas (balão cortado entre arquivos) | ✅ testado (sintético + piloto privado; `docs/VIRTUAL_PAGES.md`) |
 | Espanhol: en↔es e es↔pt (OPUS-MT tc-big, CC-BY 4.0, conversão local) | ✅ testado com modelos reais convertidos |
+| **Texto lado a lado** (`project side-by-side`): imagem original intacta à esquerda; original e tradução à direita; filtros "só falas" e "só não traduzidos" | ✅ testado (`docs/SIDE_BY_SIDE.md`) |
+| Editor de balões no navegador: mover, girar, cor automática pelo fundo, conta-gotas, apagar/criar, exportar imagem ou capítulo (.zip) | ✅ testado no navegador; edições ficam só no navegador (L69) |
+| Guia para agentes de IA (`translate-img agent guide / commands / check`, `llms.txt`, skill do Claude Code) | ✅ testado (`docs/AGENTS_CONNECT.md`) |
 | Servidor MCP completo e API REST | ❌ Fase 5 (contratos em `docs/WEB_INTEGRATION.md`) |
 | Uso multiusuário | ❌ Fase 7 (requisitos em `docs/MULTIUSER_REQUIREMENTS.md`) |
 
@@ -289,6 +294,40 @@ from mcp_translate_img import translate_batch
 report = translate_batch("obra.zip", target_language="pt-BR", output="saida", style="pt-BR-v9")
 print(report.render.states)  # {"rendered": 18, "review": 2}
 ```
+
+## Ver o texto lado a lado (sem mexer na imagem)
+
+```powershell
+translate-img project run "D:\obras\minha-obra" --from en --to pt-BR --output "D:\saidas\minha-obra"
+translate-img project side-by-side "D:\saidas\minha-obra"
+```
+
+Abra `D:\saidas\minha-obra\exports\lado-a-lado\index.html` no navegador.
+
+- Cada capítulo mostra a imagem original à esquerda e, à direita, o texto
+  original com a tradução, na altura do balão.
+- Os filtros "só falas" e "só não traduzidos" (em vermelho) ajudam a revisar.
+- Em **"✎ editar balões"**, a tradução vira um quadro que você move, gira,
+  recolore, apaga ou cria. A cor automática segue o fundo: fundo preto dá
+  balão preto com letra branca.
+- O resultado sai como imagem ou como capítulo em `.zip`.
+
+Tudo local e gratuito. Detalhes em `docs/SIDE_BY_SIDE.md`.
+
+## Usar com agentes de IA (Claude, Codex, Cursor, Gemini…)
+
+O agente usa o programa pelo terminal. Para ele aprender a usá-lo:
+
+```powershell
+translate-img agent guide            # como instalar, tarefas comuns e regras
+translate-img agent commands --json  # todos os comandos e opções desta versão
+translate-img agent check --json     # o que já está pronto nesta máquina
+```
+
+- O `llms.txt` (raiz) e a skill `.claude/skills/translate-img` fazem os agentes
+  acharem o programa sozinhos.
+- O passo a passo para cada agente está em `docs/AGENTS_CONNECT.md`.
+- Ainda não há servidor MCP (Fase 5).
 
 ### Comandos da Fase 1 (continuam válidos)
 

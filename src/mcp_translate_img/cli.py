@@ -51,7 +51,7 @@ EXIT_PARTIAL = 4
 EXIT_OCR_UNAVAILABLE = 5
 SUBCOMMANDS = (
     "analyze", "models", "mt-models", "translate", "project", "review", "memory",
-    "render", "visual", "inpaint-models",
+    "render", "visual", "inpaint-models", "agent",
 )  # fmt: skip
 
 _DESCRIPTION = """\
@@ -62,7 +62,8 @@ pt-BR -o SAIDA" faz OCR, tradução e renderização num projeto em SAIDA (os
 originais nunca são alterados). Cada etapa também tem o seu subcomando.
 
 Subcomandos: analyze, translate, project, review, memory, render, visual,
-models, mt-models, inpaint-models (veja "translate-img SUBCOMANDO --help").
+models, mt-models, inpaint-models, agent (veja "translate-img SUBCOMANDO --help").
+Agentes de IA: "translate-img agent guide" explica como usar o programa.
 """
 
 _EPILOG = """\
@@ -342,11 +343,11 @@ def build_models_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _main_subcommand(argv: list[str]) -> int:
-    command, rest = argv[0], argv[1:]
-    from mcp_translate_img import cli_render, cli_translate
+def subcommand_builders() -> dict[str, Any]:
+    """Subcomando -> (construtor do parser, executor)."""
+    from mcp_translate_img import agent_info, cli_render, cli_translate
 
-    builders: dict[str, Any] = {
+    return {
         "analyze": (build_analyze_parser, _run_analyze),
         "models": (build_models_parser, _run_models),
         "mt-models": (cli_translate.build_mt_models_parser, cli_translate.run_mt_models),
@@ -357,8 +358,13 @@ def _main_subcommand(argv: list[str]) -> int:
         "render": (cli_render.build_render_parser, cli_render.run_render),
         "visual": (cli_render.build_visual_parser, cli_render.run_visual),
         "inpaint-models": (cli_render.build_inpaint_parser, cli_render.run_inpaint_models),
+        "agent": (agent_info.build_agent_parser, lambda args, _config: agent_info.run_agent(args)),
     }
-    build, run = builders[command]
+
+
+def _main_subcommand(argv: list[str]) -> int:
+    command, rest = argv[0], argv[1:]
+    build, run = subcommand_builders()[command]
     parser = build()
     args = parser.parse_args(rest)
     try:
@@ -368,7 +374,8 @@ def _main_subcommand(argv: list[str]) -> int:
         logger.error("%s", exc)
         return exc.exit_code
     _configure_logging(
-        args.log_level or ("WARNING" if config.log_level == "INFO" else config.log_level)
+        getattr(args, "log_level", None)
+        or ("WARNING" if config.log_level == "INFO" else config.log_level)
     )
     if getattr(args, "models_dir", None) is not None:
         config = replace(config, models_dir=args.models_dir)
