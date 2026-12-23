@@ -98,6 +98,8 @@ class UnitOutcome:
     translation_status: str | None = None
     translation_origin: str | None = None
     visual_approved: bool = False
+    #: 004-D §26: tradução complementar (original mantido; não é substituição).
+    complement: bool = False
 
     @property
     def needs_review(self) -> bool:
@@ -121,6 +123,7 @@ class UnitOutcome:
             "layout": self.layout.to_dict() if self.layout else None,
             "colors": self.colors,
             "visual_review_version": self.override_version,
+            **({"complement": True} if self.complement else {}),
             "translation_status": self.translation_status,
             "translation_origin": self.translation_origin,
             "linguistic_approved": self.translation_status == "approved",
@@ -721,20 +724,31 @@ def _render_unit(
         if ov.mark == "pending":
             outcome.reasons.append("visual_review_pending")
             return outcome
+        if ov.mark == "complement" and not ov.area:
+            outcome.reasons.append("complement_needs_area")
+            return outcome
+    # 004-D §26: complemento decidido por uma pessoa: o original não é removido, então
+    # suspeita de origem e preservação intencional não impedem o desenho.
+    complement = ov is not None and ov.mark == "complement"
     # Aprovação VISUAL (marca ``approved``) não aprova o conteúdo: a pendência
     # linguística vem só da tradução (``review.json`` → ``translation.json``).
     approved = ov is not None and ov.mark == "approved"
     human = raw.get("status") in ("reviewed", "approved") or raw.get("origin") == "manual"
     keep = raw.get("preservation")
-    if isinstance(keep, dict) and (keep.get("kind") == "user_approved" or not human):
+    if (
+        not complement
+        and isinstance(keep, dict)
+        and (keep.get("kind") == "user_approved" or not human)
+    ):
         # Preservação intencional (004-C §6): fica no original por política ou decisão.
         outcome.reasons.append(f"intentional_preservation: {keep.get('reason', '')}")
         return outcome
-    if raw.get("source_suspect") and not human:
+    if raw.get("source_suspect") and not human and not complement:
         # Provável arte lida pelo OCR: desenhar a tradução cobriria a arte com ruído.
         outcome.reasons.append("ocr_suspect")
         return outcome
-    if not human and text.strip().casefold() == str(raw.get("source_text", "")).strip().casefold():
+    same = text.strip().casefold() == str(raw.get("source_text", "")).strip().casefold()
+    if not human and same:
         outcome.reasons.append("identical_to_source")
         return outcome
     pending = bool(raw.get("needs_review")) or raw.get("status") not in (
@@ -804,33 +818,42 @@ def _render_unit(
         outcome.reasons.append(layout.reason or "overflow")
         return outcome
 
-    masks = build_masks(
-        rgb, geom, bubble,
-        add=ov.removal_add if ov else (), subtract=ov.removal_subtract if ov else (),
-    )  # fmt: skip
-    outcome.masks = masks
-    if not masks.ok:
-        outcome.reasons += masks.alerts
-        return outcome
-    method = ov.clean_method if ov and ov.clean_method else options.clean_method
-    exclude = None
-    if bubble.kind == "bubble":
-        # O fundo a reconstruir é o de DENTRO do balão: contorno e arte de fora não
-        # são amostra (texto encostado no contorno punha a linha no contexto).
-        exclude = ~bubble.interior
-    if bubble.flat and bubble.background is not None:
-        bg_color = np.array(bubble.background[:3], dtype=np.float64)
-        far = color_distance_near(rgb, bg_color, masks.authorized, 8) > 45  # contexto: até 6 px
-        inner_far = far & bubble.interior & ~masks.removal
-        exclude = inner_far if exclude is None else exclude | inner_far
-    cleaned = clean_unit(
-        work, masks.authorized, masks.removal, method=method,
-        provider=options.inpainting, exclude=exclude,
-    )  # fmt: skip
-    outcome.clean = cleaned
-    if not cleaned.applied:
-        outcome.reasons.append(f"unsafe_background: {cleaned.reason}")
-        return outcome
+    if complement:
+        # Nada é removido: só a área desenhada pela pessoa pode mudar.
+        masks = UnitMasks(geom.id, authorized=area, removal=np.zeros_like(area),
+                          composition=area, method="complement")  # fmt: skip
+        outcome.masks = masks
+        outcome.complement = True
+        cleaned = CleanResult("none", True, "complemento: original mantido", 0.0, 0)
+        outcome.clean = cleaned
+    else:
+        masks = build_masks(
+            rgb, geom, bubble,
+            add=ov.removal_add if ov else (), subtract=ov.removal_subtract if ov else (),
+        )  # fmt: skip
+        outcome.masks = masks
+        if not masks.ok:
+            outcome.reasons += masks.alerts
+            return outcome
+        method = ov.clean_method if ov and ov.clean_method else options.clean_method
+        exclude = None
+        if bubble.kind == "bubble":
+            # O fundo a reconstruir é o de DENTRO do balão: contorno e arte de fora não
+            # são amostra (texto encostado no contorno punha a linha no contexto).
+            exclude = ~bubble.interior
+        if bubble.flat and bubble.background is not None:
+            bg_color = np.array(bubble.background[:3], dtype=np.float64)
+            far = color_distance_near(rgb, bg_color, masks.authorized, 8) > 45  # contexto: até 6 px
+            inner_far = far & bubble.interior & ~masks.removal
+            exclude = inner_far if exclude is None else exclude | inner_far
+        cleaned = clean_unit(
+            work, masks.authorized, masks.removal, method=method,
+            provider=options.inpainting, exclude=exclude,
+        )  # fmt: skip
+        outcome.clean = cleaned
+        if not cleaned.applied:
+            outcome.reasons.append(f"unsafe_background: {cleaned.reason}")
+            return outcome
 
     bg = bubble.background or (255, 255, 255)
     stroke_mode = ov.stroke if ov and ov.stroke else profile.stroke
@@ -846,7 +869,8 @@ def _render_unit(
     opposite = (255, 255, 255) if luminance(fill) < 0.5 else (0, 0, 0)
     ratio = contrast_ratio(fill, bg)
     use_stroke = stroke_mode == "always" or (
-        stroke_mode == "auto" and (ratio < profile.min_contrast or bubble.kind == "no_bubble")
+        stroke_mode == "auto"
+        and (ratio < profile.min_contrast or bubble.kind == "no_bubble" or complement)
     )
     outcome.colors = {
         "fill": "#{:02x}{:02x}{:02x}".format(*fill),
@@ -901,6 +925,8 @@ def _render_unit(
     if cleaned.method == "ai" and experimental:
         # 004-D §21: modelo de licença não comprovada; mesmo aprovado, fica marcado.
         outcome.reasons.append("experimental_model")
+    if complement:
+        outcome.reasons.append("complementary_translation")
     if outcome.reasons:
         outcome.state = "review"
     return outcome

@@ -558,3 +558,32 @@ def _hash_tree(root: Path) -> dict[str, str]:
 
     return {p.as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
             for p in sorted(root.rglob("*")) if p.is_file()}  # fmt: skip
+
+
+def test_complement_keeps_the_original_and_draws_only_in_the_given_area(
+    translated: tuple[Path, Path, FakeEngine],
+) -> None:
+    """004-D §26: marca 'complement' exige área; nada é removido; pixels fora da área
+    desenhada continuam idênticos ao original."""
+    work, out, _engine = translated
+    rp.render_project(out, options=V9)
+    _pid, unit = _page_and_unit(out)
+    doc_path = out / "pages/Capítulo 001/001.png.render.json"
+    original = load_raster(work / "Capítulo 001/001.png").pixels
+    res = run_cli("visual", "set", str(out), unit, "--mark", "complement")
+    assert res.returncode == 0, res.stderr
+    rp.render_project(out, options=V9)
+    unit_doc = json.loads(doc_path.read_text("utf-8"))["units"][0]
+    assert unit_doc["state"] == "preserved" and unit_doc["reasons"] == ["complement_needs_area"]
+    area = [[20, 20], [400, 20], [400, 110], [20, 110]]
+    res = run_cli("visual", "set", str(out), unit, "--area", json.dumps(area))
+    assert res.returncode == 0, res.stderr
+    rp.render_project(out, options=V9)
+    unit_doc = json.loads(doc_path.read_text("utf-8"))["units"][0]
+    assert unit_doc["complement"] is True and unit_doc["masks"]["removal"]["pixels"] == 0
+    assert "complementary_translation" in unit_doc["reasons"]
+    result = load_raster(out / "chapters/Capítulo 001/001.png").pixels
+    inside = np.zeros(original.shape[:2], bool)
+    inside[20:111, 20:401] = True
+    changed = np.any(result != original, axis=2)
+    assert changed.any() and not (changed & ~inside).any(), "só a área desenhada muda"

@@ -6,5 +6,7 @@ CLEAN_METHODS = (
     "auto", "uniform", "gradient", "smooth", "pattern", "telea", "ns", "ai", "preserve",
 )  # fmt: skip
 LAYER_NAMES = ("original", "masks", "clean", "text", "bubbles", "ocr", "compare")
-MARKS = ("approved", "pending", "preserve_original", "do_not_translate", "locked")
+#: ``complement`` (004-D §26): o original fica intacto e a tradução entra como
+#: complemento na área desenhada pela pessoa (contada à parte nas métricas).
+MARKS = ("approved", "pending", "preserve_original", "do_not_translate", "locked", "complement")
 INPAINT_PROVIDERS = ("none", "migan", "lama-experimental")

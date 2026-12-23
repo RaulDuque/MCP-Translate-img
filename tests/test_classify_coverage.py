@@ -235,3 +235,16 @@ def test_engine_records_class_preservation_and_manual_override(tmp_path: Path) -
     assert manual["classification"] == {**manual["classification"], "class": "narration",
                                         "origin": "manual"}  # fmt: skip
     assert manual["preservation"]["kind"] == "user_approved"
+
+
+def test_complementary_translation_is_counted_apart_never_as_drawn(tmp_path: Path) -> None:
+    """004-D §26: complemento ao lado do original não é substituição integral."""
+    units = [_unit("p1/g001", "BOOM!", "BUM!"), _unit("p1/g002", "RUN!", "CORRE!")]
+    outcomes = [{**_out("p1/g001", "review", "complementary_translation", review=True),
+                 "complement": True}, _out("p1/g002", "rendered")]  # fmt: skip
+    out = tmp_path / "saida"
+    _write(out, units, outcomes)
+    t = compute(out)["total"]
+    assert t["drawn"] == 1 and t["complementary_translations"] == 1
+    assert t["translatable"] == 2 and t["translatable_visual_coverage"] == 50.0
+    assert t["failures"] == {"complementary_translation": 1}

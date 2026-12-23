@@ -156,6 +156,12 @@ def _count(c: Counter[str], unit: dict[str, Any], outcome: dict[str, Any] | None
     source = str(unit.get("source_text_corrected") or unit.get("source_text") or "").strip()
     if translated and unit.get("status") != "failed" and translated.casefold() != source.casefold():
         c["linguistic_done"] += 1
+    if outcome.get("complement"):
+        # 004-D §26: complemento ao lado do original não é substituição integral.
+        c["complementary"] += 1
+        c["failure:complementary_translation"] += 1
+        c[f"failure_class:{cls}"] += 1
+        return
     if state in _DRAWN:
         c["drawn"] += 1
         status = unit.get("status")
@@ -182,6 +188,7 @@ def _summary(c: Counter[str]) -> dict[str, Any]:
         "translatable": t,
         "not_text": c["not_text"],
         "intentional_preservation": c["intentional"],
+        "complementary_translations": c["complementary"],
         "historical_total_coverage": _pct(drawn, n),
         "legacy_translatable_coverage_004b": _pct(drawn, legacy_den),
         "translatable_visual_coverage": _pct(drawn, t),
