@@ -91,7 +91,10 @@ def tile_spans(height: int, width: int) -> list[tuple[int, int]]:
     if height <= TILE_TRIGGER * width:
         return [(0, height)]
     tile = int(2 * width)
-    overlap = max(int(tile * TILE_OVERLAP), MIN_OVERLAP_PX)
+    # 004-D: em imagens estreitas (largura < ~170 px) o mínimo de sobreposição passava
+    # do próprio bloco e o passo caía para 1 px (centenas de leituras da mesma faixa).
+    # A sobreposição nunca passa da metade do bloco.
+    overlap = min(max(int(tile * TILE_OVERLAP), MIN_OVERLAP_PX), tile // 2)
     step = max(1, tile - overlap)
     spans: list[tuple[int, int]] = []
     start = 0

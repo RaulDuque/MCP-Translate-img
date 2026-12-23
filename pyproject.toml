@@ -75,6 +75,7 @@ packages = ["src/mcp_translate_img"]
 [tool.hatch.build.targets.wheel.force-include]
 "config/styles" = "mcp_translate_img/_data/styles"
 "config/render" = "mcp_translate_img/_data/render"
+"config/sfx" = "mcp_translate_img/_data/sfx"
 "assets/fonts" = "mcp_translate_img/_data/fonts"
 
 [tool.hatch.build.targets.sdist]
