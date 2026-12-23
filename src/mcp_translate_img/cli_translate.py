@@ -267,6 +267,15 @@ def build_project_parser() -> argparse.ArgumentParser:
         help="classes preservadas de propósito, separadas por vírgula (padrão do projeto)",
     )  # fmt: skip
     _common(metrics, models=False)
+    side = actions.add_parser(
+        "side-by-side",
+        help="extrair texto: imagem à esquerda, original e tradução à direita (HTML local)",
+    )
+    side.add_argument("project", type=Path)
+    side.add_argument("--input", type=Path, help="pasta da obra original (se mudou)")
+    side.add_argument("--to", type=Path, metavar="DIR",
+                      help="destino (padrão: <projeto>/exports/lado-a-lado)")  # fmt: skip
+    _common(side, models=False)
     verify = actions.add_parser(
         "verify-ocr",
         help="reler as unidades suspeitas com motores independentes (docs/MULTI_ENGINE_OCR.md)",
@@ -571,6 +580,14 @@ def run_project_cmd(args: argparse.Namespace, config: AppConfig) -> int:
         return 0
     if args.action == "metrics":
         return _run_metrics(args)
+    if args.action == "side-by-side":
+        from mcp_translate_img.translation.side_by_side import build_side_by_side
+
+        side = build_side_by_side(args.project, source=args.input, destination=args.to)
+        emit(side.to_dict(), args.json,
+             f"{side.images} imagens, {side.units} textos ({side.pending} pendentes de "
+             f"revisão) em {side.destination / 'index.html'}")  # fmt: skip
+        return 0
     if args.action == "verify-ocr":
         return _run_verify_ocr(args, config)
     if args.action == "validate":
