@@ -176,6 +176,33 @@ LLM_MODELS: dict[str, LlmModel] = {
 }
 
 
+#: Projetores multimodais (mmproj) avaliados no checkpoint 004-D: deixam o mesmo
+#: servidor ler recortes de imagem. Licença conferida no cartão de cada repositório.
+MMPROJ_MODELS: dict[str, LlmModel] = {
+    m.key: m
+    for m in (
+        LlmModel(
+            key="mmproj-qwen3.5-4b-q8_0",
+            file="mmproj-Qwen3.5-4B-Q8_0.gguf",
+            repo="https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF @ 8d43d974efc4",
+            license="Apache-2.0 (cartão do repositório; base Qwen/Qwen3.5-4B)",
+            sha256="5a5ba634d46f9888599963bfc52194eadf099e1efdbee46d71957d911cf62654",
+            size_bytes=366894560,
+            notes="par de qwen3.5-4b-q4km; compatibilidade com llama.cpp b13581 testada localmente",
+        ),
+        LlmModel(
+            key="mmproj-gemma-4-12b-it-qat-q4_0",
+            file="mmproj-gemma-4-12b-it-qat-q4_0.gguf",
+            repo="https://huggingface.co/google/gemma-4-12B-it-qat-q4_0-gguf @ 29d097773436",
+            license="Apache-2.0 (cartão do repositório oficial do Google)",
+            sha256="cb018338a7538a9814d994bfe54644c71eb7ed54e31eae2f721e45fd3c260da7",
+            size_bytes=175115616,
+            notes="par de gemma-4-12b-it-qat-q4_0; com 8 GB de VRAM transborda (lento)",
+        ),
+    )
+}
+
+
 def register_model(model: LlmModel) -> None:
     LLM_MODELS[model.key] = model
 
@@ -212,6 +239,9 @@ class LlmSettings:
     max_units_per_request: int = 24
     temperature: float = 0.2
     extra_args: tuple[str, ...] = field(default_factory=tuple)
+    #: 004-D: projetor multimodal (mmproj) para ler recortes de imagem. Só do catálogo
+    #: ``MMPROJ_MODELS`` (SHA-256 conferido) ou com consentimento explícito.
+    mmproj_path: Path | None = None
 
 
 def validate_extra_args(args: Sequence[str]) -> tuple[str, ...]:
@@ -456,6 +486,8 @@ class LlamaServer:
         self._proc: subprocess.Popen[bytes] | None = None
         self._finalizer: weakref.finalize[Any, Any] | None = None
         self._lock = threading.Lock()
+        #: True quando o processo filho está preso a este (encerramento abrupto).
+        self.guarded = False
 
     @property
     def base_url(self) -> str:
@@ -467,6 +499,8 @@ class LlamaServer:
         extra = validate_extra_args(s.extra_args)
         args = [str(s.server_binary), *extra, "-m", str(s.model_path),
                 "-c", str(s.context_tokens), "-ngl", str(s.gpu_layers)]  # fmt: skip
+        if s.mmproj_path is not None:
+            args += ["--mmproj", str(s.mmproj_path)]
         if s.threads:
             args += ["-t", str(s.threads)]
         # Por último: no llama.cpp vale a última ocorrência de cada opção.
@@ -484,12 +518,15 @@ class LlamaServer:
             verify_server_binary(s)
             if not s.model_path.is_file():
                 raise ConfigError(f"modelo não encontrado: {s.model_path}")
+            if s.mmproj_path is not None and not s.mmproj_path.is_file():
+                raise ConfigError(f"projetor multimodal não encontrado: {s.mmproj_path}")
             self.port = _free_port()
-            self._proc = subprocess.Popen(
-                self.command(),
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                env=child_environment(os.environ),
+            from mcp_translate_img.procguard import spawn_guarded
+
+            # 004-D §33: preso a este processo (Job Object / PDEATHSIG), para não
+            # sobreviver a um encerramento abrupto do programa.
+            self._proc, self.guarded = spawn_guarded(
+                self.command(), env=child_environment(os.environ)
             )
             self._finalizer = weakref.finalize(self, _terminate, self._proc)
             deadline = time.monotonic() + STARTUP_SECONDS
@@ -569,6 +606,25 @@ class LlamaServer:
         return str(data["choices"][0]["message"]["content"])
 
 
+def verify_weights(
+    path: Path, catalog: Mapping[str, LlmModel], accept_unverified: bool
+) -> LlmModel | None:
+    """Confere tamanho e SHA-256 contra o catálogo. Fora dele, só com consentimento."""
+    from mcp_translate_img.ocr.models import file_sha256
+
+    known = next((m for m in catalog.values() if m.file == path.name), None)
+    if known is not None:
+        if path.stat().st_size != known.size_bytes or file_sha256(path) != known.sha256:
+            raise ConfigError(f"{path.name}: SHA-256 difere do catálogo")
+        return known
+    if not accept_unverified:
+        raise ConfigError(
+            f"{path.name} não está no catálogo de modelos avaliados; "
+            "use o consentimento explícito para um experimento individual"
+        )
+    return None
+
+
 class LlmContextProvider:
     """Provedor contextual. Também atende ``translate_texts`` (sem contexto)."""
 
@@ -586,21 +642,9 @@ class LlmContextProvider:
 
     @staticmethod
     def _verify_model(settings: LlmSettings) -> LlmModel | None:
-        from mcp_translate_img.ocr.models import file_sha256
-
-        known = next((m for m in LLM_MODELS.values() if m.file == settings.model_path.name), None)
-        if known is not None:
-            if settings.model_path.stat().st_size != known.size_bytes or (
-                file_sha256(settings.model_path) != known.sha256
-            ):
-                raise ConfigError(f"{settings.model_path.name}: SHA-256 difere do catálogo")
-            return known
-        if not settings.accept_unverified_model:
-            raise ConfigError(
-                f"{settings.model_path.name} não está no catálogo de modelos avaliados; "
-                "use o consentimento explícito para um experimento individual"
-            )
-        return None
+        if settings.mmproj_path is not None:
+            verify_weights(settings.mmproj_path, MMPROJ_MODELS, settings.accept_unverified_model)
+        return verify_weights(settings.model_path, LLM_MODELS, settings.accept_unverified_model)
 
     def route(self, source: str, target: str) -> list[str]:
         return [normalize_language_tag(source), normalize_language_tag(target)]
