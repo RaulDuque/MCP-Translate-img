@@ -207,16 +207,103 @@ class MiganProvider:
         return described
 
 
+# ------------------------------------------------------------------ experimentais (004-D §21)
+
+#: Modelos **experimentais**: autorização individual do proprietário, só para
+#: avaliação local. Licença dos pesos não comprovada integralmente; fora da
+#: distribuição comercial; nunca baixados por este programa (o arquivo é
+#: informado pelo caminho) e desligados por padrão.
+EXPERIMENTAL: dict[str, dict[str, Any]] = {
+    "lama-experimental": {
+        "file": "inpainting_lama_2025jan.onnx",
+        "sha256": "7df918ac3921d3daf0aae1d219776cf0dc4e4935f035af81841b40adcf74fdf2",
+        "size": 92_591_623,
+        "source": "OpenCV Zoo (models/inpainting_lama), conversão ONNX de LaMa",
+        "code_license": "Apache-2.0 (LaMa, advimman/lama)",
+        "weights_license": "não comprovada integralmente (uso experimental individual "
+        "autorizado; fora da distribuição comercial)",
+        "training_data": "Places2 (cenas naturais); não treinado em quadrinhos",
+        "input": "RGB 512x512 float [0,1] + máscara float (1 = buraco); saída [0,255]",
+    },
+}
+LAMA_SIZE = 512
+
+
+class LamaExperimentalProvider:
+    """LaMa (ONNX do OpenCV Zoo), CPU, **experimental**. Nunca acessa a rede.
+
+    O recorte é redimensionado para 512x512 e o resultado volta ao tamanho original;
+    ``clean.py`` só copia os pixels da máscara e o portão de qualidade continua valendo.
+    """
+
+    name = "lama-experimental"
+    is_remote = False
+
+    def __init__(self, path: Path, *, threads: int | None = None) -> None:
+        import onnxruntime as ort
+
+        spec = EXPERIMENTAL[self.name]
+        if path_kind(path) != "file" or file_sha256(path) != spec["sha256"]:
+            raise InpaintModelError(f"{path}: ausente ou SHA-256 diferente do fixado")
+        options = ort.SessionOptions()
+        options.log_severity_level = 3
+        if threads:
+            options.intra_op_num_threads = threads
+        self._session = ort.InferenceSession(
+            str(path), sess_options=options, providers=["CPUExecutionProvider"]
+        )
+        names = [i.name for i in self._session.get_inputs()]
+        if names != ["image", "mask"]:
+            raise InpaintModelError(f"modelo LaMa com entradas inesperadas: {names}")
+
+    def inpaint(self, rgb: Pixels, mask: Mask) -> Pixels:
+        import cv2
+
+        h, w = mask.shape
+        size = (LAMA_SIZE, LAMA_SIZE)
+        image = cv2.resize(rgb, size, interpolation=cv2.INTER_AREA).astype(np.float32) / 255.0
+        hole = cv2.resize(mask.astype(np.uint8), size, interpolation=cv2.INTER_NEAREST)
+        hole = np.maximum(
+            hole, cv2.dilate(hole, np.ones((3, 3), np.uint8))
+        )  # cobre o reescalonamento
+        feed = {"image": image.transpose(2, 0, 1)[None],
+                "mask": hole.astype(np.float32)[None, None]}  # fmt: skip
+        out = np.asarray(self._session.run(None, feed)[0])[0].transpose(1, 2, 0)
+        back = cv2.resize(np.clip(out, 0, 255).astype(np.uint8), (w, h),
+                          interpolation=cv2.INTER_CUBIC)  # fmt: skip
+        result: Pixels = np.ascontiguousarray(back)
+        return result
+
+    def describe(self) -> dict[str, Any]:
+        spec = EXPERIMENTAL[self.name]
+        return {"name": self.name, "ai": True, "experimental": True, "model": spec["file"],
+                "sha256": spec["sha256"], "license": spec["weights_license"]}  # fmt: skip
+
+
 def catalog_describe(key: str) -> dict[str, Any] | None:
     """Identidade do modelo pelo catálogo, sem carregá-lo (usada na exportação)."""
     model = CATALOG.get(key)
     if model is None:
+        if key in EXPERIMENTAL:
+            spec = EXPERIMENTAL[key]
+            return {"name": key, "ai": True, "experimental": True, "model": spec["file"],
+                    "sha256": spec["sha256"], "license": spec["weights_license"]}  # fmt: skip
         return None
     return {"name": key, "ai": True, "model": model.key, "revision": model.revision,
             "sha256": model.sha256, "license": model.weights_license}  # fmt: skip
 
 
-def load_provider(key: str, models_dir: Path | None) -> MiganProvider:
+def load_provider(
+    key: str, models_dir: Path | None, *, experimental_path: Path | None = None,
+    accept_experimental: bool = False,
+) -> Any:  # fmt: skip
+    if key in EXPERIMENTAL:
+        if not accept_experimental or experimental_path is None:
+            raise InpaintModelError(
+                f"{key} é experimental (licença dos pesos não comprovada): informe o arquivo "
+                "com --inpainting-model e confirme com --accept-experimental-weights"
+            )
+        return LamaExperimentalProvider(experimental_path)
     path = model_path(key, models_dir)
     if path_kind(path) != "file":
         raise InpaintModelError(

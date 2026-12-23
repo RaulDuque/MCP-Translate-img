@@ -47,6 +47,15 @@ def _visual_options(parser: argparse.ArgumentParser) -> None:
         "--inpainting", choices=INPAINT_PROVIDERS, default="none",
         help="inpainting por IA local (exige modelo preparado; padrão: none)",
     )  # fmt: skip
+    parser.add_argument(
+        "--inpainting-model",
+        type=Path,
+        metavar="ONNX",
+        help="arquivo do modelo experimental (lama-experimental)",
+    )
+    parser.add_argument("--accept-experimental-weights", action="store_true",
+                        help="usar modelo experimental com licença dos pesos não comprovada "
+                        "(decisão do proprietário; só avaliação local)")  # fmt: skip
 
 
 def _make_options(args: argparse.Namespace, config: AppConfig, style_id: str | None = None) -> Any:
@@ -57,7 +66,11 @@ def _make_options(args: argparse.Namespace, config: AppConfig, style_id: str | N
     if args.inpainting != "none":
         from mcp_translate_img.render.inpaint_models import load_provider
 
-        inpainting = load_provider(args.inpainting, config.models_dir)
+        inpainting = load_provider(
+            args.inpainting, config.models_dir,
+            experimental_path=getattr(args, "inpainting_model", None),
+            accept_experimental=bool(getattr(args, "accept_experimental_weights", False)),
+        )  # fmt: skip
     return make_options(
         profile=args.profile or profile_for(None, style_id),
         profile_overrides=args.profile_overrides,
@@ -366,7 +379,8 @@ def build_inpaint_parser() -> argparse.ArgumentParser:
     listing = actions.add_parser("list", help="catálogo: licenças, revisão, tamanho, SHA-256")
     _common(listing, models=False)
     prep = actions.add_parser("prepare", help="instalar um modelo (SHA-256 conferido)")
-    prep.add_argument("model", choices=[p for p in INPAINT_PROVIDERS if p != "none"])
+    prep.add_argument("model", choices=[p for p in INPAINT_PROVIDERS
+                                        if p not in ("none", "lama-experimental")])  # fmt: skip
     prep.add_argument("--from-file", type=Path, metavar="ARQ", help="usar arquivo local")
     prep.add_argument("--offline", action="store_true", help="nunca baixar")
     _common(prep)

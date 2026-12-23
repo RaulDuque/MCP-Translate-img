@@ -892,6 +892,12 @@ def _render_unit(
         # Preenchimento gerado por IA: aprovado pelo portão automático, mas sempre
         # conferido por uma pessoa.
         outcome.reasons.append("ai_inpainting")
+    experimental = options.inpainting is not None and options.inpainting.describe().get(
+        "experimental"
+    )
+    if cleaned.method == "ai" and experimental:
+        # 004-D §21: modelo de licença não comprovada; mesmo aprovado, fica marcado.
+        outcome.reasons.append("experimental_model")
     if outcome.reasons:
         outcome.state = "review"
     return outcome

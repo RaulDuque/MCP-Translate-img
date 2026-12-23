@@ -393,7 +393,7 @@ def _migan_case(tmp_path: Path, name: str, art: str, options: Any) -> dict[str, 
     render_image(src, tr, tmp_path / name / "out", options=options)
     doc: dict[str, Any] = json.loads((tmp_path / name / "out/page.render.json").read_text("utf-8"))
     assert doc["check"]["changed_outside_authorized"] == 0
-    assert doc["settings"]["inpainting"]["model"] == "migan"
+    assert doc["settings"]["inpainting"]["name"] == options.inpainting.name
     return doc
 
 
@@ -493,3 +493,30 @@ def test_approved_mark_clears_soft_review_reasons(tmp_path: Path) -> None:
     render_image(src, tr, out, options=V9, overwrite=True)
     second = json.loads((out / "page.render.json").read_text("utf-8"))["units"][0]
     assert second["state"] == "rendered" and second["reasons"] == []
+
+
+def test_lama_experimental_needs_explicit_file_and_consent(tmp_path: Path) -> None:
+    """004-D §21: LaMa experimental só com arquivo informado, SHA fixado e consentimento."""
+    import os
+
+    from mcp_translate_img.render.inpaint_models import InpaintModelError, load_provider
+
+    with pytest.raises(InpaintModelError, match="experimental"):
+        load_provider("lama-experimental", None)
+    with pytest.raises(InpaintModelError, match="experimental"):
+        load_provider("lama-experimental", None, experimental_path=tmp_path / "x.onnx")
+    fake = tmp_path / "x.onnx"
+    fake.write_bytes(b"nao e um modelo")
+    with pytest.raises(InpaintModelError, match="SHA-256"):
+        load_provider("lama-experimental", None, experimental_path=fake, accept_experimental=True)
+    real = os.environ.get("TRANSLATE_IMG_LAMA_MODEL")
+    if not real:
+        pytest.skip("modelo LaMa experimental não informado (TRANSLATE_IMG_LAMA_MODEL)")
+    provider = load_provider("lama-experimental", None, experimental_path=Path(real),
+                             accept_experimental=True)  # fmt: skip
+    soft = _migan_case(tmp_path, "soft", "gradient",
+                       make_options(profile="pt-BR-v9", inpainting=provider,
+                                    clean_method="ai"))  # fmt: skip
+    unit = soft["units"][0]
+    assert unit["clean"]["method"] == "ai", unit["reasons"]
+    assert "ai_inpainting" in unit["reasons"] and "experimental_model" in unit["reasons"]

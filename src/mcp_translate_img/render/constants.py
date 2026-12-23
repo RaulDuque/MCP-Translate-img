@@ -7,4 +7,4 @@ CLEAN_METHODS = (
 )  # fmt: skip
 LAYER_NAMES = ("original", "masks", "clean", "text", "bubbles", "ocr", "compare")
 MARKS = ("approved", "pending", "preserve_original", "do_not_translate", "locked")
-INPAINT_PROVIDERS = ("none", "migan")
+INPAINT_PROVIDERS = ("none", "migan", "lama-experimental")
