@@ -267,6 +267,35 @@ def build_project_parser() -> argparse.ArgumentParser:
         help="classes preservadas de propósito, separadas por vírgula (padrão do projeto)",
     )  # fmt: skip
     _common(metrics, models=False)
+    verify = actions.add_parser(
+        "verify-ocr",
+        help="reler as unidades suspeitas com motores independentes (docs/MULTI_ENGINE_OCR.md)",
+    )
+    verify.add_argument("project", type=Path)
+    verify.add_argument("--input", type=Path, help="local atual da obra (se mudou)")
+    verify.add_argument(
+        "--korean",
+        action="store_true",
+        help="reler com o perfil PP-OCR coreano (mesma família da 1ª passagem)",
+    )
+    verify.add_argument(
+        "--parseq",
+        type=Path,
+        metavar="ONNX",
+        help="PARSeq experimental (licença dos pesos não declarada)",
+    )
+    verify.add_argument("--vlm-server", type=Path, metavar="EXE", help="llama-server")
+    verify.add_argument("--vlm-model", type=Path, metavar="GGUF", help="modelo visual local")
+    verify.add_argument("--vlm-mmproj", type=Path, metavar="GGUF", help="projetor multimodal")
+    verify.add_argument("--vlm-gpu-layers", type=int, default=0, metavar="N")
+    verify.add_argument("--limit", type=int, metavar="N", help="no máximo N unidades")
+    verify.add_argument("--force", action="store_true", help="reler mesmo com registro válido")
+    verify.add_argument(
+        "--accept-unverified-model",
+        action="store_true",
+        help="modelo fora do catálogo (decisão do proprietário)",
+    )
+    _common(verify, models=False)  # fmt: skip
     return parser
 
 
@@ -403,6 +432,72 @@ def _report_text(report: Any) -> str:
     )
 
 
+def _run_verify_ocr(args: argparse.Namespace, config: AppConfig) -> int:
+    """004-D: verificação do OCR por motores independentes (só locais, opcionais)."""
+    from mcp_translate_img.ocr.engines import (
+        ParseqCropRecognizer,
+        ParseqRecognizer,
+        RapidCropRecognizer,
+        VisionLlmRecognizer,
+    )
+    from mcp_translate_img.ocr.verify import verify_project
+
+    recognizers: list[Any] = []
+    engines: list[dict[str, Any]] = []
+    server = None
+    detector = None
+    if args.korean or args.parseq is not None:
+        from mcp_translate_img.ocr.models import resolve_models
+        from mcp_translate_img.ocr.rapid import RapidOcrEngine
+
+        if args.korean:
+            detector = RapidCropRecognizer(
+                RapidOcrEngine(resolve_models("korean", None), min_score=0.0), "korean"
+            )
+            recognizers.append(detector)
+            engines.append(detector.describe())
+        if args.parseq is not None:
+            lines = detector or RapidCropRecognizer(
+                RapidOcrEngine(resolve_models("multi", None), min_score=0.0), "multi"
+            )
+            parseq = ParseqCropRecognizer(ParseqRecognizer(args.parseq), lines)
+            recognizers.append(parseq)
+            engines.append(parseq.describe())
+    if args.vlm_model is not None:
+        if args.vlm_server is None or args.vlm_mmproj is None:
+            raise InputValidationError("--vlm-model exige --vlm-server e --vlm-mmproj")
+        from mcp_translate_img.translation.llm import LlamaServer, LlmSettings
+
+        server = LlamaServer(LlmSettings(
+            server_binary=args.vlm_server, model_path=args.vlm_model,
+            mmproj_path=args.vlm_mmproj, gpu_layers=args.vlm_gpu_layers,
+            accept_unverified_model=args.accept_unverified_model,
+        ))  # fmt: skip
+        vlm = VisionLlmRecognizer(server, args.vlm_model.stem)
+        recognizers.append(vlm)
+        engines.append(
+            {
+                "name": "vlm",
+                "family": f"vlm:{args.vlm_model.stem}",
+                "model": args.vlm_model.name,
+                "mmproj": args.vlm_mmproj.name,
+            }
+        )
+    if not recognizers:
+        raise InputValidationError("escolha ao menos um motor: --korean, --parseq ou --vlm-model")
+    try:
+        report = verify_project(args.project, recognizers, engines, source=args.input,
+                                config=config, limit=args.limit, force=args.force,
+                                progress=_progress(args.json))  # fmt: skip
+    finally:
+        if server is not None:
+            server.stop()
+    data = report.to_dict()
+    emit(data, args.json, f"relidas: {report.checked}, reaproveitadas: {report.reused}; "
+                          f"estados: {data['states']}; {report.seconds:.1f}s")  # fmt: skip
+    return 0
+
+
 def _run_metrics(args: argparse.Namespace) -> int:
     from mcp_translate_img.coverage import compute
     from mcp_translate_img.translation.classify import DEFAULT_PRESERVE, PreservationPolicy
@@ -476,6 +571,8 @@ def run_project_cmd(args: argparse.Namespace, config: AppConfig) -> int:
         return 0
     if args.action == "metrics":
         return _run_metrics(args)
+    if args.action == "verify-ocr":
+        return _run_verify_ocr(args, config)
     if args.action == "validate":
         result = pipeline.validate_translation(args.file)
         text = "válido" if result["valid"] else "INVÁLIDO:\n  " + "\n  ".join(result["problems"])

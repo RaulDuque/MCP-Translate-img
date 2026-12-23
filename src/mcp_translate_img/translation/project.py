@@ -532,6 +532,8 @@ class _Context:
     #: 004-C §22: tempos por etapa e unidades enviadas ao modelo local (relatório).
     stages: dict[str, float] = field(default_factory=dict)
     llm_units: int = 0
+    #: 004-D: registros de ``ocr-verification.json`` (vazio sem verificação).
+    ocr_verification: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def add_stage(self, name: str, seconds: float) -> None:
         self.stages[name] = self.stages.get(name, 0.0) + max(0.0, seconds)
@@ -683,7 +685,18 @@ def translation_key(
             **({"virtual_merged": dict(sorted(merged.items()))} if merged else {}),
             # 004-D: glossário de efeitos sonoros (só quando ligado e existente).
             **({"sfx": _sfx_digest(ctx)} if _sfx_digest(ctx) else {}),
+            # 004-D: verificação de OCR desta página (só quando existe).
+            **({"ocr_verification": v} if (v := _verification_digest(ctx, page_id)) else {}),
         }
+    )
+
+
+def _verification_digest(ctx: _Context, page_id: str) -> str | None:
+    from mcp_translate_img.ocr.verify import verification_digest
+
+    prefix = f"{page_id}/"
+    return verification_digest(
+        {k: v for k, v in ctx.ocr_verification.items() if k.startswith(prefix)}
     )
 
 
@@ -913,6 +926,7 @@ def _translate_page(
         glossary=ctx.glossary,
         min_language_confidence=ctx.config.language_min_confidence,
         sfx=_sfx_glossary(ctx),
+        ocr_verification=ctx.ocr_verification or None,
     )
     assert ctx.provider is not None
     identity = machine_identity(ctx, {u.language for u in units})
@@ -1144,6 +1158,9 @@ def run_project(
             options, config, style, style_digest, glossary, glossary_files, review,
             None, None, None, memory, make_provider, make_ocr, reviser,
         )  # fmt: skip
+        from mcp_translate_img.ocr.verify import load_verification
+
+        ctx.ocr_verification = load_verification(out_dir)
         try:
             if options.contextual == "cascade" and reviser is None:
                 _run_cascade(ctx, Path(source), out_dir, manifest, report, say)

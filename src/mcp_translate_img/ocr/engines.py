@@ -138,6 +138,79 @@ class RapidRecognizer:
         )  # fmt: skip
 
 
+class _PageReader(Protocol):
+    def read(self, image: Any) -> Any: ...
+
+
+class RapidCropRecognizer:
+    """Detecção + reconhecimento PP-OCR num recorte inteiro (várias linhas).
+
+    Para a verificação de OCR (004-D): o recorte é pequeno e lido de uma vez, com
+    outro perfil de idioma; a família continua ``pp-ocr`` (não confirma a primeira
+    passagem sozinha). ``boxes`` (linhas em pixels do recorte) vai em ``extra``.
+    """
+
+    family = "pp-ocr"
+
+    def __init__(self, engine: _PageReader, profile: str) -> None:
+        self.engine = engine
+        self.profile = profile
+        self.name = f"rapidocr-{profile}"
+
+    def describe(self) -> dict[str, Any]:
+        return {"name": self.name, "family": self.family, "profile": self.profile}
+
+    def recognize(self, rgb: np.ndarray, *, preprocessing: str = "none") -> OcrReading:
+        from PIL import Image
+
+        started = time.perf_counter()
+        result = self.engine.read(Image.fromarray(np.ascontiguousarray(rgb)))
+        regions = sorted(result.regions, key=lambda r: (r.bbox.y, r.bbox.x))
+        scores = [r.confidence for r in regions if r.confidence is not None]
+        boxes = [[r.bbox.x, r.bbox.y, r.bbox.width, r.bbox.height] for r in regions]
+        return OcrReading(
+            engine=self.name, family=self.family, model=f"rapidocr:{self.profile}",
+            profile=self.profile, text=" ".join(r.text for r in regions).strip(),
+            confidence=min(scores) if scores else None, confidence_scale="rapidocr_ctc_mean",
+            preprocessing=preprocessing, seconds=time.perf_counter() - started,
+            extra={"boxes": boxes},
+        )  # fmt: skip
+
+
+class ParseqCropRecognizer:
+    """PARSeq (docTR) sobre as linhas que um detector PP-OCR acha no recorte.
+
+    Só o reconhecimento é independente (família ``doctr``); a detecção é emprestada.
+    Lê só escrita latina (``scripts``), e por isso não contesta leituras em coreano.
+    """
+
+    family = "doctr"
+
+    def __init__(self, parseq: Any, detector: RapidCropRecognizer) -> None:
+        self.parseq = parseq
+        self.detector = detector
+        self.name = "onnxtr-parseq"
+
+    def describe(self) -> dict[str, Any]:
+        return {"name": self.name, "family": self.family, "detector": self.detector.name}
+
+    def recognize(self, rgb: np.ndarray, *, preprocessing: str = "none") -> OcrReading:
+        started = time.perf_counter()
+        boxes = self.detector.recognize(rgb).extra.get("boxes") or []
+        words = []
+        for x, y, w, h in boxes:
+            line = rgb[y : y + h, x : x + w]
+            if line.size:
+                words.append(self.parseq.recognize(line).text)
+        return OcrReading(
+            engine=self.name, family=self.family, model="parseq", profile="latin",
+            text=" ".join(w for w in words if w), confidence=None,
+            confidence_scale="parseq_word_softmax_product_min", preprocessing=preprocessing,
+            seconds=time.perf_counter() - started, scripts=("latin",),
+            limitations=("detecção de linhas emprestada do PP-OCR",),
+        )  # fmt: skip
+
+
 # --------------------------------------------------------------------------- PARSeq (docTR)
 
 #: Vocabulário "french" do docTR (126 símbolos; sem espaço: o modelo lê palavras).

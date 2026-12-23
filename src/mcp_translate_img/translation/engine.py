@@ -119,6 +119,8 @@ class TranslationSettings:
     preservation: PreservationPolicy = field(default_factory=PreservationPolicy)
     #: 004-D §24: glossário de efeitos sonoros do idioma de destino (None: desligado).
     sfx: SfxGlossary | None = None
+    #: 004-D §6-§10: registros de ``ocr-verification.json`` por unidade (opcional).
+    ocr_verification: Mapping[str, Mapping[str, Any]] | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "target_language", normalize_language_tag(self.target_language))
@@ -141,6 +143,8 @@ class TranslationSettings:
                 "target": self.sfx.target, "entries": len(self.sfx.entries),
                 "version": SFX_VERSION,
             },
+            **({"ocr_verification": len(self.ocr_verification)}
+               if self.ocr_verification else {}),
         }  # fmt: skip
 
 
@@ -180,6 +184,8 @@ class UnitResult:
     #: 004-D §24: adaptação do efeito sonoro pelo glossário (original, leitura,
     #: adaptação, alternativas, tipo de som).
     sfx: dict[str, Any] | None = None
+    #: 004-D: verificação do OCR por motores independentes que afetou a unidade.
+    ocr_verification: dict[str, Any] | None = None
 
     @property
     def source_suspect(self) -> bool:
@@ -264,7 +270,9 @@ class UnitResult:
             "classification": self.classification,
             "preservation": self.preservation,
             **({"sfx": self.sfx} if self.sfx is not None else {}),
-        }
+            **({"ocr_verification": self.ocr_verification}
+               if self.ocr_verification is not None else {}),
+        }  # fmt: skip
 
 
 def _single(values: tuple[str, ...], default: str) -> str:
@@ -309,7 +317,16 @@ def _initial(
         reasons.append(override.stale)
     if corrected is None:  # texto corrigido por uma pessoa dispensa os sinais do OCR
         alerts = source_alerts(unit.text, unit.regions, unit.page_width, language)
-        result = replace(result, source_alerts=tuple(alerts))
+        record = (settings.ocr_verification or {}).get(unit.id)
+        verification = _verification(unit.text, alerts, record) if record else None
+        if verification is not None:
+            alerts = verification.pop("alerts")
+            if verification.get("suggestion"):
+                reasons.append(
+                    "OCR: motores independentes confirmam outra leitura "
+                    f"({verification['suggestion']!r}); corrija o texto de origem se for o caso"
+                )
+        result = replace(result, source_alerts=tuple(alerts), ocr_verification=verification)
         reasons.extend(f"OCR: {MESSAGES[a]}" for a in alerts if a not in INFO)
     effective = corrected if corrected is not None else unit.text
     if override and override.text_class:
@@ -344,6 +361,33 @@ def _finish(work: _Work, **changes: Any) -> UnitResult:
         warnings=tuple(dict.fromkeys(work.warnings)),
         **changes,
     )
+
+
+def _verification(text: str, alerts: list[str], record: Mapping[str, Any]) -> dict[str, Any] | None:
+    """O que a verificação de OCR muda nesta unidade (``ocr/verify.py``).
+
+    Só um registro do **mesmo** texto conta. ``confirmed`` com o mesmo texto tira a
+    suspeita (entra ``ocr_verified``, que mantém a revisão). ``confirmed`` com outro
+    texto vira sugestão: nada é trocado sem uma pessoa.
+    """
+    from mcp_translate_img.ocr.verify import text_digest
+
+    if record.get("source_digest") != text_digest(text):
+        return None
+    info: dict[str, Any] = {
+        "state": record.get("state"),
+        "supported_by": list(record.get("supported_by") or []),
+        "alerts": list(alerts),
+    }
+    if record.get("state") != "confirmed" or not isinstance(record.get("text"), str):
+        return info
+    if record.get("same_as_source"):
+        lifted = [a for a in alerts if a in SUSPECT]
+        info["alerts"] = [a for a in alerts if a not in SUSPECT] + ["ocr_verified"]
+        info["lifted"] = lifted
+    else:
+        info["suggestion"] = record["text"]
+    return info
 
 
 def _effective_text(work: _Work) -> str:

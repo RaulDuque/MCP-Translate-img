@@ -47,6 +47,7 @@ MESSAGES = {
     "ocr_second_pass": "linha relida pela segunda passagem do OCR",
     "ocr_recovered_missing": "texto recuperado pela segunda passagem (a primeira não o achou)",
     "ocr_uncertain": "leitura incerta mesmo depois da segunda passagem do OCR",
+    "ocr_verified": "leitura confirmada por motores de OCR independentes (conferir)",
 }
 #: Só aviso (não põe a unidade em revisão sozinho).
 INFO = frozenset({"ocr_second_pass"})
