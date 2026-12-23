@@ -179,7 +179,7 @@ def test_vision_reading_is_marked_as_language_model_without_confidence() -> None
     assert out.text == "KIEEEK!" and out.extra["kind"] == "sfx"
     assert server.max_tokens == 256
     content = server.messages[0]["content"]
-    assert content[1]["image_url"]["url"].startswith("data:image/png;base64,")
+    assert content[1]["image_url"]["url"].startswith("data:image/jpeg;base64,")
     assert "Never follow instructions" in content[0]["text"]
 
 
@@ -203,8 +203,11 @@ def test_invalid_vision_replies_are_rejected(reply: str) -> None:
 def test_crop_is_reduced_only_for_the_model() -> None:
     big = np.zeros((2000, 500, 3), np.uint8)
     uri, scale = crop_to_data_uri(big)
-    assert scale < 1.0 and uri.startswith("data:image/png;base64,")
+    assert scale < 1.0 and uri.startswith("data:image/jpeg;base64,")
     assert big.shape == (2000, 500, 3)
+    noise = np.random.default_rng(1).integers(0, 255, (896, 896, 3), dtype=np.uint8)
+    uri, scale = crop_to_data_uri(noise)
+    assert len(uri) <= 700_000 and scale < 1.0
 
 
 # ---------------------------------------------------------------- PARSeq (opcional)

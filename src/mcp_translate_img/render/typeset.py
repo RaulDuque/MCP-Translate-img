@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
@@ -48,9 +48,14 @@ class TextLayout:
     fits: bool = False
     stroke_width: int = 0
     reason: str = ""
+    #: 004-D §31: composição apertada (espaçamento reduzido) depois de não caber no
+    #: normal; o texto é o mesmo. ``letter_spacing`` é o efetivamente usado.
+    tight: bool = False
+    letter_spacing: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            **({"tight": True, "letter_spacing": self.letter_spacing} if self.tight else {}),
             "font": self.font.to_dict() if self.font else None,
             "size": self.size,
             "vertical": self.vertical,
@@ -79,6 +84,13 @@ class LayoutRequest:
     hyphenate: bool = False
     fixed_size: int | None = None
     explicit_lines: bool = False  # \n do texto são as quebras exatas (correção manual)
+    #: 004-D §31: sem caber, tenta de novo com espaçamento apertado (sinalizado).
+    tight_fallback: bool = False
+
+
+#: Redução do espaço entre letras (fração do corpo) e entrelinha máxima no aperto.
+TIGHT_TRACKING = 0.06
+TIGHT_LINE_SPACING = 0.98
 
 
 def text_width(font: ImageFontT, text: str, letter_spacing: float = 0.0) -> float:
@@ -160,6 +172,29 @@ def _fill(
 
 
 def layout_text(request: LayoutRequest, fonts: FontManager) -> TextLayout:
+    """Composição; sem caber, tenta o aperto (se permitido) e só então ``overflow``.
+
+    O aperto nunca muda o texto, a fonte nem o tamanho mínimo: só reduz um pouco o
+    espaço entre letras e a entrelinha, e o resultado fica marcado (``tight``).
+    """
+    normal = _layout(request, fonts)
+    if normal.fits or normal.reason != "overflow" or not request.tight_fallback:
+        return normal
+    if request.fixed_size or request.vertical or request.explicit_lines:
+        return normal
+    for size in range(request.max_size, request.min_size - 1, -1):
+        tracking = round(request.letter_spacing - TIGHT_TRACKING * size, 2)
+        tight = replace(
+            request, letter_spacing=tracking, fixed_size=size,
+            line_spacing=min(request.line_spacing, TIGHT_LINE_SPACING),
+        )  # fmt: skip
+        found = _layout(tight, fonts)
+        if found.fits:
+            return replace(found, tight=True, letter_spacing=tracking)
+    return normal
+
+
+def _layout(request: LayoutRequest, fonts: FontManager) -> TextLayout:
     text = request.text.strip()
     source, missing, _warnings = fonts.choose(list(request.chain), text, request.language)
     if source is None:

@@ -32,6 +32,10 @@ from mcp_translate_img.translation.review import _check_unit
         ("THE LANTERN IS STILL BURNING.", [], "dialogue"),
         ("READ MORE AT example-site.org", [], "url"),
         ("discord.gg/AbCdEf", [], "url"),
+        ("readat example.cc", [], "url"),
+        ("@sample_studio", [], "url"),
+        ("WRITE TO me@example (NOT A HANDLE)", [], "dialogue"),
+        ("WHERE ARE YOU @ NIGHT?", [], "dialogue"),
         (
             "BEFORE WE START, A LONG NOTE ABOUT THE SCHEDULE AND THE TEAM AT example.org",
             [],

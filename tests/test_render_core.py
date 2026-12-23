@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import io
 import math
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
@@ -41,7 +42,7 @@ from mcp_translate_img.render.raster import (
     unit_text_area,
 )
 from mcp_translate_img.render.review import PageOverrides, parse_override, unit_basis
-from mcp_translate_img.render.typeset import LayoutRequest, layout_text
+from mcp_translate_img.render.typeset import LayoutRequest, layout_text, text_width
 from mcp_translate_img.render.validate import check_page
 from tests.render_synthetic import (
     FONTS,
@@ -359,6 +360,32 @@ def test_overflow_is_never_silent() -> None:
     assert outcome.state == "preserved" and "overflow" in outcome.reasons
     assert outcome.needs_review and result.state == "review"
     assert np.array_equal(result.final, raster.pixels), "nada apagado sem texto que caiba"
+
+
+def test_tight_typography_is_a_flagged_last_resort() -> None:
+    """004-D §31: sem caber, aperta o espaçamento; o texto e o corpo mínimo não mudam."""
+    text = "reembolso fiscal"
+    font = FONTS.load(FONTS.resolve("comic-neue-bold"), 14)
+    width = int(text_width(font, text))
+    area = np.ones((30, width), bool)  # 1 px a menos do que o necessário com borda
+    base = LayoutRequest(text=text, area=area, chain=["comic-neue-bold"], min_size=14,
+                         max_size=14)  # fmt: skip
+    assert not layout_text(base, FONTS).fits, "sem o aperto, não cabe"
+    tight = layout_text(replace(base, tight_fallback=True), FONTS)
+    assert tight.fits and tight.tight and tight.size == 14
+    assert tight.letter_spacing is not None and tight.letter_spacing < 0
+    assert " ".join(line.text for line in tight.lines) == text, "texto nunca é alterado"
+    assert tight.to_dict()["tight"] is True
+    # Folga normal: o aperto não é usado.
+    roomy = layout_text(replace(base, area=np.ones((30, width + 20), bool),
+                                tight_fallback=True), FONTS)  # fmt: skip
+    assert roomy.fits and not roomy.tight and "tight" not in roomy.to_dict()
+    # Muito longo continua overflow (o aperto é limitado).
+    long = replace(base, text=text * 4, tight_fallback=True)
+    assert layout_text(long, FONTS).reason == "overflow"
+    # Tamanho fixo pela revisão: o aperto não entra.
+    fixed = replace(base, fixed_size=14, tight_fallback=True)
+    assert not layout_text(fixed, FONTS).fits
 
 
 def test_words_are_never_split() -> None:

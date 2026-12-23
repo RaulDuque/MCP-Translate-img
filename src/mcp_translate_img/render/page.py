@@ -787,6 +787,7 @@ def _render_unit(
         align=profile.align, stroke_ratio=profile.stroke_ratio, language=language,
         vertical=vertical, hyphenate=profile.hyphenate,
         fixed_size=ov.font_size if ov else None, explicit_lines=bool(ov and ov.lines),
+        tight_fallback=profile.tight_fallback,
     )  # fmt: skip
     angle = ov.rotation if ov is not None and ov.rotation else text_angle(geom)
     box = mask_bbox(area)
@@ -862,7 +863,10 @@ def _render_unit(
             line.y += dy
     layer = draw_layout(
         layout, fonts, (width, height), fill=fill,
-        stroke_fill=opposite if use_stroke else None, letter_spacing=request.letter_spacing,
+        stroke_fill=opposite if use_stroke else None,
+        letter_spacing=(
+            layout.letter_spacing if layout.letter_spacing is not None else request.letter_spacing
+        ),
         rotation=angle, center=center,
     )  # fmt: skip
     alpha = np.asarray(layer.getchannel("A")) > 0
@@ -882,6 +886,8 @@ def _render_unit(
         outcome.reasons.append("no_bubble_found")
     if pending:
         outcome.reasons.append("translation_not_reviewed")
+    if layout.tight and not approved:
+        outcome.reasons.append("tight_typography")
     if cleaned.method == "ai" and not approved:
         # Preenchimento gerado por IA: aprovado pelo portão automático, mas sempre
         # conferido por uma pessoa.

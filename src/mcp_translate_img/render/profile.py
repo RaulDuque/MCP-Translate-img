@@ -49,6 +49,8 @@ class RenderProfile:
     align: str = "center"
     case: str = "keep"
     hyphenate: bool = False  # só quebra em hífens já existentes
+    #: 004-D §31: sem caber, tenta espaçamento apertado (marcado para revisão).
+    tight_fallback: bool = True
     color: str = "auto"  # auto | #rrggbb
     stroke: str = "auto"  # auto | none | always
     stroke_ratio: float = 0.09
@@ -104,9 +106,9 @@ def _parse_fields(data: Mapping[str, Any], where: str) -> dict[str, Any]:
             ):
                 raise RenderProfileError(f"{where}: {key} deve ser número")
             out[key] = float(value)
-        elif key == "hyphenate":
+        elif key in ("hyphenate", "tight_fallback"):
             if not isinstance(value, bool):
-                raise RenderProfileError(f"{where}: hyphenate deve ser booleano")
+                raise RenderProfileError(f"{where}: {key} deve ser booleano")
             out[key] = value
         else:
             allowed = {"case": CASES, "align": ALIGNS, "stroke": ("auto", "none", "always")}

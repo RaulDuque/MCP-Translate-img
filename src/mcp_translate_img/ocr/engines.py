@@ -303,17 +303,26 @@ class _ChatServer(Protocol):
              temperature: float, max_tokens: int | None = None) -> str: ...  # fmt: skip
 
 
+#: Teto do recorte codificado (o pedido inteiro ao servidor local tem 1 MiB).
+VISUAL_MAX_BYTES = 600_000
+
+
 def crop_to_data_uri(rgb: np.ndarray, max_side: int = VISUAL_MAX_SIDE) -> tuple[str, float]:
-    """PNG em base64 do recorte (reduzido só para o modelo, nunca na saída)."""
+    """JPEG em base64 do recorte (reduzido só para o modelo, nunca na saída)."""
     from PIL import Image
 
     im = Image.fromarray(rgb)
     scale = min(1.0, max_side / max(im.size))
-    if scale < 1.0:
-        im = im.resize((max(1, int(im.width * scale)), max(1, int(im.height * scale))))
-    buf = io.BytesIO()
-    im.save(buf, "PNG")
-    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii"), scale
+    while True:
+        small = im
+        if scale < 1.0:
+            small = im.resize((max(1, int(im.width * scale)), max(1, int(im.height * scale))))
+        buf = io.BytesIO()
+        small.save(buf, "JPEG", quality=90)
+        data = base64.b64encode(buf.getvalue())
+        if len(data) <= VISUAL_MAX_BYTES or max(small.size) <= 64:
+            return "data:image/jpeg;base64," + data.decode("ascii"), scale
+        scale *= 0.75
 
 
 class VisionLlmRecognizer:

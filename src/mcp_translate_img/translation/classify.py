@@ -34,7 +34,7 @@ from typing import Any
 
 from mcp_translate_img.ocr.second_pass import plausibility
 
-CLASSIFICATION_VERSION = "1"
+CLASSIFICATION_VERSION = "2"
 TEXT_CLASSES = (
     "dialogue",
     "narration",
@@ -61,7 +61,11 @@ DEFAULT_PRESERVE = ("url", "credit", "proper_name", "brand_signature", "symbols_
 PRESERVATION_KINDS = ("policy", "user_approved")
 
 _URL = re.compile(
-    r"(https?://|www\.|discord\.gg|\b[\w-]+\.(com|org|net|gg|io|me|co|xyz|app|tv|info|br)\b)",
+    r"(https?://|www\.|discord\.gg|"
+    r"\b[\w-]+\.(com|org|net|gg|io|me|co|cc|to|ws|ly|tk|xyz|app|tv|info|br|site|online|"
+    r"top|club|live|link|fun|vip|pro|biz)\b|"
+    # perfil de rede social: @usuario (3+ caracteres, não é e-mail nem "@" solto)
+    r"(?<![\w@])@[a-z0-9_][a-z0-9_.]{2,29}\b)",
     re.IGNORECASE,
 )
 _CREDIT_WORDS = re.compile(

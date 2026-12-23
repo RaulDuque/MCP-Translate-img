@@ -578,7 +578,7 @@ class LlamaServer:
         if proc is not None:
             _terminate(proc)
 
-    def chat(self, messages: list[dict[str, str]], schema: dict[str, Any], temperature: float,
+    def chat(self, messages: list[dict[str, Any]], schema: dict[str, Any], temperature: float,
              max_tokens: int | None = None) -> str:  # fmt: skip
         body: dict[str, Any] = {
             "messages": messages,
