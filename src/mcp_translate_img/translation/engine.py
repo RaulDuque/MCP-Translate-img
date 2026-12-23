@@ -400,13 +400,15 @@ def translate_units(
     memory: MemoryLookup | None = None,
     previous: Mapping[str, PreviousMachine] | None = None,
     context: PageContext | None = None,
-    reviser: TranslationProvider | None = None,
+    reviser: TranslationProvider | Sequence[TranslationProvider] | None = None,
 ) -> list[UnitResult]:
     """Traduz unidades na ordem recebida. Nunca lança por falha de uma unidade isolada.
 
     ``context``: contexto limitado (página anterior, glossário, aprovadas) para
     provedores contextuais. ``reviser``: motor contextual que dá uma segunda
-    opinião só às unidades com problemas detectados (estratégia híbrida).
+    opinião só às unidades com problemas detectados (estratégia híbrida). Uma
+    sequência é a **cascata** (004-D §12): cada motor só recebe as unidades que
+    ainda têm problema depois do anterior.
     """
     overrides = overrides or {}
     previous = previous or {}
@@ -525,9 +527,19 @@ def translate_units(
     for (source, target), batch in pending.items():
         _translate_batch(batch, provider, settings, source, target, results, context)
 
-    if reviser is not None:
-        _second_opinion(ordered, results, reviser, settings, overrides, context)
+    chain = [] if reviser is None else ([reviser] if not isinstance(reviser, Sequence)
+                                         else list(reviser))  # fmt: skip
+    for stage, engine in enumerate(chain, start=1):
+        _second_opinion(ordered, results, engine, settings, overrides, context,
+                        stage=stage if len(chain) > 1 else None)  # fmt: skip
     return [results[u.id] for u in ordered]
+
+
+def engine_label(provider: TranslationProvider) -> str:
+    """Nome do motor nos registros de decisão (com o modelo, quando houver)."""
+    name = str(getattr(provider, "name", "contextual"))
+    key = getattr(provider, "key", None)
+    return f"{name}:{key}" if isinstance(key, str) and key else name
 
 
 def _run_provider(
@@ -676,6 +688,8 @@ def _second_opinion(
     settings: TranslationSettings,
     overrides: Mapping[str, UnitOverride],
     context: PageContext | None,
+    *,
+    stage: int | None = None,
 ) -> None:
     """Estratégia híbrida (004-B §9, 004-C §15): o motor contextual revisa só as
     unidades sinalizadas. A decisão segue ``decide_second_opinion``; a tradução
@@ -702,7 +716,8 @@ def _second_opinion(
     by_lang: dict[str, list[SourceUnit]] = {}
     for unit in flagged:
         by_lang.setdefault(results[unit.id].source_language, []).append(unit)
-    engine_name = str(getattr(reviser, "name", "contextual"))
+    engine_name = engine_label(reviser)
+    staged = {"stage": stage} if stage is not None else {}
     for source, units in by_lang.items():
         works = []
         for unit in units:
@@ -720,16 +735,22 @@ def _second_opinion(
             current = results[uid]
             if isinstance(out, Exception):
                 note = f"segunda opinião indisponível: {out}"
-                record = {"engine": engine_name, "routed": routed[uid], "adopted": False,
-                          "reason": "contextual_unavailable"}  # fmt: skip
+                record = {"engine": engine_name, **staged, "routed": routed[uid],
+                          "adopted": False, "reason": "contextual_unavailable"}  # fmt: skip
                 results[uid] = replace(current, warnings=(*current.warnings, note),
                                        alternatives=(*current.alternatives, record))  # fmt: skip
                 continue
             alt = _post_process(work, out, reviser, settings)
             decision = decide_second_opinion(current, alt, routed[uid])
             if decision["adopted"]:
+                # Quem produziu o texto atual: o último motor que substituiu outro.
+                previous_engine = next(
+                    (a["replaced_by"] for a in reversed(current.alternatives)
+                     if a.get("replaced_by")), None,
+                )  # fmt: skip
                 record = {
-                    "engine": "motor rápido",
+                    "engine": previous_engine or "motor rápido",
+                    **staged,
                     "text": current.styled_translation,
                     "checks": [c.get("code") for c in current.checks],
                     **decision,
@@ -739,11 +760,16 @@ def _second_opinion(
                     f"tradução do motor contextual ({engine_name}) adotada: resolve "
                     + ", ".join(decision["resolved"])
                 )
-                adopted = replace(alt, alternatives=(record,), warnings=(*alt.warnings, note))
+                adopted = replace(
+                    alt,
+                    alternatives=(*current.alternatives, {**record, "replaced_by": engine_name}),
+                    warnings=(*alt.warnings, note),
+                )
                 results[uid] = adopted.with_review("tradução contextual adotada: revisar")
             else:
                 record = {
                     "engine": engine_name,
+                    **staged,
                     "text": alt.styled_translation,
                     "checks": [c.get("code") for c in alt.checks],
                     **decision,

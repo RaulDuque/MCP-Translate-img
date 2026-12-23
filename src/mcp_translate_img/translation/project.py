@@ -168,7 +168,7 @@ def chapter_for(path: str, depth: int | None) -> str:
 
 
 #: Modos do motor contextual local (004-B §9 a §11).
-CONTEXTUAL_MODES = ("off", "full", "hybrid")
+CONTEXTUAL_MODES = ("off", "full", "hybrid", "cascade")
 
 #: Perfis de motor (004-C §16): sugestões de configuração, não modos de trabalho.
 #: Os modos automático/assistido/profissional continuam independentes do motor.
@@ -232,6 +232,9 @@ class ProjectOptions:
     #: (motor rápido em tudo; o contextual dá segunda opinião às unidades sinalizadas).
     contextual: str = "off"
     llm: LlmSettings | None = None
+    #: 004-D §12: segundo modelo da cascata (``contextual="cascade"``). O primeiro é
+    #: ``llm``; o segundo só vê as unidades que continuam com problema.
+    cascade_llm: LlmSettings | None = None
     #: Segunda passagem seletiva de OCR (004-C §7). Ligada por padrão.
     ocr_second_pass: bool = True
     #: União virtual de imagens consecutivas (004-C §10). Ligada por padrão.
@@ -249,6 +252,9 @@ class ProjectOptions:
         if self.contextual not in CONTEXTUAL_MODES:
             raise ConfigError(f"modo contextual inválido: {self.contextual!r}")
         missing = contextual_missing(self.llm) if self.contextual != "off" else None
+        if missing is None and self.contextual == "cascade":
+            second = contextual_missing(self.cascade_llm)
+            missing = None if second is None else f"segundo modelo da cascata: {second}"
         if missing is not None:
             if not self.contextual_fallback:
                 raise ConfigError(
@@ -285,6 +291,11 @@ class ProjectOptions:
             "contextual": self.contextual,
             "contextual_model": (
                 self.llm.model_path.name if self.llm and self.contextual != "off" else None
+            ),
+            **(
+                {"cascade_model": self.cascade_llm.model_path.name}
+                if self.cascade_llm is not None and self.contextual == "cascade"
+                else {}
             ),
             # 004-C §16: motor pedido x efetivo (só quando houve fallback).
             **(
@@ -511,8 +522,11 @@ class _Context:
     memory: TranslationMemory | None
     make_provider: Callable[[], TranslationProvider]
     make_ocr: Callable[[], tuple[Any, Any]]
-    #: Motor contextual de segunda opinião (modo ``hybrid``), criado sob demanda.
-    reviser: TranslationProvider | None = None
+    #: Motor contextual de segunda opinião (modo ``hybrid``), criado sob demanda; na
+    #: cascata (004-D), a lista de motores do estágio atual.
+    reviser: Any = None
+    #: 004-D: estágio da cascata em execução (1: só o 1º modelo; 2: os dois).
+    cascade_stage: int | None = None
     #: Últimas falas traduzidas de cada capítulo (contexto; nunca cruza capítulos).
     recent: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
     #: 004-C §22: tempos por etapa e unidades enviadas ao modelo local (relatório).
@@ -600,7 +614,7 @@ def machine_identity(ctx: _Context, languages: set[str]) -> str:
             "source": ctx.options.source_language,
             # O glossário protege termos na ENTRADA do tradutor: muda a saída da máquina.
             "glossary": ctx.glossary.sha256,
-            **_contextual_identity(ctx),
+            **_contextual_identity(ctx, machine=True),
         }
     )
 
@@ -614,6 +628,13 @@ def _previous_machine(
     out: dict[str, PreviousMachine] = {}
     for unit in previous.get("units") or []:
         if not isinstance(unit, dict) or unit.get("preserved_from_previous"):
+            continue
+        if any(
+            isinstance(a, dict) and (a.get("replaced_by") or a.get("engine") == "motor rápido")
+            for a in unit.get("alternatives") or []
+        ):
+            # 004-D: o texto atual veio de um modelo de revisão (adotado), não do motor
+            # rápido; reaproveitá-lo como saída rápida falsearia a cascata e a decisão.
             continue
         raw = unit.get("raw_translation")
         if not isinstance(raw, str) or not raw.strip():
@@ -683,10 +704,23 @@ def _sfx_digest(ctx: _Context) -> str | None:
                     for e in glossary.entries])  # fmt: skip
 
 
-def _contextual_identity(ctx: _Context) -> dict[str, Any]:
-    """Só entra na identidade com o motor contextual ligado (projetos antigos intactos)."""
+def _contextual_identity(ctx: _Context, *, machine: bool = False) -> dict[str, Any]:
+    """Só entra na identidade com o motor contextual ligado (projetos antigos intactos).
+
+    ``machine``: identidade da saída do motor rápido. Na cascata ela não depende dos
+    modelos de revisão, e o estágio 2 reaproveita a saída rápida do estágio 1.
+    """
     if ctx.options.contextual == "off":
         return {}
+    if ctx.options.contextual == "cascade":
+        if machine:
+            return {"contextual": "cascade"}
+        chain = ctx.reviser if isinstance(ctx.reviser, list) else [ctx.reviser]
+        return {
+            "contextual": "cascade",
+            "cascade_stage": ctx.cascade_stage,
+            "reviser": [r.describe() for r in chain if r is not None],
+        }
     return {
         "contextual": ctx.options.contextual,
         "reviser": ctx.reviser.describe() if ctx.reviser is not None else None,
@@ -721,15 +755,26 @@ def _page_context(
     )
 
 
-def _remember(ctx: _Context, chapter: str, units: Sequence[Mapping[str, Any]]) -> None:
-    if ctx.options.contextual == "off":
-        return
-    lines = ctx.recent.setdefault(chapter, [])
+def _context_lines(units: Sequence[Mapping[str, Any]]) -> list[tuple[str, str]]:
+    """Falas (origem, tradução) que uma página deixa como contexto para as seguintes."""
+    lines = []
     for unit in sorted(units, key=lambda u: int(u.get("reading_order") or 0)):
         text = unit.get("final_translation") or unit.get("styled_translation")
         if text and unit.get("source_text") and not unit.get("source_suspect"):
             lines.append((str(unit["source_text"]), str(text)))
-    del lines[:-CONTEXT_BEFORE]
+    return lines
+
+
+def _remember(
+    ctx: _Context, chapter: str, units: Sequence[Mapping[str, Any]],
+    lines: Sequence[Sequence[str]] | None = None,
+) -> None:  # fmt: skip
+    if ctx.options.contextual == "off":
+        return
+    recent = ctx.recent.setdefault(chapter, [])
+    recent.extend((str(a), str(b)) for a, b in (lines if lines is not None
+                                                else _context_lines(units)))  # fmt: skip
+    del recent[:-CONTEXT_BEFORE]
 
 
 # --------------------------------------------------------------- processamento
@@ -1100,7 +1145,10 @@ def run_project(
             None, None, None, memory, make_provider, make_ocr, reviser,
         )  # fmt: skip
         try:
-            _process(ctx, Path(source), out_dir, manifest, report, say)
+            if options.contextual == "cascade" and reviser is None:
+                _run_cascade(ctx, Path(source), out_dir, manifest, report, say)
+            else:
+                _process(ctx, Path(source), out_dir, manifest, report, say)
         except KeyboardInterrupt:
             report.interrupted = True
             raise
@@ -1109,13 +1157,70 @@ def run_project(
             _finalize_manifest(ctx, out_dir, manifest, info, report)
             if memory is not None:
                 memory.close()
-            for engine_in_use in (ctx.provider, ctx.reviser):
-                closer = getattr(engine_in_use, "close", None)
-                if callable(closer):
-                    closer()  # encerra só o servidor local iniciado por este processo
+            _close_engines(ctx)
         _write_exports(ctx, out_dir, manifest)
         _write_text(out_dir, LOCAL_FILE, json.dumps({"input_hint": str(Path(source).resolve())}))
     return report
+
+
+def _close_engines(ctx: _Context) -> None:
+    """Encerra só os servidores locais iniciados por este processo."""
+    chain = ctx.reviser if isinstance(ctx.reviser, list) else [ctx.reviser]
+    for engine_in_use in (ctx.provider, *chain):
+        closer = getattr(engine_in_use, "close", None)
+        if callable(closer):
+            closer()
+
+
+def _run_cascade(
+    ctx: _Context,
+    source: Path,
+    out_dir: Path,
+    manifest: dict[str, Any],
+    report: ProjectReport,
+    say: Callable[[str], None],
+) -> None:
+    """Cascata em etapas (004-D §12-§16): nunca dois modelos na GPU ao mesmo tempo.
+
+    1. o 1º modelo revisa as unidades sinalizadas de **todas** as páginas; cada
+       resposta fica no cache local (``llm-cache.sqlite``, na pasta de saída);
+    2. o 1º modelo é encerrado; as páginas são refeitas com o 1º modelo **só do
+       cache** e o 2º modelo vivo, que recebe apenas o que continua com problema.
+
+    O manifesto guarda o estágio: a retomada continua de onde parou.
+    """
+    from mcp_translate_img.translation.llm_cache import CACHE_FILE
+
+    assert ctx.options.llm is not None and ctx.options.cascade_llm is not None
+    cache = out_dir / CACHE_FILE
+    first = replace(ctx.options.llm, cache_path=cache, cache_only=False)
+    second = replace(ctx.options.cascade_llm, cache_path=cache, cache_only=False)
+    state = manifest.setdefault("cascade", {})
+    state["models"] = [first.model_path.name, second.model_path.name]
+    if state.get("stage") != 2:
+        state.update(stage=1, stage1_started_at=_now())
+        _save_manifest(out_dir, manifest)
+        ctx.reviser, ctx.cascade_stage = [LlmContextProvider(first)], 1
+        say("cascata — estágio 1: " + first.model_path.name)
+        _process(ctx, source, out_dir, manifest, report, say)
+        _close_engines(ctx)
+        ctx.provider = None
+        state.update(stage=2, stage1_finished_at=_now(),
+                     stage1_summary={"processed": len(report.processed),
+                                     "reused": len(report.reused),
+                                     "failed": len(report.failed)})  # fmt: skip
+        _save_manifest(out_dir, manifest)
+        report.processed.clear()
+        report.reused.clear()
+    ctx.recent.clear()
+    replay = replace(first, cache_only=True)
+    ctx.reviser = [LlmContextProvider(replay), LlmContextProvider(second)]
+    ctx.cascade_stage = 2
+    say("cascata — estágio 2: " + second.model_path.name)
+    _process(ctx, source, out_dir, manifest, report, say)
+    misses = getattr(ctx.reviser[0], "problems", [])
+    state.update(stage2_finished_at=_now(),
+                 stage1_cache_misses=sum(1 for m in misses if "ausente no cache" in m))  # fmt: skip
 
 
 def _process(
@@ -1343,7 +1448,7 @@ def _translate_entry(
         and entry.get("translation_analysis_sha256") == entry["analysis_sha256"]
         and entry.get("state") in ("translated", "needs_review")
     ):
-        _remember(ctx, chapter, previous.get("units") or [])
+        _remember(ctx, chapter, previous.get("units") or [], previous.get("cascade_context"))
         return "reused"
     entry["state"] = "translating"
     t0 = time.perf_counter()
@@ -1353,7 +1458,7 @@ def _translate_entry(
     ctx.add_stage("translation", time.perf_counter() - t0)
     if ctx.options.contextual == "full":
         ctx.llm_units += sum(1 for u in translation["units"] if u.get("origin") == "machine")
-    elif ctx.options.contextual == "hybrid":
+    elif ctx.options.contextual in ("hybrid", "cascade"):
         ctx.llm_units += sum(
             1
             for u in translation["units"]
@@ -1361,8 +1466,19 @@ def _translate_entry(
         )
     if extra:
         translation.update(extra)
+    lines = None
+    if ctx.options.contextual == "cascade":
+        # 004-D: o contexto deixado para as páginas seguintes é sempre o do estágio 1.
+        # O estágio 2 refaz o pedido ao 1º modelo idêntico ao original e lê a resposta
+        # no cache (sem carregar o modelo), mesmo depois de uma retomada.
+        lines = (
+            previous.get("cascade_context")
+            if ctx.cascade_stage == 2 and previous and "cascade_context" in previous
+            else _context_lines(translation["units"])
+        )
+        translation["cascade_context"] = lines
     digest = _write_json(out_dir, f"{rel}.translation.json", translation)
-    _remember(ctx, chapter, translation["units"])
+    _remember(ctx, chapter, translation["units"], lines)
     summary = translation["summary"]
     entry.update(
         translation_key=t_key,

@@ -307,8 +307,10 @@ def _project_selection(parser: argparse.ArgumentParser) -> None:
     )
     llm.add_argument(
         "--contextual",
-        choices=["off", "full", "hybrid"],
-        help="full: o modelo traduz tudo; hybrid: revisa só as sinalizadas",
+        choices=["off", "full", "hybrid", "cascade"],
+        help="full: o modelo traduz tudo; hybrid: revisa só as sinalizadas; cascade: "
+        "--llm-model revisa as sinalizadas e --cascade-model só o que continuar com "
+        "problema, em etapas (nunca os dois modelos na GPU)",
     )
     llm.add_argument(
         "--engine-profile",
@@ -325,6 +327,10 @@ def _project_selection(parser: argparse.ArgumentParser) -> None:
     )
     llm.add_argument("--llm-server", type=Path, metavar="EXE", help="llama-server do llama.cpp")
     llm.add_argument("--llm-model", type=Path, metavar="GGUF", help="modelo local (.gguf)")
+    llm.add_argument("--cascade-model", type=Path, metavar="GGUF",
+                     help="segundo modelo local da cascata (.gguf)")  # fmt: skip
+    llm.add_argument("--cascade-gpu-layers", type=int, default=None, metavar="N",
+                     help="camadas na GPU do segundo modelo (padrão: as do primeiro)")  # fmt: skip
     llm.add_argument("--llm-gpu-layers", type=int, default=0, metavar="N",
                      help="camadas na GPU (0 = só CPU, padrão)")  # fmt: skip
     llm.add_argument("--llm-threads", type=int, default=0, metavar="N")
@@ -365,6 +371,19 @@ def _llm_settings(args: argparse.Namespace) -> Any:
         accept_unverified_model=args.accept_unverified_model,
         accept_unverified_server=args.accept_unverified_server,
     )
+
+
+def _cascade_settings(args: argparse.Namespace) -> Any:
+    if args.cascade_model is None:
+        return None
+    first = _llm_settings(args)
+    if first is None:
+        raise InputValidationError("--cascade-model exige --llm-server e --llm-model")
+    from dataclasses import replace
+
+    layers = args.cascade_gpu_layers
+    return replace(first, model_path=args.cascade_model,
+                   gpu_layers=first.gpu_layers if layers is None else layers)  # fmt: skip
 
 
 def _progress(quiet: bool) -> Any:
@@ -480,6 +499,7 @@ def run_project_cmd(args: argparse.Namespace, config: AppConfig) -> int:
         "accept_unverified_license": True if args.accept_unverified_license else None,
         "contextual": _contextual_mode(args),
         "llm": _llm_settings(args),
+        "cascade_llm": _cascade_settings(args),
         "contextual_fallback": True if args.contextual_fallback == "fast" else None,
     }
     if args.action == "resume":

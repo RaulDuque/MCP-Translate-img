@@ -65,6 +65,7 @@ from typing import Any
 
 from mcp_translate_img.errors import ConfigError, TranslationUnavailableError
 from mcp_translate_img.models import normalize_language_tag
+from mcp_translate_img.translation.llm_cache import LlmCache, LlmCacheMissError, request_key
 
 logger = logging.getLogger(__name__)
 
@@ -242,6 +243,10 @@ class LlmSettings:
     #: 004-D: projetor multimodal (mmproj) para ler recortes de imagem. Só do catálogo
     #: ``MMPROJ_MODELS`` (SHA-256 conferido) ou com consentimento explícito.
     mmproj_path: Path | None = None
+    #: 004-D §16: cache local das respostas (pasta de saída). ``cache_only``: nunca
+    #: inicia o servidor; falta no cache vira falha da unidade (etapa 2 da cascata).
+    cache_path: Path | None = None
+    cache_only: bool = False
 
 
 def validate_extra_args(args: Sequence[str]) -> tuple[str, ...]:
@@ -639,6 +644,11 @@ class LlmContextProvider:
         self.model = self._verify_model(settings)
         self.server = LlamaServer(settings)
         self.problems: list[str] = []
+        self.cache: LlmCache | None = None
+        if settings.cache_path is not None:
+            self.cache = LlmCache(settings.cache_path)
+        elif settings.cache_only:
+            raise ConfigError("cache_only exige cache_path")
 
     @staticmethod
     def _verify_model(settings: LlmSettings) -> LlmModel | None:
@@ -665,6 +675,34 @@ class LlmContextProvider:
 
     def close(self) -> None:
         self.server.stop()
+        if self.cache is not None:
+            self.cache.close()
+            self.cache = None
+
+    @property
+    def key(self) -> str:
+        """Identificador curto do modelo (para registros de decisão)."""
+        return self.model.key if self.model else self.settings.model_path.name
+
+    def _chat(self, messages: list[dict[str, Any]], schema: dict[str, Any], limit: int) -> str:
+        """Pedido ao modelo, passando pelo cache quando houver (servidor só se faltar)."""
+        cache_key = None
+        if self.cache is not None:
+            cache_key = request_key(
+                self.key, self.model.sha256 if self.model else None,
+                {"protocol": LLM_PROTOCOL_VERSION, "messages": messages, "schema": schema,
+                 "temperature": self.settings.temperature, "max_tokens": limit},
+            )  # fmt: skip
+            cached = self.cache.get(cache_key)
+            if cached is not None:
+                return cached
+        if self.settings.cache_only:
+            raise LlmCacheMissError(f"resposta de {self.key} ausente no cache")
+        self.server.start()
+        raw = self.server.chat(messages, schema, self.settings.temperature, max_tokens=limit)
+        if self.cache is not None and cache_key is not None:
+            self.cache.put(cache_key, self.key, raw)
+        return raw
 
     def translate_texts(self, texts: Sequence[str], source: str, target: str) -> list[str]:
         items = [ContextItem(f"u{i + 1}", t) for i, t in enumerate(texts)]
@@ -678,7 +716,6 @@ class LlmContextProvider:
         self, items: Sequence[ContextItem], context: PageContext, source: str, target: str
     ) -> dict[str, str]:
         """Traduções válidas por id. Itens sem resposta válida ficam de fora."""
-        self.server.start()
         out: dict[str, str] = {}
         step = max(1, self.settings.max_units_per_request)
         for start in range(0, len(items), step):
@@ -695,8 +732,10 @@ class LlmContextProvider:
                                   context, source, target)  # fmt: skip
         try:
             limit = max_new_tokens([v.text for v in local.values()], self.settings.context_tokens)
-            raw = self.server.chat(messages, response_schema(ids), self.settings.temperature,
-                                   max_tokens=limit)  # fmt: skip
+            raw = self._chat(messages, response_schema(ids), limit)
+        except LlmCacheMissError as exc:
+            self.problems.append(str(exc))
+            return {}
         except (urllib.error.URLError, OSError, KeyError, ValueError) as exc:
             self.problems.append(f"falha na chamada ao modelo: {exc}")
             return {}
