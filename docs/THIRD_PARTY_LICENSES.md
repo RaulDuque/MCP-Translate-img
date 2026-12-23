@@ -45,6 +45,88 @@ Dependências transitivas instaladas pelo extra:
 
 Dependências transitivas: numpy (já listado) e PyYAML (já obrigatório).
 
+## Extras `[render]` e `[inpaint]` (Fase 4)
+
+| Pacote | Versão verificada (21/12/2026) | Licença | Uso |
+|---|---|---|---|
+| opencv-python-headless | 5.1.0.95 | Apache-2.0 (o wheel inclui bibliotecas de terceiros com licenças próprias; ver os arquivos de licença do pacote) | balões, máscaras, limpeza (Telea/NS) |
+| numpy | 2.5.5 | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 | rasters e máscaras |
+| fonttools | 4.69.1 | MIT | cobertura de glifos (`cmap`) |
+| onnxruntime (só `[inpaint]`) | 1.32.0 | MIT | MI-GAN em CPU |
+
+## Fontes embutidas no pacote (Fase 4)
+
+As fontes ficam em `assets/fonts/` (no wheel, `mcp_translate_img/_data/fonts/`), cada uma com o texto da licença ao lado (`OFL.txt`). A origem é `https://github.com/google/fonts`, commit `ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9`. A licença **SIL Open Font License 1.1** permite uso, embutir e redistribuir junto com software. Não permite vender a fonte sozinha, e versões modificadas não podem usar o "Reserved Font Name". As fontes não são modificadas.
+
+| Fonte | Arquivo | SHA-256 | Copyright |
+|---|---|---|---|
+| Comic Neue Regular | `comic-neue/ComicNeue-Regular.ttf` | `a0ee5a37c8b27c4db0700137d928598b1e23b0089e1546a8961909176b779360` | 2014 The Comic Neue Project Authors |
+| Comic Neue Bold | `comic-neue/ComicNeue-Bold.ttf` | `3e7e5fccfd7e0788f317b43312151c1bd5cf058c9697a8d83eac3939050bd61e` | 2014 The Comic Neue Project Authors |
+| Bangers | `bangers/Bangers-Regular.ttf` | `4160a7311de9342674cce9160cde9fcbb30f48190397d86ff1b70b455af65824` | 2010 The Bangers Project Authors |
+| Noto Sans (variável) | `noto-sans/NotoSans[wdth,wght].ttf` | `bfb7bb691513f12e734dc346c03a03f784912432d7e3fa8e56efcf906fe86b3d` | 2022 The Noto Project Authors |
+
+Fontes CJK (Noto Sans JP/KR/SC, Meiryo, Malgun e outras) são usadas **do sistema**, quando existem, e nunca são copiadas nem distribuídas. As Noto CJK trazem o *Reserved Font Name* "Source", da Adobe.
+
+## Modelo de inpainting por IA (Fase 4, opcional)
+
+| Modelo | Arquivo | Tamanho / SHA-256 | Origem | Licença |
+|---|---|---|---|---|
+| MI-GAN (Sargsyan et al., "MI-GAN: A Simple Baseline for Image Inpainting on Mobile Devices", ICCV 2023, Picsart AI Research) | `migan_pipeline_v2.onnx` | 28.079.181 B, `6f1f3530a1a2324b19752018ce756088b07973cda8d7d890034ace5c8a48c40b` | `https://huggingface.co/andraniksargsyan/migan`, revisão `406830d0fa60666da0071c342ad2fbc8f30c5c64` | código **MIT**; pesos **MIT** (arquivo `LICENSE-WEIGHTS` do repositório oficial `Picsart-AI-Research/MI-GAN`, commit `2b793c5e`) |
+
+O modelo foi treinado no Places2 (cenas naturais). Só é obtido com `translate-img inpaint-models prepare migan`, com SHA-256 conferido. Não fica no repositório.
+
+Modelos avaliados e **recusados**:
+- LaMa: os pesos originais não declaram licença; as conversões ONNX com cartão Apache-2.0 derivam deles.
+- Modelos de limpeza específicos de mangá: checkpoints *pickle*, dados de treino de origem desconhecida ou código GPL.
+
+Nenhum desses é usado. Decisão do proprietário: modelos sem licença declarada ficam só em caráter experimental, com autorização individual, e nenhum foi autorizado.
+
+## Motor contextual local (004-B, experimental e opcional)
+
+Nada aqui é dependência do pacote nem vai para o repositório. O usuário instala o
+servidor e o modelo por conta própria e informa os caminhos (`--llm-server`,
+`--llm-model`). Não há download automático. O catálogo de modelos avaliados
+(`translation/llm.py`, `LLM_MODELS`) fixa tamanho e SHA-256. Um modelo fora do
+catálogo só roda com `--accept-unverified-model`, que registra uma decisão do
+proprietário e **não** é prova de autorização jurídica.
+
+| Componente | Arquivo | Tamanho / SHA-256 | Origem (verificada em 21/12/2026) | Licença |
+|---|---|---|---|---|
+| llama.cpp `llama-server` b13581 | `llama-b13581-bin-win-cuda-13.5-x64.zip` / `…-win-cpu-x64.zip` | `aa26af619f0e…6324` / `9760b160c061…03a4` (digests da página de release no GitHub, conferidos localmente) | https://github.com/ggml-org/llama.cpp/releases/tag/b13581 | MIT |
+| CUDA runtime redistribuível (só para GPU) | `cudart-llama-bin-win-cuda-13.5-x64.zip` | `c2bf4cc202bf…9cba` | mesma release | NVIDIA CUDA EULA (componentes redistribuíveis) |
+| Qwen3.5-4B (Q4_K_M) | `Qwen3.5-4B-Q4_K_M.gguf` | 3.032.091.584 B, `217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14` | `ggml-org/Qwen3.5-4B-GGUF` @ `8d43d974efc4`; base `Qwen/Qwen3.5-4B` @ `851bf6e806ef` | **Apache-2.0** (cartão do GGUF e arquivo `LICENSE` do repositório base) |
+| Gemma 4 12B it, QAT Q4_0 | `gemma-4-12b-it-qat-q4_0.gguf` | 6.975.879.296 B, `93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b` | `google/gemma-4-12B-it-qat-q4_0-gguf` @ `29d097773436` (repositório oficial do Google, não restrito) | **Apache-2.0** (cartão: `license: apache-2.0`, `license_link` https://ai.google.dev/gemma/docs/gemma_4_license) |
+| Gemma 4 26B-A4B it (MoE), Q4_0 | `gemma-4-26B-A4B-it-Q4_0.gguf` | 14.618.145.824 B, `d208665ab1cd3a69f7a9a4bc59430e8448c8093d9b06334f566ac59d6d504a03` | `ggml-org/gemma-4-26B-A4B-it-GGUF` @ `1ca99aae748b`; base `google/gemma-4-26B-A4B-it` @ `4d7ae4984b7d` | **Apache-2.0** (cartão do GGUF e do modelo base) |
+
+O executável `llama-server.exe` extraído dos dois pacotes é o mesmo arquivo
+(SHA-256 `a6be94f5286fddb4f9de13ab16b3d48b912c576f61178fc809a7a8ceda71051e`). Ele
+está fixado em `LLAMA_SERVER_BINARIES`. Outro binário só roda com
+`--accept-unverified-server` (004-C §17). As DLLs `ggml-*` ao lado dele não são
+conferidas uma a uma (limitação L59).
+
+### Reconfirmação nos termos oficiais (004-C §18, 21/12/2026)
+
+Os termos foram lidos nas páginas oficiais, não só no cartão do repositório.
+
+| Item | Qwen3.5-4B | Gemma 4 12B it (QAT) | Gemma 4 26B-A4B it |
+|---|---|---|---|
+| Modelo e pesos originais | `Qwen/Qwen3.5-4B` (Alibaba Cloud) | Google DeepMind (família Gemma 4) | `google/gemma-4-26B-A4B-it` |
+| Versão quantizada e distribuidor | GGUF Q4_K_M de `ggml-org` (conversão da comunidade llama.cpp) | GGUF Q4_0 com QAT publicado pelo **próprio Google** | GGUF Q4_0 de `ggml-org` |
+| Licença | Apache 2.0. O arquivo `LICENSE` do modelo base é o texto padrão ("Copyright 2026 Alibaba Cloud") | Apache 2.0. A página oficial da licença do Gemma 4 (`ai.google.dev/gemma/docs/gemma_4_license`) redireciona para o texto Apache 2.0 em gemma.ai. Os *Gemma Terms of Use* (01/04/2026) remetem o Gemma 4 a essa licença | igual ao Gemma 4 12B |
+| Termos adicionais | nenhum no cartão do modelo | a *Prohibited Use Policy* do Gemma entra pelos *Gemma Terms of Use*, cujo apêndice **não** lista o Gemma 4. Não encontramos cláusula que a aplique ao Gemma 4. Mesmo assim, respeitá-la é a conduta recomendada | igual |
+| Redistribuição | permitida; entregar cópia da licença, manter avisos de copyright e marcar arquivos modificados (Apache §4) | igual (Apache §4) | igual |
+| Uso comercial | sem restrição na licença | sem restrição na licença | sem restrição na licença |
+| Atribuição | avisos de copyright e `NOTICE`, se houver; citação pedida no cartão é opcional | avisos de copyright; `NOTICE`, se houver | igual |
+| Revisão e SHA-256 | veja a tabela acima | veja a tabela acima | veja a tabela acima |
+
+Este projeto **não redistribui** nenhum desses pesos: o usuário os obtém, e o
+catálogo só confere o arquivo. Esta leitura é técnica e **não** é parecer jurídico.
+
+Modelos vistos e **não usados**: Qwen2.5-3B (licença "other", Qwen Research), a família
+Gemma 3 (licença própria "gemma", com termos de uso adicionais), Ministral-3-8B e
+Qwen3-8B (não avaliados por falta de tempo, não por licença) e Qwen3.6-35B-A3B (19 GB,
+acima do orçamento de memória). A avaliação está em `docs/CONTEXTUAL_TRANSLATION.md`.
+
 ## Extra `[dev]`: só para desenvolvimento
 
 pytest (MIT), ruff (MIT), mypy (MIT), build 1.6.1 (MIT), psutil 7.2.2 (BSD-3-Clause, usado para medir memória no benchmark) e types-PyYAML (Apache-2.0).
@@ -84,21 +166,22 @@ Observações:
 
 **Atribuição exigida pela CC-BY-4.0** (todos os modelos OPUS-MT acima): *OPUS-MT — Jörg Tiedemann and Santhosh Thottingal, "OPUS-MT — Building open translation services for the World", EAMT 2020; Language Technology Research Group, University of Helsinki.* Para `opus_ko_en` (Tatoeba-Challenge), cite também *Jörg Tiedemann, "The Tatoeba Translation Challenge — Realistic Data Sets for Low Resource and Multilingual MT", WMT 2020*. Nos pacotes Argos, acrescente *empacotado por Argos Translate (argosopentech)*. Quem redistribuir traduções ou modelos deve manter essa atribuição. Este repositório não redistribui modelos. O `mt-models list --json` traz licença, fontes e notas de cada pacote.
 
-### Alternativas para espanhol (identificadas, ainda não integradas)
+### Modelos de espanhol (Fase 4, integrados)
 
-Não há en→es com licença declarada no catálogo atual. Candidatos com licença verificável, para decisão do proprietário (exigem generalizar `scripts/convert_opus_mt.py`, hoje só `src→en`):
+Licença **verificada nas duas fontes**: o cartão do Hugging Face e o `LICENSE` dentro do zip original dos pesos (Tatoeba-MT-models) dizem **CC-BY 4.0**. Os modelos exigem conversão local (`scripts/convert_opus_mt.py <modelo> SAIDA/`, ambiente separado com torch), que confere a revisão fixada e o SHA-256 dos pesos.
 
-| Modelo (Hugging Face) | Licença no cartão | Origem | Revisão `main` (21/12/2026) | `pytorch_model.bin` | Observação |
-|---|---|---|---|---|---|
-| `Helsinki-NLP/opus-mt-tc-big-en-es` | **cc-by-4.0** | Tatoeba eng-spa opusTCv20210807+bt (2022-03-13) | `8f4d4924189681076e9c642b2fd85278d793fd4d` | 465 606 597 B, SHA-256 `7e9663220a2835f22013d5fdc65cbc10e7449f91331839f630fa81b38fe3af1e` | licença consistente entre cartão e origem; **melhor candidato en→es** |
-| `Helsinki-NLP/opus-mt-en-es` | apache-2.0 | Tatoeba eng-spa opus-2020-08-18 | `5bc4493d463cf000c1f0b50f8d56886a392ed4ab` | 312 087 523 B, `befce0f620e8e63f83bbb7f0818eb51d541cba28057a7cc14b00466d85c4994c` | o zip original (licença dos pesos) não está mais disponível (HTTP 404): **licença dos pesos não confirmada**; assumir CC-BY 4.0 |
-| `Helsinki-NLP/opus-mt-es-en` | apache-2.0 | Tatoeba spa-eng opus-2020-08-18 | `c96e2c5399ebfae4fc43d9669556b9afa74bb69d` | 312 087 523 B, `586a4e69e0804459ac7c176a5dc76852652100d9af1ee0db796de719899a5deb` | idem; SentencePiece (suportável, ao contrário do `es_en` BPE do Argos) |
-| `Helsinki-NLP/opus-mt-tc-big-cat_oci_spa-en` | cc-by-4.0 | Tatoeba, multiorigem | `bf61da0ad53492bb780ec0b2c52981b9c95332e9` | 577 085 891 B, `cbd1e70a9eb5ec95aaf1407319e91acfbe0e1b0d5f7855b3e4f3cfd2422ba7e3` | es→en; não existe `opus-mt-tc-big-es-en` |
+| Pacote(s) | Par | Modelo (Hugging Face) e revisão | Pesos (SHA-256) | Zip original (LICENSE CC-BY 4.0) |
+|---|---|---|---|---|
+| `opus_tc_en_es` | en → es | `Helsinki-NLP/opus-mt-tc-big-en-es` @ `8f4d4924189681076e9c642b2fd85278d793fd4d` | `model.safetensors`, 465.549.630 B, `1cc0d454aed713ccd07b4cb7801f08f72c1f885c79c6fd76d2b0d99ea0d3cd2b` | `https://object.pouta.csc.fi/Tatoeba-MT-models/eng-spa/opusTCv20210807+bt_transformer-big_2022-03-13.zip` |
+| `opus_tc_es_en` | es → en | `Helsinki-NLP/opus-mt-tc-big-cat_oci_spa-en` @ `bf61da0ad53492bb780ec0b2c52981b9c95332e9` | `pytorch_model.bin` (pickle inspecionado, carregado com `weights_only=True`), 577.085.891 B, `cbd1e70a9eb5ec95aaf1407319e91acfbe0e1b0d5f7855b3e4f3cfd2422ba7e3` | `https://object.pouta.csc.fi/Tatoeba-MT-models/cat+oci+spa-eng/opusTCv20210807+bt_transformer-big_2022-03-13.zip` |
+| `opus_itc_es_pt`, `opus_itc_pt_es`, `opus_itc_pb_es` | es → pt, pt/pt-BR → es | `Helsinki-NLP/opus-mt-tc-big-itc-itc` @ `a185ba7b3cac07bbd692dd517577b8c2dc7abb2c` (multilíngue; token `>>por<<`/`>>spa<<`) | `model.safetensors`, 425.074.422 B, `cba1cffd937f8e492097a15d07442edfe00b7cfadecd881c353dfe67d26debb5` | `https://object.pouta.csc.fi/Tatoeba-MT-models/itc-itc/opusTCv20210807_transformer-big_2022-08-10.zip` |
 
-Fontes: API do Hugging Face (`https://huggingface.co/api/models/<id>/tree/main`) e os cartões de cada modelo, consultados em 21/12/2026.
+**Atribuição (CC-BY 4.0), conforme os cartões dos modelos:** *Jörg Tiedemann and Santhosh Thottingal, "OPUS-MT — Building open translation services for the World", EAMT 2020; Jörg Tiedemann, "The Tatoeba Translation Challenge — Realistic Data Sets for Low Resource and Multilingual MT", WMT 2020; Language Technology Research Group, University of Helsinki.*
+
+`Helsinki-NLP/opus-mt-en-es` e `opus-mt-es-en` (apache-2.0 no cartão) **não** foram usados: o zip original com o LICENSE dos pesos não está mais disponível (HTTP 404), e a licença dos pesos não pôde ser confirmada.
 
 O script de conversão usa `huggingface_hub`, `torch`, `transformers` e `safetensors` num ambiente separado. Eles **não** são dependências do projeto.
 
 ## Fontes usadas nos testes
 
-As imagens sintéticas dos testes são geradas em tempo de execução com fontes **do sistema**: Arial e Comic Sans no Windows; DejaVu e Noto CJK no Linux, instaladas via `apt` no CI. Nenhuma fonte é incluída no repositório nem no pacote. O smoke test da instalação limpa usa a fonte embutida do Pillow.
+As imagens sintéticas dos testes de OCR são geradas com fontes **do sistema**: Arial e Comic Sans no Windows; DejaVu e Noto CJK no Linux, instaladas via `apt` no CI. Os testes de renderização (Fase 4) usam as fontes embutidas (OFL, acima). Os testes de destino CJK usam fontes do sistema e são pulados quando elas não existem. O smoke test da instalação limpa usa a fonte embutida do Pillow para a imagem de entrada.

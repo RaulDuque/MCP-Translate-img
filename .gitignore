@@ -21,3 +21,6 @@ tmp/
 *.pth
 reference/*
 !reference/.gitkeep
+
+# Conjunto B (obras privadas de avaliação) e seus resultados: nunca versionar
+M-teste/

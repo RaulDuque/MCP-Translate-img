@@ -16,9 +16,9 @@ Regras disponíveis (chave no YAML → identificador registrado na unidade):
 * ``question_mark_from_source`` → ``question_mark``
 * ``case: lower`` → ``case:lower`` (por último, inclusive nomes, como no manual)
 
-``short_bubble_synonyms`` **não** é aplicado nesta fase: depende de saber se o
-balão é redondo, o que exige detecção de balões (Fase 4). Fica registrado em
-``not_applied``.
+``short_bubble_synonyms`` **não** é aplicado: a Fase 4 nunca reescreve a
+tradução para caber no balão (Ordem 004, §13); sinaliza ``overflow``. Fica
+registrado em ``not_applied``.
 """
 
 from __future__ import annotations

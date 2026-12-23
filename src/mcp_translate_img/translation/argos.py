@@ -67,6 +67,8 @@ class _LoadedPackage:
         converted = package.kind == "opus-ct2"
         # Modelos Marian convertidos esperam o </s> explícito no fim da entrada.
         self.suffix = ["</s>"] if converted else []
+        # Modelos multilíngues: o token de idioma alvo vem antes da frase (ex.: >>por<<).
+        self.prefix = [package.source_prefix] if package.source_prefix else []
         self.sp = sentencepiece.SentencePieceProcessor(
             model_file=str(path / ("source.spm" if converted else "sentencepiece.model"))
         )
@@ -85,7 +87,7 @@ class _LoadedPackage:
     def translate(self, sentences: list[str]) -> list[str]:
         if not sentences:
             return []
-        tokens = [self.sp.encode(s, out_type=str) + self.suffix for s in sentences]
+        tokens = [self.prefix + self.sp.encode(s, out_type=str) + self.suffix for s in sentences]
         results = self.translator.translate_batch(
             tokens,
             target_prefix=[[self.target_prefix]] * len(tokens) if self.target_prefix else None,

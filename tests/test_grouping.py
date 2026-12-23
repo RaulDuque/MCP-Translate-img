@@ -112,3 +112,16 @@ def test_tile_spans_only_split_tall_images() -> None:
     assert spans[0][0] == 0 and spans[-1][1] == 5200
     for (_a0, a1), (b0, _b1) in itertools.pairwise(spans):
         assert a1 - b0 >= MIN_OVERLAP_PX, "sobreposição mínima entre faixas"
+
+
+@pytest.mark.parametrize(("height", "width"), [(164, 54), (2000, 54), (12000, 100), (900, 8)])
+def test_tile_spans_stay_bounded_for_narrow_images(height: int, width: int) -> None:
+    """004-D: recorte estreito e alto não pode virar centenas de faixas de passo 1 px."""
+    from mcp_translate_img.ocr.rapid import tile_spans
+
+    spans = tile_spans(height, width)
+    tile = 2 * width
+    assert spans[0][0] == 0 and spans[-1][1] == height
+    assert len(spans) <= height // (tile // 2) + 2
+    for (a0, a1), (b0, _b1) in itertools.pairwise(spans):
+        assert b0 - a0 >= tile // 2 and a1 > b0, "passo de meio bloco, ainda sobrepostas"

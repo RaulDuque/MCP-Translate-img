@@ -34,21 +34,72 @@
 - [ ] Decisão do proprietário sobre os pacotes Argos sem licença declarada (en_es, ja, ko).
 - [ ] Avaliação humana de qualidade em páginas reais (categoria B, local).
 
-## Fase 4 — Remoção, tipografia e renderização
-- [ ] Limpar texto sem apagar contornos do balão.
-- [ ] Inserir texto conforme área útil; controle de fonte/tamanho/alinhamento.
-- [ ] Sinalizar overflow e alterações fora da máscara; modo revisão.
-- [ ] Teste comparativo com as imagens de referência sem prometer resultado pixel-perfect.
+## Fase 4 — Reconstrução visual e renderização (v0.4.0)
+- [x] Detecção de balões convencional (`flood_v1`) no contrato da Fase 3; texto fora de balão sinalizado.
+- [x] Validação geométrica antes de qualquer alteração; unidades inválidas não modificam a imagem.
+- [x] Máscaras por pixel (autorizada, remoção, composição); contornos e retícula preservados.
+- [x] Limpeza convencional (uniforme, degradê, Telea/NS) e preservação em fundo inseguro.
+- [x] Inpainting por IA local opcional (MI-GAN, MIT), com portão de qualidade e revisão obrigatória.
+- [x] FontManager (embutidas OFL, usuário, sistema/CJK), perfis `neutral` e `pt-BR-v9`.
+- [x] Tipografia com métricas reais, contorno do balão, rotação e vertical; *overflow* sinalizado sem reescrever o texto.
+- [x] Verificação de pixels fora das máscaras em cada página; PNG sem perdas; alfa e ICC preservados.
+- [x] Revisão visual persistente e versionada; marcas `approved`, `pending`, `preserve_original`, `do_not_translate` e `locked`.
+- [x] Obras: `chapters/`, retomada, seleção, chave de cache completa, isolamento de falhas, saída adulterada detectada.
+- [x] Exportação de imagens: pasta, ZIP ou CBZ, sem originais nem dados internos.
+- [x] Espanhol: en↔es e es↔pt com licença verificada (OPUS-MT tc-big, conversão local).
+- [x] `translate_image`/`translate_batch` e a CLI principal: pipeline completo.
+- [ ] Comparação com as referências reais (ausentes nesta máquina; usado equivalente sintético; L29).
+- [ ] Avaliação humana em páginas reais (Conjunto B, local e privado).
+- [ ] Interface gráfica de revisão visual (Fase 6).
 
-## Fase 5 — Lote, exportação e MCP
+### Checkpoint 004-A (auditoria final e preparação do editor)
+- [x] API de edição (`mcp_translate_img.editor`): camadas de texto separadas, revisão esperada (concorrência), histórico e restauração, aprovações linguística e visual independentes, prévia em memória, retradução seletiva.
+- [x] Modos de trabalho `automatic`, `assisted` (padrão) e `professional`, gravados no projeto.
+- [x] Exportação só de renderizações íntegras **e atuais**; exportação parcial explícita (`-PARCIAL` + relatório).
+- [x] Verificações linguísticas conservadoras (negação, números, unidades, nomes, interrogação, links, lixo, omissão, trecho não traduzido, fragmentos).
+- [x] Sinais de confiabilidade da origem (arte/SFX lida pelo OCR): não desenhada sem decisão humana.
+- [x] Avaliação em obra real privada (Conjunto B, local; só métricas agregadas no repositório).
+
+### Checkpoint 004-B (qualidade linguística, cobertura visual e tradução contextual)
+- [x] Integridade: aprovação vinculada ao conteúdo, tradução revisada obsoleta, modo profissional, componentes não verificáveis, leituras consistentes e lotes sem aborto.
+- [x] Caixa alta normalizada na entrada do tradutor (causa da omissão vista pelo proprietário).
+- [x] Idioma residual com posições e verificações ampliadas (pessoa, gênero, repetição, frase incompleta, adição, mistura de escritas).
+- [x] Motor contextual local opcional (llama.cpp), modos `full` e `hybrid`, com resposta validada e contexto limitado ao capítulo.
+- [x] Contêiner compartilhado, composição que evita arte e texto alheio, limpeza suave e halo do JPEG em fundo liso.
+- [x] União virtual de imagens consecutivas: feita em 004-C (`docs/VIRTUAL_PAGES.md`).
+- [x] Segunda passagem de OCR: feita em 004-C (`docs/ADVANCED_OCR.md`). A meta de 90% está no relatório da Fase 4.
+
+### Checkpoint 004-C (cobertura, motores, memória e preparação das fases 5 a 7)
+- [x] Auditoria de privacidade do servidor local e endurecimento (§4, §17-§19).
+- [x] Classificação textual e preservação intencional, separadas de falha (§5, §6).
+- [x] Segunda passagem seletiva de OCR (§7-§9).
+- [x] União virtual de duas imagens consecutivas (§10-§13).
+- [x] Validação dos três motores no mesmo conjunto: critério de adoção do híbrido, fallback explícito e perfis de hardware (§14-§16, §31).
+- [x] Eixo comum das linhas (L57) e pico de memória da renderização (§20, §21).
+- [x] Métricas de cobertura honestas, mantendo a histórica (§23, §24).
+- [ ] Meta de 90% de cobertura visual traduzível: veja o relatório da Fase 4, seção 004-C.
+
+Estado das fases (004-C §26): fases 1 a 3 concluídas, com melhorias evolutivas; a Fase 4 está em desenvolvimento; as fases 5 a 7 estão planejadas e **não** foram implementadas antecipadamente.
+
+## Fase 5 — MCP Server, API REST e integração externa (planejada e autorizada)
+Outros projetos devem poder usar o motor sem a interface gráfica. Os contratos estão em [WEB_INTEGRATION.md](WEB_INTEGRATION.md).
 - [x] Processar todas as imagens de pasta/ZIP com erros isolados por página (antecipado na Fase 3, para texto).
-- [x] Manifesto JSON e relatório por execução (Fase 3); ZIP de imagens traduzidas fica para depois da Fase 4.
+- [x] Manifesto JSON e relatório por execução (Fase 3); ZIP/CBZ de imagens traduzidas (Fase 4).
 - [ ] MCP com ferramentas documentadas e testes de integração.
+- [ ] API REST assíncrona (tarefas, progresso, cancelamento, retomada, resultados, edição, exportação, exclusão), sobre o mesmo núcleo.
+- [ ] Paralelismo entre páginas na renderização (L36), com limite configurável.
 - [ ] Exemplo de instalação via `pip install git+https://github.com/RaulDuque/MCP-Translate-img.git` após pacote pronto.
 
-## Fase 6 — Interface e distribuição
+## Fase 6 — Interface gráfica e editor profissional (planejada)
+- [ ] **Editor lateral profissional (obrigatório)**: requisitos E1 a E17 em [EDITOR_REQUIREMENTS.md](EDITOR_REQUIREMENTS.md), construído sobre `mcp_translate_img.editor`.
 - [ ] Interface gráfica com upload/seleção de destino, pré-visualização e correção manual.
-- [ ] Versionamento semântico, release, guias de instalação Windows e outros sistemas.
-- [ ] Benchmark de qualidade/tempo/memória em lote.
+
+## Fase 7 — Distribuição e implantação web multiusuário (planejada e autorizada)
+Uso do motor em servidores, sites e aplicações públicas ou privadas. Os requisitos estão em [MULTIUSER_REQUIREMENTS.md](MULTIUSER_REQUIREMENTS.md). O projeto **não** está pronto para exposição pública na internet.
+- [ ] Autenticação, autorização e isolamento por usuário e por projeto.
+- [ ] Filas, workers e limites (concorrência, upload, armazenamento, RAM e VRAM).
+- [ ] Docker para CPU e GPU, gerenciamento administrativo de modelos e recuperação após falhas.
+- [ ] Versionamento semântico, release e guias de instalação.
+- [ ] Benchmark de qualidade, tempo e memória em lote.
 
 **Definição de pronto:** código + teste executado + documentação + relatório + commit/push confirmados + limitações registradas.

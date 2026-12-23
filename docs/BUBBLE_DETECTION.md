@@ -1,34 +1,85 @@
-# Detecção de balões — avaliação e contratos (Fase 3)
+# Detecção de balões (Fases 3 e 4)
 
-**Estado: não existe detecção de balões.** Os grupos de texto vêm de uma heurística de proximidade de linhas (`heuristic_proximity_v1`, Fase 2). Ela **não** é detecção de balões e não é apresentada como tal. A revisão manual (`review merge/split/order`) corrige os grupos.
+**Estado (v0.4.0):** a detecção é **convencional**, sem modelo treinado: `flood_v1`, em
+`render/bubbles.py`. Ela cumpre o contrato `BubbleDetector` definido na Fase 3
+(`mcp_translate_img/bubbles.py`), por meio de `FloodBubbleDetector`. É heurística
+(`heuristic: True`), e as unidades com resultado incerto vão para revisão.
 
-## Contrato definido para a Fase 4 (`mcp_translate_img/bubbles.py`)
+O **agrupamento** de linhas em unidades continua sendo o da Fase 2 (proximidade) e pode
+ser corrigido com `review merge/split/order`.
 
-- **`BubbleDetector` (Protocol):** `detect(image, regions) -> BubbleDetection` e `describe()`. Recebe a imagem e as regiões do OCR, em pixels.
-- **`Bubble`:** `id`, `bbox`, `polygon` (contorno interno = área segura para o texto), `shape`, `confidence`, `region_ids` e `background` (cor uniforme estimada, para a limpeza).
-- **`BubbleShape`:**
-  - `round` (fala);
-  - `rectangular` (narração);
-  - `irregular`;
-  - `thought` (nuvem);
-  - `burst` (grito);
-  - `outside` (texto fora de balão: SFX, cenário, narração solta);
-  - `unknown`.
-- **`BubbleDetection`:** `bubbles`, `method`, `heuristic` (`True` exige revisão), `unassigned_region_ids` e `warnings`. Versão do contrato: `0.1`.
-- **`assign_regions(bubbles, regions)`:** associa cada região ao **menor** balão que contém o seu centro (polígono, se houver; senão a caixa). Geometria pura, testada.
-- **`NoBubbleDetector`:** implementação nula explícita. Devolve zero balões e o aviso "não implementada (Fase 4)".
+## Algoritmo `flood_v1`
 
-## Estratégias avaliadas (análise; nenhuma implementada)
+Para cada unidade de tradução, já validada geometricamente:
 
-| Estratégia | Pontos fortes | Pontos fracos | Custo |
-|---|---|---|---|
-| Contornos clássicos (OpenCV): limiarização do fundo claro + `findContours` + preenchimento a partir das caixas do OCR | sem modelo, rápido em CPU, bom em balões brancos fechados | falha em balões abertos, translúcidos, sobre arte clara, nuvens de pensamento e gritos serrilhados; texto fora de balão vira falso balão | baixo |
-| Semeadura por OCR + *flood fill* a partir do centro de cada grupo, parando no contorno escuro | usa a evidência que já temos e dá o polígono interno | balões sem contorno (webtoon) vazam para a arte; exige limiares por obra | baixo |
-| Detector treinado (YOLO/RT-DETR em ONNX, CPU) com classes balão / texto livre | melhor generalização; classifica forma e tipo | precisa de modelo com **licença verificada** e de dados de avaliação; risco de licença dos *datasets* | médio; decisão do proprietário (licença) |
-| Segmentação (ex.: modelos tipo SAM) com *prompts* pelas caixas do OCR | contornos precisos, inclusive irregulares | pesado em CPU, modelos grandes | alto |
+1. **Fundo provável.** Vem do anel de pixels em volta do texto: cor mediana, desvio e
+   fração do anel com essa cor (`background_share`).
+2. **Preenchimento.** A partir do anel, por pixels parecidos com o fundo (distância RGB
+   ≤ 38), numa janela em volta do texto que cresce em três escalas (1,5×, 4× e 12× o
+   maior lado). Se o preenchimento encosta na borda da **janela**, a janela é aumentada.
+3. **Aceitação como balão.** A região é aceita como balão quando:
+   - não vaza para três ou mais bordas da página;
+   - tem no máximo 50% da página e 60× a área do texto;
+   - contém o texto (no máximo 2% do texto fora).
 
-**Recomendação para a Fase 4** (a decidir com a direção técnica):
-1. Começar pela semeadura por OCR + contorno clássico, marcada `heuristic: True`. As unidades ficam em revisão quando o balão não fecha.
-2. Avaliar um detector treinado só depois de verificar a licença do modelo e dos dados.
+   Os buracos (as letras) são preenchidos, e o interior vira a área do balão.
+4. **Balão cortado pela borda da página.** Só é aceito com anel limpo e forma não
+   ambígua; ganha o alerta `touches_page_edge` e perde confiança. Sem essa regra, vãos
+   entre hachuras eram tomados por balões.
+5. **Forma** (`classify_shape`):
 
-Em todos os casos, `assign_regions` faz a ligação com as unidades de tradução, e `outside` cobre narração solta e SFX.
+   | Forma | Critério |
+   |---|---|
+   | `rectangular` | retangularidade > 0,93 |
+   | `round` | ajuste de elipse > 0,93 e solidez > 0,95 |
+   | `burst` | solidez < 0,8 |
+   | `irregular` | demais casos |
+
+   `burst` e `irregular` sempre recebem o alerta `ambiguous_shape`.
+
+6. **Unidades no mesmo balão** (mesmo interior) são unidas num só balão
+   (`connected_units`). A área de composição é dividida entre elas por distância
+   (transformada de distância), para que um texto não invada o outro.
+7. **Sem balão** (`no_bubble`). Quando nada fecha, a área do texto dilatada vira a área
+   de trabalho, com os alertas `no_bubble_found` e `textured_background`. O texto novo
+   é desenhado com contorno e a unidade vai para revisão.
+
+Cada balão registrado no `render.json` traz:
+
+- `id`, estável: `b` + SHA-256 dos ids de região;
+- forma, `kind`, polígono, caixa e área útil;
+- fundo, `background_share`, `colored` e confiança;
+- alertas: `busy_ring`, `ambiguous_shape`, `colored_background`, `connected_units`,
+  `touches_page_edge`.
+
+## Contrato (`mcp_translate_img/bubbles.py`, versão 0.1)
+
+- **`BubbleDetector` (Protocol):** `detect(image, regions) -> BubbleDetection` e
+  `describe()`.
+- **`Bubble`:** `id`, `bbox`, `polygon`, `shape`, `confidence`, `region_ids`,
+  `background`.
+- **`BubbleDetection`:** `bubbles`, `method`, `heuristic`, `unassigned_region_ids`,
+  `warnings`.
+- **`assign_regions`:** associa cada região ao menor balão que contém o seu centro.
+- **Implementações:**
+  - `NoBubbleDetector` (nula, explícita);
+  - `render.bubbles.FloodBubbleDetector` (Fase 4; testada contra o contrato).
+
+## Limites conhecidos
+
+Ver também `docs/LIMITATIONS.md`, L2. Casos que caem em `no_bubble`:
+
+- balões abertos ou sem contorno, comuns em webtoon colorido;
+- balões translúcidos ou com degradê forte;
+- nuvens de pensamento com bolhas soltas;
+- texto tocando o contorno.
+
+Nesses casos, a revisão visual permite informar o polígono do balão
+(`visual set --bubble`).
+
+## Estratégias avaliadas e não adotadas
+
+| Estratégia | Motivo |
+|---|---|
+| Detector treinado (YOLO/RT-DETR em ONNX) | nenhum modelo com licença de pesos **e** de dados verificável foi encontrado; decisão do proprietário exigida |
+| Segmentação tipo SAM, guiada pelas caixas do OCR | pesada em CPU, com modelos grandes; pode ser avaliada como extra opcional numa fase futura |

@@ -61,7 +61,9 @@ def test_routes_direct_pivot_and_unavailable() -> None:
     assert [p.key for p in pk.packages_for_pair("ko", "pt-BR")] == ["opus_ko_en", "en_pb"]
     assert [p.key for p in pk.packages_for_pair("zh-Hans", "pt-BR")] == ["zh_en", "en_pb"]
     with pytest.raises(LanguagePairUnavailableError, match="nenhum pacote"):
-        pk.packages_for_pair("es", "pt-BR")  # es_en é BPE (não suportado)
+        pk.packages_for_pair("ja", "zh-Hant")  # sem en→zh-Hant no catálogo
+    # es_en do Argos é BPE (não suportado); a rota da Fase 4 usa o OPUS-MT tc-big.
+    assert "es_en" not in [p.key for p in pk.packages_for_pair("es", "en")]
     with pytest.raises(LanguagePairUnavailableError, match="iguais"):
         pk.packages_for_pair("en", "en")
     with pytest.raises(LanguagePairUnavailableError):
@@ -318,11 +320,34 @@ def test_route_prefers_installed_opus_over_argos(tmp_path: Path) -> None:
 
 
 def test_conversion_script_matches_catalog() -> None:
+    import runpy
+
     script = (Path(__file__).parents[1] / "scripts" / "convert_opus_mt.py").read_text("utf-8")
-    for key in ("opus_ko_en", "opus_ja_en"):
+    for package in pk.CATALOG.values():
+        if package.kind != "opus-ct2":
+            continue
+        assert package.sha256 in script, package.key
+        assert package.url.split("/resolve/")[1].split("/")[0] in script, package.key
+        assert package.url.rsplit("/", 1)[1] in script, package.key
+    module = runpy.run_path(str(Path(__file__).parents[1] / "scripts" / "convert_opus_mt.py"))
+    for package in pk.CATALOG.values():
+        if package.convert_as:
+            assert module["MODELS"][package.convert_as].sha256 == package.sha256
+
+
+def test_spanish_routes() -> None:
+    """Fase 4: en↔es e es↔pt diretos (tc-big, CC-BY 4.0); es→pt-BR via inglês."""
+    assert [p.key for p in pk.packages_for_pair("en", "es")] == ["opus_tc_en_es"]
+    assert [p.key for p in pk.packages_for_pair("es", "en")] == ["opus_tc_es_en"]
+    es_pt = pk.packages_for_pair("es", "pt")
+    assert [p.key for p in es_pt] == ["opus_itc_es_pt"] and es_pt[0].source_prefix == ">>por<<"
+    pb_es = pk.packages_for_pair("pt-BR", "es")
+    assert [p.key for p in pb_es] == ["opus_itc_pb_es"] and pb_es[0].source_prefix == ">>spa<<"
+    assert [p.key for p in pk.packages_for_pair("es", "pt-BR")] == ["opus_tc_es_en", "en_pb"]
+    for key in ("opus_tc_en_es", "opus_tc_es_en", "opus_itc_es_pt"):
         package = pk.CATALOG[key]
-        assert package.sha256 in script
-        assert package.url.split("/resolve/")[1].split("/")[0] in script
+        assert package.license == "CC-BY-4.0" and package.license_verified
+        assert all(s.startswith("https://") for s in package.license_sources)
 
 
 def test_conversion_script_pickle_scanner(tmp_path: Path) -> None:
@@ -334,3 +359,18 @@ def test_conversion_script_pickle_scanner(tmp_path: Path) -> None:
     assert scan(pickle.dumps({"a": 1})) == set()
     evil = pickle.dumps(print)  # referencia builtins.print
     assert "builtins.print" in scan(evil)
+
+
+@pytest.mark.translation
+def test_real_spanish_routes(no_network: None) -> None:
+    """Fase 4: tc-big en↔es e itc-itc es↔pt com token de idioma (pacotes convertidos)."""
+    pytest.importorskip("ctranslate2")
+    keys = ("opus_tc_en_es", "opus_tc_es_en", "opus_itc_es_pt", "opus_itc_pb_es")
+    if not all(pk.check_package(pk.CATALOG[k]).ok for k in keys):
+        pytest.skip("pacotes de espanhol não preparados (scripts/convert_opus_mt.py)")
+    provider = ArgosTranslationProvider(threads=2)
+    assert provider.translate_texts(["Thank you."], "en", "es") == ["Gracias."]
+    assert provider.translate_texts(["¿Dónde está la llave?"], "es", "pt") == ["Onde está a chave?"]
+    assert provider.translate_texts(["Obrigado."], "pt-BR", "es") == ["Gracias."]
+    # Sem o token >>por<<, o modelo multilíngue não saberia o idioma de saída.
+    assert provider.route("es", "pt-BR") == ["es", "en", "pt-BR"]

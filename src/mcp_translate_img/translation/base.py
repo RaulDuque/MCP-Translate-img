@@ -96,7 +96,7 @@ class MockTranslationProvider:
         self.calls += 1
         out: list[str] = []
         for text in texts:
-            if any(marker in text for marker in self._fail_on):
+            if any(marker.casefold() in text.casefold() for marker in self._fail_on):
                 raise RuntimeError(f"mock: falha simulada em {text!r}")
             out.append(f"[mock→{normalize_language_tag(target)}] {text}")
         return out

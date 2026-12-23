@@ -8,27 +8,28 @@ Uso (num ambiente **separado**, que não precisa ser o do projeto)::
     conv-env/Scripts/python scripts/convert_opus_mt.py ko SAIDA/
     translate-img mt-models prepare --package opus_ko_en --from-dir SAIDA/
 
-Por que existe: os modelos OPUS-MT ko→en e ja→en tiveram qualidade muito superior
-aos pacotes Argos nas falas curtas avaliadas na Fase 3, mas são publicados apenas
-como checkpoint PyTorch (pickle). Este script:
+Modelos: ``ko`` e ``ja`` (→en, Fase 3); ``en_es``, ``es_en`` e ``itc`` (es↔pt)
+(Fase 4, espanhol). Os pesos são publicados como checkpoint PyTorch (pickle) ou
+safetensors. Este script:
 
-1. baixa a **revisão fixada** do Hugging Face e confere o SHA-256 do checkpoint;
-2. inspeciona os opcodes do pickle **sem executá-lo** e só prossegue se os únicos
-   objetos referenciados forem tensores (``collections.OrderedDict``,
-   ``torch._utils._rebuild_tensor_v2`` e ``torch.*Storage``);
-3. só então carrega o checkpoint, grava uma cópia em safetensors e converte com o
-   conversor oficial do CTranslate2 (int8);
+1. baixa a **revisão fixada** do Hugging Face e confere o SHA-256 dos pesos;
+2. para pickle, inspeciona os opcodes **sem executá-lo** e só prossegue se os
+   únicos objetos referenciados forem tensores (``collections.OrderedDict``,
+   ``torch._utils._rebuild_tensor_v2`` e ``torch.*Storage``); carrega com
+   ``weights_only=True`` e grava uma cópia em safetensors;
+3. converte com o conversor oficial do CTranslate2 (int8);
 4. grava ``conversion.json`` com origem, revisão, SHA-256 e versões, que o
    ``mt-models prepare`` exige.
 
 Os modelos convertidos **não** devem ser publicados no repositório. Licença dos
-modelos: Apache-2.0 (Helsinki-NLP/OPUS-MT). Mantenha ``MODELS`` sincronizado com
-``translation/packages.py`` (um teste confere).
+pesos: CC-BY 4.0 (OPUS-MT/Tatoeba-MT, Helsinki-NLP; atribuição obrigatória).
+Mantenha ``MODELS`` sincronizado com ``translation/packages.py`` (um teste confere).
 """
 
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import datetime as dt
 import hashlib
 import importlib.metadata
@@ -41,20 +42,48 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+
+@dataclasses.dataclass(frozen=True)
+class Model:
+    repo: str
+    revision: str
+    weights: str  # pytorch_model.bin (pickle, inspecionado) ou model.safetensors
+    sha256: str
+    license: str
+    out_name: str
+
+
 MODELS = {
-    "ko": (
-        "Helsinki-NLP/opus-mt-ko-en",
-        "e42d1f41b66194e6d10512f8a27bebc1f4f5097e",
-        "4b2209fbd0c58a05e9c4b818b49b6b7e54406cdee93acdccf840752a94fe34f4",
+    "ko": Model(
+        "Helsinki-NLP/opus-mt-ko-en", "e42d1f41b66194e6d10512f8a27bebc1f4f5097e",
+        "pytorch_model.bin", "4b2209fbd0c58a05e9c4b818b49b6b7e54406cdee93acdccf840752a94fe34f4",
+        "CC-BY-4.0", "opus-mt-ko-en",
     ),
-    "ja": (
-        "Helsinki-NLP/opus-mt-ja-en",
-        "0770961a39ba6bd66305b149c3f4110bcafca2e6",
-        "ed649116c143fc2d7aea690246f4b2b7caa814e9e00a8d5bbe047822b18de022",
+    "ja": Model(
+        "Helsinki-NLP/opus-mt-ja-en", "0770961a39ba6bd66305b149c3f4110bcafca2e6",
+        "pytorch_model.bin", "ed649116c143fc2d7aea690246f4b2b7caa814e9e00a8d5bbe047822b18de022",
+        "CC-BY-4.0", "opus-mt-ja-en",
     ),
-}
-FILES = [
-    "pytorch_model.bin",
+    # Fase 4 (espanhol). Licença CC-BY 4.0 no cartão E no LICENSE do zip original.
+    "en_es": Model(
+        "Helsinki-NLP/opus-mt-tc-big-en-es", "8f4d4924189681076e9c642b2fd85278d793fd4d",
+        "model.safetensors", "1cc0d454aed713ccd07b4cb7801f08f72c1f885c79c6fd76d2b0d99ea0d3cd2b",
+        "CC-BY-4.0", "opus-mt-tc-big-en-es",
+    ),
+    "es_en": Model(
+        "Helsinki-NLP/opus-mt-tc-big-cat_oci_spa-en", "bf61da0ad53492bb780ec0b2c52981b9c95332e9",
+        "pytorch_model.bin", "cbd1e70a9eb5ec95aaf1407319e91acfbe0e1b0d5f7855b3e4f3cfd2422ba7e3",
+        "CC-BY-4.0", "opus-mt-tc-big-cat_oci_spa-en",
+    ),
+    # Multilíngue (línguas itálicas): o MESMO modelo convertido serve es→pt e pt→es; o
+    # token de idioma alvo (>>por<< / >>spa<<) é aplicado pelo provedor na execução.
+    "itc": Model(
+        "Helsinki-NLP/opus-mt-tc-big-itc-itc", "a185ba7b3cac07bbd692dd517577b8c2dc7abb2c",
+        "model.safetensors", "cba1cffd937f8e492097a15d07442edfe00b7cfadecd881c353dfe67d26debb5",
+        "CC-BY-4.0", "opus-mt-tc-big-itc-itc",
+    ),
+}  # fmt: skip
+TOKENIZER_FILES = [
     "config.json",
     "source.spm",
     "target.spm",
@@ -115,12 +144,12 @@ def checkpoint_globals(path: Path) -> set[str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("lang", choices=sorted(MODELS))
+    parser.add_argument("model", choices=sorted(MODELS))
     parser.add_argument("output", type=Path, help="pasta de destino (não pode existir)")
     parser.add_argument("--cache-dir", type=Path, help="cache do Hugging Face a reutilizar")
     args = parser.parse_args()
-    repo, revision, expected = MODELS[args.lang]
-    out: Path = args.output / f"opus-mt-{args.lang}-en"
+    model = MODELS[args.model]
+    out: Path = args.output / model.out_name
     if out.exists():
         print(f"{out} já existe; nada foi alterado", file=sys.stderr)
         return 2
@@ -130,34 +159,41 @@ def main() -> int:
     from huggingface_hub import hf_hub_download
     from safetensors.torch import save_file
 
+    found: set[str] = set()
     with tempfile.TemporaryDirectory(prefix="opus-mt-conv-") as tmp:
         local = Path(tmp) / "hf"
         local.mkdir()
-        for name in FILES:
-            cache = args.cache_dir or Path(tmp) / "cache"
-            src = hf_hub_download(repo, name, revision=revision, cache_dir=cache)
+        cache = args.cache_dir or Path(tmp) / "cache"
+        for name in [model.weights, *TOKENIZER_FILES]:
+            try:
+                src = hf_hub_download(model.repo, name, revision=model.revision, cache_dir=cache)
+            except Exception:
+                if name in ("generation_config.json", "tokenizer_config.json"):
+                    continue  # opcionais
+                raise
             shutil.copyfile(src, local / name)
-        checkpoint = local / "pytorch_model.bin"
-        actual = sha256(checkpoint)
-        if actual != expected:
-            print(f"SHA-256 divergente: {actual} (esperado {expected})", file=sys.stderr)
+        weights = local / model.weights
+        actual = sha256(weights)
+        if actual != model.sha256:
+            print(f"SHA-256 divergente: {actual} (esperado {model.sha256})", file=sys.stderr)
             return 3
-        found = checkpoint_globals(checkpoint)
-        unsafe = sorted(found - SAFE_GLOBALS)
-        if unsafe or not found:
-            print(
-                f"pickle referencia objetos não permitidos: {unsafe or 'nenhum'}", file=sys.stderr
-            )
-            return 4
-        state = torch.load(checkpoint, map_location="cpu", weights_only=False)
-        seen: set[int] = set()
-        tensors = {}
-        for key, value in state.items():
-            ptr = value.data_ptr()
-            tensors[key] = value.clone() if ptr in seen else value.contiguous()
-            seen.add(ptr)
-        checkpoint.unlink()
-        save_file(tensors, local / "model.safetensors", metadata={"format": "pt"})
+        if model.weights.endswith(".bin"):
+            found = checkpoint_globals(weights)
+            unsafe = sorted(found - SAFE_GLOBALS)
+            if unsafe or not found:
+                print(f"pickle referencia objetos não permitidos: {unsafe or 'nenhum'}",
+                      file=sys.stderr)  # fmt: skip
+                return 4
+            # weights_only=True: o carregador do torch também recusa objetos arbitrários.
+            state = torch.load(weights, map_location="cpu", weights_only=True)
+            seen: set[int] = set()
+            tensors = {}
+            for key, value in state.items():
+                ptr = value.data_ptr()
+                tensors[key] = value.clone() if ptr in seen else value.contiguous()
+                seen.add(ptr)
+            weights.unlink()
+            save_file(tensors, local / "model.safetensors", metadata={"format": "pt"})
         converter = ctranslate2.converters.TransformersConverter(
             str(local), copy_files=["source.spm", "target.spm", "README.md"]
         )
@@ -165,12 +201,13 @@ def main() -> int:
 
     record = {
         "schema": "mcp-translate-img/opus-conversion",
-        "source_repo": repo,
-        "revision": revision,
-        "source_sha256": expected,
+        "source_repo": model.repo,
+        "revision": model.revision,
+        "weights_file": model.weights,
+        "source_sha256": model.sha256,
         "pickle_globals": sorted(found),
         "quantization": "int8",
-        "license": "Apache-2.0",
+        "license": model.license,
         "converted_at": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
         "versions": {
             dist: importlib.metadata.version(dist)

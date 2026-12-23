@@ -1,13 +1,12 @@
-"""Contratos de detecção de balões (preparação para a Fase 4).
+"""Contrato de detecção de balões (Fase 3) e associação geométrica.
 
-Nesta fase **não existe detector de balões**. O agrupamento de linhas da
-análise (``layout.GROUPING_METHOD``) é heurístico por proximidade e **não** é
-detecção de balões: nada aqui o apresenta como tal.
+A implementação convencional fica em ``render.bubbles.FloodBubbleDetector``
+(Fase 4, extra ``[render]``); ela é heurística e se declara assim. O
+agrupamento de linhas da análise (``layout.GROUPING_METHOD``) continua sendo
+proximidade e **não** é detecção de balões.
 
-Este módulo define só o contrato que um detector real deverá cumprir e uma
-função geométrica de associação entre regiões de texto e balões, testável
-sem modelos. A avaliação das estratégias candidatas está em
-``docs/BUBBLE_DETECTION.md``.
+Este módulo só define o contrato e uma função geométrica de associação entre
+regiões de texto e balões, testável sem modelos. Ver ``docs/BUBBLE_DETECTION.md``.
 """
 
 from __future__ import annotations
@@ -99,7 +98,10 @@ class BubbleDetection:
 
 @runtime_checkable
 class BubbleDetector(Protocol):
-    """Contrato da Fase 4. Recebe a imagem e as regiões do OCR (já em pixels)."""
+    """Recebe a imagem e as regiões do OCR (já em pixels).
+
+    Implementação: ``render.bubbles.FloodBubbleDetector``.
+    """
 
     name: str
     is_remote: bool

@@ -5,7 +5,8 @@
 Usa apenas o pacote instalado (não o checkout). Passos: prepara os modelos
 ``multi`` **sem rede** (cópia do wheel rapidocr), gera uma imagem própria com
 a fonte embutida do Pillow, roda ``translate-img analyze`` e confere o texto,
-o JSON e a preservação do original.
+o JSON e a preservação do original; traduz (simulado) e renderiza com as fontes
+e perfis embutidos no wheel (Fase 4).
 """
 
 from __future__ import annotations
@@ -93,6 +94,31 @@ def main() -> int:
     result = json.loads((translated / "translation.json").read_text(encoding="utf-8"))
     if result["summary"]["units"] < 1 or not (translated / "translation.script.txt").is_file():
         raise SystemExit(f"tradução simulada inesperada: {result['summary']}")
+    # Fase 4: renderização a partir do wheel (fontes e perfis embutidos). A tradução
+    # simulada fica pendente de revisão; --include-unreviewed a desenha sinalizada.
+    rendered = work / "rendered"
+    run("render", str(source), "--translation", str(translated / "translation.json"),
+        "--output", str(rendered), "--profile", "pt-BR-v9", "--include-unreviewed",
+        "--layers", "compare", "--json")  # fmt: skip
+    doc = json.loads((rendered / "smoke.render.json").read_text(encoding="utf-8"))
+    # O texto simulado tem "→" (fora das fontes embutidas): com fonte do sistema a
+    # unidade é desenhada (review); sem ela, fica preservada (missing_glyphs).
+    if doc["check"]["changed_outside_authorized"] != 0 or doc["state"] not in (
+        "review", "preserved",
+    ):  # fmt: skip
+        raise SystemExit(f"renderização inesperada: {doc['state']} {doc['check']}")
+    from mcp_translate_img.render.fonts import FontManager
+    from mcp_translate_img.render.profile import load_profile
+
+    fonts = FontManager()
+    for font_id in ("comic-neue-bold", "comic-neue-regular", "bangers", "noto-sans"):
+        if fonts.resolve(font_id).origin != "bundled":
+            raise SystemExit(f"fonte embutida ausente no wheel: {font_id}")
+    load_profile("pt-BR-v9")
+    load_profile("neutral")
+    run("render", "--validate", str(rendered / "smoke.render.json"))
+    if hashlib.sha256(source.read_bytes()).hexdigest() != before:
+        raise SystemExit("o original foi alterado!")
     ocr = data["engine"]["ocr"]
     ocr = ocr.get("primary", ocr)  # perfil "auto" (padrão) descreve o leitor principal
     print("smoke test OK:", ocr["rapidocr_version"], data["tool"]["version"])

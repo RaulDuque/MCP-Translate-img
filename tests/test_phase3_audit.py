@@ -309,6 +309,41 @@ def test_memory_import_is_validated_and_atomic(tmp_path: Path) -> None:
         tm.import_jsonl(huge)
 
 
+def test_memory_aux_file_vanishing_during_check_is_absent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Corrida vista no CI: o ``-journal`` de outro processo some entre a checagem e o lstat."""
+    from mcp_translate_img.translation import memory as mem
+
+    db = tmp_path / "m.sqlite"
+    TranslationMemory(db).close()
+    journal = db.with_name(db.name + "-journal")
+    journal.write_bytes(b"")
+    real_lstat = os.lstat
+    calls: dict[Path, int] = {}
+
+    def second_call_fails(target: Path) -> Any:
+        """A 1ª consulta (``path_kind``) vê o arquivo; a 2ª (``lstat`` do check) não."""
+
+        def fake(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+            if Path(path) == target:
+                calls[target] = calls.get(target, 0) + 1
+                if calls[target] >= 2:
+                    raise FileNotFoundError(2, "sumiu", str(path))
+            return real_lstat(path, *args, **kwargs)
+
+        return fake
+
+    monkeypatch.setattr(mem.os, "lstat", second_call_fails(journal))
+    assert mem._check_db_file(journal, auxiliary=True) is None
+    assert calls[journal] >= 2, "o lstat do check foi exercitado"
+    main = db.with_name("x.sqlite")
+    main.write_bytes(b"")
+    monkeypatch.setattr(mem.os, "lstat", second_call_fails(main))
+    with pytest.raises(TranslationInputError, match="sumiu"):
+        mem._check_db_file(main)
+
+
 def test_memory_concurrent_processes(tmp_path: Path) -> None:
     db = tmp_path / "compartilhada.sqlite"
     TranslationMemory(db).close()
@@ -669,10 +704,15 @@ def test_unverified_license_packages_blocked_by_default() -> None:
         assert package.license_sources and "Bloqueado" in package.license_note
         with pytest.raises(Exception, match="accept-unverified-license"):
             pk.install_package(package, Path("nao-usado"), allow_download=False)
-    # en→es só existe com licença não declarada: sem rota por padrão.
+    # en→ja só existe com licença não declarada: sem rota por padrão.
     with pytest.raises(Exception, match="licença verificada"):
-        pk.packages_for_pair("en", "es")
-    assert [p.key for p in pk.packages_for_pair("en", "es", allow_unverified=True)] == ["en_es"]
+        pk.packages_for_pair("en", "ja")
+    assert [p.key for p in pk.packages_for_pair("en", "ja", allow_unverified=True)] == ["en_ja"]
+    # en→es ganhou rota verificada na Fase 4 (tc-big, CC-BY 4.0), preferida ao Argos.
+    assert [p.key for p in pk.packages_for_pair("en", "es")] == ["opus_tc_en_es"]
+    assert [p.key for p in pk.packages_for_pair("en", "es", allow_unverified=True)] == [
+        "opus_tc_en_es"
+    ]
 
 
 def test_each_verified_package_records_its_own_sources() -> None:
@@ -692,7 +732,7 @@ def test_provider_excludes_unverified_routes_by_default(tmp_path: Path) -> None:
     blocked = ArgosTranslationProvider(tmp_path)
     assert [r["key"] for r in blocked.describe_route("ko", "en")] == ["opus_ko_en"]
     with pytest.raises(Exception, match="licença verificada"):
-        blocked.route("en", "es")
+        blocked.route("en", "ja")
     accepted = ArgosTranslationProvider(tmp_path, accept_unverified_license=True)
-    assert accepted.route("en", "es") == ["en", "es"]
+    assert accepted.route("en", "ja") == ["en", "ja"]
     assert accepted.describe()["accept_unverified_license"] is True

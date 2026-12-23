@@ -1,4 +1,4 @@
-# Provedores de tradução (Fase 3)
+# Provedores de tradução (Fases 3 e 4)
 
 Tudo roda **localmente, em CPU, sem rede**. Nenhum texto ou imagem é enviado a serviços externos. Provedores remotos não existem nesta versão. O motor recusa qualquer provedor com `is_remote = True`. Não há fallback remoto automático.
 
@@ -39,6 +39,8 @@ Parâmetros de decodificação: feixe 4, `length_penalty` 0,2, `replace_unknowns
 | 20 | OPUS-MT empacotado pelo Argos (CC-BY-4.0) | `en_pb`, `pb_en`, `zh_en`, `en_zh` |
 | 90 | treinado pelo Argos, **licença não declarada** | `en_es`, `ja_en`, `en_ja`, `ko_en`, `en_ko` |
 
+Os modelos OPUS-MT tc-big de espanhol (Fase 4) também têm prioridade 10. O `itc-itc` é multilíngue: o provedor coloca o token de idioma de saída (`>>por<<` ou `>>spa<<`) antes de cada frase, conforme o pacote.
+
 Uma tradução com pivô recebe um aviso na unidade. Par sem rota: a unidade fica `failed`, com o motivo, e o restante continua. Na CLI `translate`, o código de saída é 6 quando o provedor não está disponível.
 
 ## Pacotes: preparo explícito, nunca automático
@@ -66,10 +68,13 @@ translate-img mt-models status --verify          # confere tamanhos e SHA-256
 - **`opus-ct2`:** não há pacote pronto. O proprietário converte localmente:
 
   ```powershell
-  python scripts/convert_opus_mt.py ko D:\convertidos\opus-mt-ko-en
+  python scripts/convert_opus_mt.py ko     D:\convertidos      # opus_ko_en
+  python scripts/convert_opus_mt.py en_es  D:\convertidos      # opus_tc_en_es (Fase 4)
+  python scripts/convert_opus_mt.py es_en  D:\convertidos      # opus_tc_es_en
+  python scripts/convert_opus_mt.py itc    D:\convertidos      # opus_itc_es_pt, _pt_es, _pb_es
   ```
 
-  O script baixa os arquivos fixados por revisão e SHA-256 do Hugging Face. Antes de carregar o *pickle* legado, inspeciona os opcodes, permitindo apenas `collections.OrderedDict`, `torch.FloatStorage` e `torch._utils._rebuild_tensor_v2`. Em seguida converte para safetensors e para CTranslate2 int8 (~77–79 MB) e grava `conversion.json`. Por fim:
+  O script baixa os arquivos fixados por revisão e SHA-256 do Hugging Face. Pesos em safetensors são usados diretamente. Antes de carregar um *pickle* legado, o script inspeciona os opcodes, permitindo apenas `collections.OrderedDict`, `torch.FloatStorage` e `torch._utils._rebuild_tensor_v2`, e carrega com `weights_only=True`. Em seguida converte para CTranslate2 int8 (~77–79 MB nos modelos ko/ja; maior nos tc-big) e grava `conversion.json`. A pasta gerada leva o nome do repositório (`opus-mt-tc-big-en-es` etc.). Por fim:
 
   ```powershell
   translate-img mt-models prepare --package opus_ko_en --from-dir D:\convertidos
@@ -109,6 +114,13 @@ Detalhes e qualidade: `reports/2026-12-21_fase-3.md`.
 | ko → pt-BR | `opus_ko_en` + `en_pb` | 8/8 frases curtas corretas no inglês intermediário; na obra sintética, o gargalo foi o OCR |
 | ja → pt-BR | `opus_ja_en` + `en_pb` | 8/8 frases curtas no inglês intermediário; obra sintética: 2/3 linhas iguais à referência |
 | zh → pt-BR | `zh_en` + `en_pb` | só teste de fumaça; **sem avaliação de qualidade** |
-| es, pt-BR → en etc. | `en_es` (licença não declarada), `pb_en` | **não avaliados**; `es_en` usa tokenizador BPE e não é suportado |
+| en → es | `opus_tc_en_es` (tc-big, CC-BY-4.0) | chrF 96,1 em 10 falas curtas (`scripts/eval_spanish.py`, referências do desenvolvedor) |
+| es → en | `opus_tc_es_en` (tc-big cat/oci/spa→en) | chrF 74,2 nas mesmas falas (diferenças de registro: "Nah, I'd" → "No, I would") |
+| es → pt | `opus_itc_es_pt` (itc-itc, token `>>por<<`) | chrF 81,4; **gera português europeu** ("Quem és tu?", "Espera por mim!") |
+| es → pt-BR | `opus_tc_es_en` + `en_pb` (pivô) | chrF 98,1; preferido ao itc-itc por manter o pt-BR |
+| pt-BR → es | `opus_itc_pb_es` (itc-itc, token `>>spa<<`) | chrF 100 nas 10 falas |
+| pt-BR → en | `pb_en` | **não avaliado** |
+
+As medições de espanhol usam uma amostra pequena e referências escritas pelo desenvolvedor, não uma avaliação nativa (`docs/LIMITATIONS.md`, L35).
 
 Nenhum outro suporte é declarado sem medição.
