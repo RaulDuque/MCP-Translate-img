@@ -138,6 +138,8 @@ _HASH_FIELDS = (
 )  # fmt: skip
 #: Segundos que comandos de revisão/exportação esperam por outra execução na mesma pasta.
 LOCK_WAIT_SECONDS = 30.0
+#: Teto de imagens numa unidade virtual aceito na leitura do manifesto (004-D).
+MAX_VIRTUAL_PAGES = 16
 
 
 def _now() -> str:
@@ -452,9 +454,12 @@ def validate_manifest(data: dict[str, Any], where: str) -> dict[str, Any]:
             raise fail(f"página virtual {vid!r}: caminho ausente, inseguro ou sem correspondência")
         parts = ventry.get("pages")
         if parts is not None and (
-            not isinstance(parts, list) or len(parts) != 2 or not all(p in pages for p in parts)
+            not isinstance(parts, list)
+            or not 2 <= len(parts) <= MAX_VIRTUAL_PAGES
+            or not all(p in pages for p in parts)
+            or len(set(parts)) != len(parts)  # sem ciclos nem repetição (004-D §28)
         ):
-            raise fail(f"página virtual {vid!r}: par de páginas inválido")
+            raise fail(f"página virtual {vid!r}: lista de páginas inválida")
         for name in _HASH_FIELDS:
             value = ventry.get(name)
             if value is not None and (not isinstance(value, str) or not _SHA256.match(value)):

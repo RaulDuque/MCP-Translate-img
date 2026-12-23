@@ -18,6 +18,12 @@ Para cada par consecutivo do mesmo capítulo:
    (``virtual_merged``). As traduções automáticas anteriores são reaproveitadas
    e o tradutor não é chamado de novo.
 
+Cadeias de 3+ imagens (004-D §27-§29): antes dos pares, procura sequências em que
+as imagens do meio têm texto nas duas bordas (``virtual.plan_chain``). Cada cadeia
+encontrada vira uma única página virtual com N partes; os pares dentro dela não
+são processados de novo. Sem texto atravessando, a cadeia não existe e os pares
+seguem como no 004-C.
+
 Correção manual: ``review.json → pages[<id de A>].seam_below = "independent"``
 desliga a emenda abaixo de *A*. Com ``virtual_union`` desligado, nada é unido e
 as páginas voltam a ter todos os grupos.
@@ -41,11 +47,16 @@ from mcp_translate_img.virtual import (
     VIRTUAL_VERSION,
     VirtualSettings,
     boxes_of,
+    chain_name,
+    chain_window,
     merged_groups,
+    passes_through,
     pixel_digest,
+    plan_chain,
     plan_seam,
     restrict_entry,
     select_crossing,
+    select_crossing_chain,
     virtual_name,
     window_pixels,
 )
@@ -105,10 +116,34 @@ def process_virtual(
                  if str(e.get("chapter", ".")) == chapter and e.get("state") != "missing"),
                 key=lambda p: natural_key(str(pages[p].get("path"))),
             )  # fmt: skip
+            covered: set[tuple[str, str]] = set()
+            for chain in _chains(order, selected, pages, out_dir, settings):
+                try:
+                    found = _chain_union(ctx, chain, selected, chapter, out_dir, manifest,
+                                         settings)  # fmt: skip
+                except (KeyboardInterrupt, SystemExit):
+                    pj._save_manifest(out_dir, manifest)
+                    raise
+                except Exception:  # isolamento: a cadeia falha, os pares seguem
+                    logger.exception("falha na cadeia %s", "|".join(chain))
+                    continue
+                if found is None:
+                    continue
+                vpid, merged = found
+                produced.add(vpid)
+                covered.update(pairwise(chain))
+                for pid, groups in merged.items():
+                    new_merged.setdefault(pid, {}).update(groups)
+                say(f"cadeia de {len(chain)} imagens a partir de {pages[chain[0]].get('path')}: "
+                    f"{virtual[vpid].get('units', 0)} unidade(s) virtual(is)")  # fmt: skip
+                pj._save_manifest(out_dir, manifest)
             for pa, pb in pairwise(order):
                 key = f"{pa}|{pb}"
+                if (pa, pb) in covered:
+                    continue
                 if pa not in selected or pb not in selected:
-                    _carry(virtual, pa, pb, new_merged, produced)
+                    if _carry(virtual, pa, pb, new_merged, produced):
+                        covered.add((pa, pb))
                     continue
                 if pages[pa].get("state") not in _DONE or pages[pb].get("state") not in _DONE:
                     continue
@@ -162,15 +197,153 @@ def process_virtual(
 
 
 def _carry(virtual: dict[str, Any], pa: str, pb: str, merged: dict[str, dict[str, str]],
-           produced: set[str]) -> None:  # fmt: skip
-    """Par fora da seleção: mantém a união já calculada (nada é relido)."""
+           produced: set[str]) -> bool:  # fmt: skip
+    """Par fora da seleção: mantém a união já calculada (nada é relido).
+
+    Vale também para um par dentro de uma cadeia (004-D)."""
+    carried = False
     for vpid, ventry in virtual.items():
-        if ventry.get("pages") == [pa, pb] and ventry.get("state") in _DONE:
+        members = ventry.get("pages") or []
+        inside = any(x == pa and y == pb for x, y in pairwise(members))
+        if inside and ventry.get("state") in _DONE:
             produced.add(vpid)
+            carried = True
             for part in ventry.get("parts") or []:
                 pid = str(part.get("page_id"))
                 for gid in part.get("merged") or []:
                     merged.setdefault(pid, {})[str(gid)] = vpid
+    return carried
+
+
+def _image_entry(out_dir: Path, pages: dict[str, Any], pid: str,
+                 item: IngestedImage) -> dict[str, Any] | None:  # fmt: skip
+    from mcp_translate_img.translation import project as pj
+
+    analysis = pj._verified_analysis(out_dir / f"pages/{item.name}.analysis.json", pages[pid],
+                                     item)  # fmt: skip
+    return analysis["images"][0] if analysis is not None else None
+
+
+def _chains(order: list[str], selected: dict[str, IngestedImage], pages: dict[str, Any],
+            out_dir: Path, settings: VirtualSettings) -> list[list[str]]:  # fmt: skip
+    """Sequências candidatas a cadeia (3..max_images), sem sobreposição."""
+    if settings.max_images < 3:
+        return []
+    cache: dict[str, dict[str, Any] | None] = {}
+
+    def image(pid: str) -> dict[str, Any] | None:
+        if pid not in cache:
+            ok = pid in selected and pages[pid].get("state") in _DONE
+            cache[pid] = _image_entry(out_dir, pages, pid, selected[pid]) if ok else None
+        return cache[pid]
+
+    found: list[list[str]] = []
+    i = 0
+    while i < len(order) - 2:
+        k = i + 1
+        while (
+            k < len(order) - 1
+            and k - i + 1 < settings.max_images
+            and (entry := image(order[k])) is not None
+            and passes_through(entry, settings)
+        ):
+            k += 1  # fmt: skip
+        if k - i >= 2 and all(image(p) is not None for p in order[i : k + 1]):
+            found.append(order[i : k + 1])
+            i = k
+        else:
+            i += 1
+    return found
+
+
+def _chain_union(
+    ctx: _Context,
+    chain: list[str],
+    selected: dict[str, IngestedImage],
+    chapter: str,
+    out_dir: Path,
+    manifest: dict[str, Any],
+    settings: VirtualSettings,
+) -> tuple[str, dict[str, dict[str, str]]] | None:
+    from mcp_translate_img.translation import project as pj
+
+    pages, virtual, seams = manifest["pages"], manifest["virtual"], manifest["seams"]
+    if any((ctx.review.pages.get(p) or {}).get("seam_below") == "independent"
+           for p in chain[:-1]):  # fmt: skip
+        return None  # a pessoa separou alguma emenda: só pares
+    items = [selected[p] for p in chain]
+    entries = [_image_entry(out_dir, pages, p, it) for p, it in zip(chain, items, strict=True)]
+    if any(e is None for e in entries):
+        return None
+    images: list[dict[str, Any]] = [e for e in entries if e is not None]
+    plan, _diagnostic = plan_chain(images, settings)
+    if plan is None:
+        return None
+    rasters = [load_raster(it.path, expected_sha256=it.sha256) for it in items]
+    if len({r.mode for r in rasters}) != 1:
+        return None
+    pixels = chain_window([r.pixels for r in rasters], plan)
+    digest = pixel_digest(pixels)
+    vname = chain_name([it.name for it in items])
+    vpid = pj.page_id_for(vname)
+    rel = virtual_rel(vname)
+    v_key = pj._digest({
+        "version": VIRTUAL_VERSION, "settings": settings.to_dict(), "window": digest,
+        "plan": plan.to_dict(), "pages": [pages[p].get("analysis_sha256") for p in chain],
+        "ocr": pj.analysis_key(ctx, digest),
+    })  # fmt: skip
+    ventry: dict[str, Any] = virtual.get(vpid) or {"path": vname, "state": "pending"}
+    analysis = None
+    if ventry.get("analysis_key") == v_key:
+        analysis = _verified_virtual(out_dir / f"{rel}.analysis.json", ventry)
+    if analysis is None:
+        if ctx.engine is None:
+            ctx.engine, ctx.detector = ctx.make_ocr()
+        rgb = pixels[:, :, :3] if pixels.shape[2] >= 3 else pixels[:, :, :1].repeat(3, axis=2)
+        image = Image.fromarray(rgb, "RGB")
+        info = _WindowInfo(items[0].info.format, image.width, image.height)
+        item: Any = _WindowItem(1, "img-0001", vname, items[0].path, digest, info)
+        full = pj._analyze_page(ctx, item, page_id=vpid, image=image)
+        window_entry = full["images"][0]
+        crossing = select_crossing_chain(window_entry, plan, images, settings)
+        if not crossing.groups:
+            return None  # sem texto atravessando: a cadeia não existe; os pares seguem
+        kept = restrict_entry(window_entry, crossing.groups)
+        boxes = boxes_of(kept)
+        parts = []
+        for part, pid, it, entry in zip(plan.parts, chain, items, images, strict=True):
+            parts.append({
+                "page_id": pid, "path": it.name, "sha256": it.sha256, "offset_y": part.offset,
+                "window_rows": list(part.window_rows), "file_rows": list(part.file_rows),
+                "merged": merged_groups(entry, part.offset, boxes, plan.height,
+                                        settings.min_merge_cover),
+            })  # fmt: skip
+        block = {
+            "version": VIRTUAL_VERSION, "window_sha256": digest,
+            "window": {"width": plan.width, "height": plan.height, "mode": rasters[0].mode},
+            "chain": plan.to_dict(), "parts": parts,
+            "window_groups": len(window_entry.get("groups") or []),
+            "uncertain": crossing.uncertain, "settings": settings.to_dict(),
+        }  # fmt: skip
+        analysis = {**full, "images": [kept], "virtual": block}
+        pj._write_json(out_dir, f"{rel}.analysis.json", analysis)
+        ventry.update(analysis_key=v_key, analysis_sha256=pj._digest(analysis["images"]),
+                      sha256=digest, state="analyzed")  # fmt: skip
+        ventry.pop("translation_key", None)
+    virtual[vpid] = ventry
+    block = analysis["virtual"]
+    ventry.update(path=vname, chapter=chapter, pages=list(chain), version=VIRTUAL_VERSION,
+                  parts=block["parts"], uncertain=block["uncertain"])  # fmt: skip
+    previous = pj._verified_translation(out_dir / f"{rel}.translation.json", ventry, vpid, vname)
+    pj._translate_entry(ctx, vname, vpid, chapter, ventry, out_dir, analysis, previous=previous,
+                        rel=rel, extra={"virtual": block})  # fmt: skip
+    for pa, pb in pairwise(chain):
+        seams[f"{pa}|{pb}"] = {"status": "virtual", "virtual_page": vpid, "chain": len(chain),
+                               "uncertain": block["uncertain"]}  # fmt: skip
+    return vpid, {
+        str(part["page_id"]): {str(g): vpid for g in part.get("merged") or []}
+        for part in block["parts"]
+    }
 
 
 def _seam(

@@ -22,6 +22,13 @@ virtual**:
 Coordenadas: ``janela_y = y_A - (altura_A - ka)`` para *A* e ``janela_y = y_B + ka``
 para *B*.
 
+**Cadeias de 3 ou mais imagens (004-D §27, §28).** Uma fala pode atravessar uma
+imagem curta inteira (*A* → *B* → *C*). A cadeia só existe quando cada imagem do
+meio tem grupos encostados nas **duas** bordas e cabe inteira na janela. A
+janela é a cauda de *A*, as imagens do meio inteiras e o começo da última,
+limitada por ``max_images`` e ``max_window_pixels`` (área = memória). Os pares
+dentro de uma cadeia não são processados de novo (sem duplicação).
+
 Este módulo não grava arquivos e não conhece o projeto. A orquestração (cache,
 tradução, renderização distribuída e consistência do par) fica em
 ``translation/project.py`` e ``render/project.py``.
@@ -61,6 +68,10 @@ class VirtualSettings:
     min_plausibility: float = 0.5
     #: Fração da área do grupo da página coberta pela unidade virtual para ser absorvido.
     min_merge_cover: float = 0.3
+    #: 004-D §27: cadeia com no máximo N imagens (2 = só pares, como no 004-C).
+    max_images: int = 4
+    #: Área máxima da janela (px): limita a memória (largura x altura da janela).
+    max_window_pixels: int = 12_000_000
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -254,3 +265,148 @@ def virtual_name(a_path: str, b_path: str) -> str:
 
 def boxes_of(entry: Mapping[str, Any]) -> list[Box]:
     return [_box(g) for g in entry.get("groups") or []]
+
+
+# ------------------------------------------------------------------ cadeias (004-D)
+
+
+@dataclass(frozen=True, slots=True)
+class ChainPart:
+    page_index: int
+    file_rows: tuple[int, int]
+    window_rows: tuple[int, int]
+
+    @property
+    def offset(self) -> int:
+        """Somado a y do arquivo dá y na janela."""
+        return self.window_rows[0] - self.file_rows[0]
+
+
+@dataclass(frozen=True, slots=True)
+class ChainPlan:
+    width: int
+    parts: tuple[ChainPart, ...]
+    #: y das emendas na janela (entre partes consecutivas).
+    seams: tuple[int, ...]
+    edges: tuple[tuple[str, ...], ...]  # grupos encostados em alguma emenda, por imagem
+
+    @property
+    def height(self) -> int:
+        return self.parts[-1].window_rows[1]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "width": self.width,
+            "seams": list(self.seams),
+            "parts": [{"file_rows": list(p.file_rows), "window_rows": list(p.window_rows)}
+                      for p in self.parts],
+            "edge_groups": [list(e) for e in self.edges],
+        }  # fmt: skip
+
+
+def passes_through(entry: Mapping[str, Any], settings: VirtualSettings) -> bool:
+    """Imagem do meio de uma cadeia: grupos nas duas bordas e cabe inteira na janela."""
+    return (
+        int(entry.get("height", 0)) <= settings.max_window
+        and bool(edge_groups(entry, "top", settings.edge_px))
+        and bool(edge_groups(entry, "bottom", settings.edge_px))
+    )
+
+
+def plan_chain(
+    entries: Sequence[Mapping[str, Any]], settings: VirtualSettings
+) -> tuple[ChainPlan | None, dict[str, Any] | None]:
+    """Plano da janela de uma cadeia (3+ imagens), ou diagnóstico de independência."""
+    n = len(entries)
+    if n < 3 or n > settings.max_images:
+        return None, {"status": "independent", "reason": "chain_length", "detail": f"{n} imagens"}
+    if not edge_groups(entries[0], "bottom", settings.edge_px) or not edge_groups(
+        entries[-1], "top", settings.edge_px
+    ):
+        return None, None
+    if any(not passes_through(e, settings) for e in entries[1:-1]):
+        return None, None
+    widths = {int(e.get("width", 0)) for e in entries}
+    if len(widths) != 1:
+        return None, {"status": "independent", "reason": "width_mismatch",
+                      "detail": f"larguras {sorted(widths)}: sem redimensionar"}  # fmt: skip
+    width = widths.pop()
+    ends = list(edge_groups(entries[0], "bottom", settings.edge_px))
+    ends += edge_groups(entries[-1], "top", settings.edge_px)
+    extent = max(_box(g)[3] for g in ends)
+    k = int(min(settings.max_window, max(settings.min_window, extent * settings.window_factor)))
+    first_h, last_h = int(entries[0].get("height", 0)), int(entries[-1].get("height", 0))
+    ka, kb = min(k, first_h), min(k, last_h)
+    spans = [(first_h - ka, first_h)]
+    spans += [(0, int(e.get("height", 0))) for e in entries[1:-1]]
+    spans.append((0, kb))
+    total = sum(b - a for a, b in spans)
+    if width * total > settings.max_window_pixels:
+        detail = f"{width}x{total} px acima de {settings.max_window_pixels}"
+        return None, {"status": "independent", "reason": "window_too_large", "detail": detail}
+    parts, y = [], 0
+    for i, (f0, f1) in enumerate(spans):
+        parts.append(ChainPart(i, (f0, f1), (y, y + f1 - f0)))
+        y += f1 - f0
+    seams = tuple(p.window_rows[0] for p in parts[1:])
+    edges = []
+    for i, e in enumerate(entries):
+        found = []
+        if i > 0:
+            found += edge_groups(e, "top", settings.edge_px)
+        if i < n - 1:
+            found += edge_groups(e, "bottom", settings.edge_px)
+        edges.append(tuple(dict.fromkeys(str(g.get("id")) for g in found)))
+    return ChainPlan(width, tuple(parts), seams, tuple(edges)), None
+
+
+def chain_window(arrays: Sequence[NDArray[np.uint8]], plan: ChainPlan) -> NDArray[np.uint8]:
+    """Janela da cadeia (cópia). Larguras e canais iguais; nada é redimensionado."""
+    if len({a.shape[1:] for a in arrays}) != 1 or arrays[0].shape[1] != plan.width:
+        raise ValueError("imagens com largura ou canais diferentes não são unidas")
+    pieces = [arrays[p.page_index][p.file_rows[0] : p.file_rows[1]] for p in plan.parts]
+    return np.ascontiguousarray(np.concatenate(pieces, axis=0))
+
+
+def select_crossing_chain(
+    window: Mapping[str, Any],
+    plan: ChainPlan,
+    entries: Sequence[Mapping[str, Any]],
+    settings: VirtualSettings,
+) -> Crossing:
+    """Grupos que atravessam ao menos uma emenda e continuam um grupo de borda."""
+    out = Crossing()
+    edge_boxes = [
+        _shift(_box(g), part.offset)
+        for part, entry, ids in zip(plan.parts, entries, plan.edges, strict=True)
+        for g in entry.get("groups") or [] if str(g.get("id")) in ids
+    ]  # fmt: skip
+    for group in window.get("groups") or []:
+        box = _box(group)
+        top, bottom = box[1], box[1] + box[3]
+        crossed = [
+            s
+            for s in plan.seams
+            if top <= s - settings.min_cross_px and bottom >= s + settings.min_cross_px
+        ]
+        if not crossed:
+            continue
+        gid = str(group.get("id"))
+        if not any(_x_overlap(box, e) >= settings.min_x_overlap for e in edge_boxes):
+            out.uncertain.append({"group_id": gid, "reason": "sem continuidade com a borda"})
+            continue
+        language = str((group.get("language") or {}).get("language") or "und")
+        text = str(group.get("text_joined") or group.get("text") or "")
+        score = plausibility(text, language)
+        if score < settings.min_plausibility:
+            out.uncertain.append({"group_id": gid, "reason": f"leitura implausível ({score:.2f})"})
+            continue
+        out.groups.append(gid)
+    return out
+
+
+def chain_name(paths: Sequence[str]) -> str:
+    """Nome estável: ``<pasta>/<a>+<b>+<c>.virtual``."""
+    first = PurePosixPath(paths[0])
+    name = "+".join(PurePosixPath(p).name for p in paths) + VIRTUAL_SUFFIX
+    return name if str(first.parent) in ("", ".") else f"{first.parent.as_posix()}/{name}"

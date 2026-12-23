@@ -9,9 +9,10 @@
    autorizada** da parte. Cada página aplica a sua parte e passa pela própria
    verificação de pixels. Uma colisão com algo que a página já alterou recusa a
    parte.
-4. **Consistência do par**: depois das páginas, a parte tem de estar aplicada
-   nos **dois** arquivos ou em nenhum. Se só um lado aplicou, a união é recusada
-   (``dropped``, com base registrada) e esse lado é refeito sem ela. Enquanto o
+4. **Consistência do conjunto**: depois das páginas, a parte tem de estar aplicada
+   em **todos** os arquivos (dois ou mais, 004-D) ou em nenhum. Se faltou algum, a
+   união é recusada (``dropped``, com base registrada) e todos os arquivos dela são
+   refeitos sem ela. Enquanto o
    par não é conciliado (por exemplo, após uma interrupção), o manifesto marca
    ``pending``, ``render-status`` mostra a inconsistência e a exportação recusa
    as duas imagens.
@@ -269,8 +270,9 @@ def reconcile(
         record.update(dropped=True, reason=reason, applied=[])
         dropped.append(vpid)
         for pid in flags:
-            if vpid in applied_in(pages.get(pid) or {}):
-                rerender(pid, vpid)  # refeita sem a parte desta união
+            # Todas as partes são refeitas sem a união (004-D §29): também a que recusou,
+            # cuja chave ainda contava com a parte oferecida (ficaria "obsoleta").
+            rerender(pid, vpid)
         record["pending"] = False
         _write_doc_state(project, ventry, f"virtual_pair_failed: {reason}")
     return dropped
