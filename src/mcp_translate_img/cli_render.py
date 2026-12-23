@@ -177,6 +177,10 @@ def build_visual_parser() -> argparse.ArgumentParser:
     setp.add_argument("--bubble", metavar="JSON", help="polígono [[x,y],...] do balão")
     setp.add_argument("--removal-add", metavar="JSON", help="lista de polígonos a remover")
     setp.add_argument("--removal-subtract", metavar="JSON", help="polígonos a preservar")
+    setp.add_argument("--outline", type=int, metavar="PX", help="contorno (0-20 px)")
+    setp.add_argument("--shadow", metavar="JSON", help='sombra {"dx":2,"dy":2,"color":"#000000"}')
+    setp.add_argument("--curve", type=float, help="curvatura (-1 a 1)")
+    setp.add_argument("--perspective", type=float, help="perspectiva (-0.6 a 0.6)")
     _common(setp, models=False)
     clear = actions.add_parser("clear", help="remover a correção de uma unidade")
     clear.add_argument("project", type=Path)
@@ -240,13 +244,14 @@ def run_visual(args: argparse.Namespace, config: AppConfig) -> int:
         else:
             changes: dict[str, Any] = {}
             for name in ("mark", "font", "font_size", "color", "stroke", "rotation", "lines",
-                         "letter_spacing", "line_spacing", "clean_method"):  # fmt: skip
+                         "letter_spacing", "line_spacing", "clean_method", "outline",
+                         "curve", "perspective"):  # fmt: skip
                 value = getattr(args, name)
                 if value is not None:
                     changes[name] = value.replace("\\n", "\n") if name == "lines" else value
             if args.offset is not None:
                 changes["offset"] = list(args.offset)
-            for name in ("area", "bubble", "removal_add", "removal_subtract"):
+            for name in ("area", "bubble", "removal_add", "removal_subtract", "shadow"):
                 value = getattr(args, name)
                 if value is not None:
                     try:

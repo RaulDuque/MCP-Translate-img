@@ -854,6 +854,8 @@ def _render_unit(
         "background": list(bg),
         "contrast": round(ratio, 2),
     }
+    if ov is not None and ov.effects().active:
+        outcome.colors["effects"] = ov.effects().to_dict()
     if ratio < profile.min_contrast and not use_stroke:
         outcome.reasons.append(f"low_contrast {ratio:.2f}")
     dx, dy = ov.offset if ov else (0, 0)
@@ -868,6 +870,7 @@ def _render_unit(
             layout.letter_spacing if layout.letter_spacing is not None else request.letter_spacing
         ),
         rotation=angle, center=center,
+        effects=ov.effects() if ov is not None else None,
     )  # fmt: skip
     alpha = np.asarray(layer.getchannel("A")) > 0
     outside = alpha & ~area

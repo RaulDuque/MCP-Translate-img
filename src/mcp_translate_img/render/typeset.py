@@ -386,6 +386,82 @@ def _vertical(
     return None
 
 
+@dataclass(frozen=True, slots=True)
+class TextEffects:
+    """Tipografia editável de efeitos sonoros e letreiros (004-D §25).
+
+    Tudo acontece **dentro da camada de texto**: a camada continua obrigada a caber
+    na área autorizada (``text_clipped`` caso contrário), e nenhum efeito amplia a
+    máscara de remoção.
+
+    * ``outline``: contorno em px (0 = o do perfil);
+    * ``shadow``: deslocamento ``(dx, dy)`` e cor da sombra;
+    * ``curve``: arco de -1 a 1 (fração da altura do bloco; positivo = sorriso);
+    * ``perspective``: -0,6 a 0,6 (lado direito maior que o esquerdo, se positivo).
+    """
+
+    outline: int = 0
+    shadow: tuple[int, int] | None = None
+    shadow_color: tuple[int, int, int] = (0, 0, 0)
+    curve: float = 0.0
+    perspective: float = 0.0
+
+    @property
+    def active(self) -> bool:
+        return bool(self.outline or self.shadow or self.curve or self.perspective)
+
+    def to_dict(self) -> dict[str, Any]:
+        data: dict[str, Any] = {}
+        if self.outline:
+            data["outline"] = self.outline
+        if self.shadow:
+            color = "#{:02x}{:02x}{:02x}".format(*self.shadow_color)
+            data["shadow"] = {"dx": self.shadow[0], "dy": self.shadow[1], "color": color}
+        if self.curve:
+            data["curve"] = round(self.curve, 3)
+        if self.perspective:
+            data["perspective"] = round(self.perspective, 3)
+        return data
+
+
+def _warp(layer: Image.Image, effects: TextEffects) -> Image.Image:
+    """Curvatura e perspectiva por remapeamento do bloco de texto (sem sair da camada)."""
+    import cv2
+    import numpy as np
+
+    box = layer.getbbox()
+    if box is None:
+        return layer
+    x0, y0, x1, y1 = box
+    w, h = x1 - x0, y1 - y0
+    pad = int(abs(effects.curve) * h + abs(effects.perspective) * h / 2) + 2
+    top, bottom = max(0, y0 - pad), min(layer.height, y1 + pad)
+    region = np.asarray(layer.crop((x0, top, x1, bottom)))
+    rh = bottom - top
+    xs, ys = np.meshgrid(np.arange(w, dtype=np.float32), np.arange(rh, dtype=np.float32))
+    u = (2 * xs / max(w - 1, 1)) - 1  # -1 a 1
+    cy = (y0 + y1) / 2 - top
+    scale = 1 + effects.perspective * u
+    lift = effects.curve * h * (1 - u * u)  # sorriso: as pontas sobem
+    src_y = cy + (ys - cy + lift - effects.curve * h) / np.maximum(scale, 0.2)
+    out = cv2.remap(region, xs, src_y.astype(np.float32), cv2.INTER_LINEAR,
+                    borderMode=cv2.BORDER_CONSTANT, borderValue=(0, 0, 0, 0))  # fmt: skip
+    result = layer.copy()
+    result.paste(Image.fromarray(np.ascontiguousarray(out), "RGBA"), (x0, top))
+    return result
+
+
+def _with_shadow(layer: Image.Image, effects: TextEffects) -> Image.Image:
+    assert effects.shadow is not None
+    dx, dy = effects.shadow
+    alpha = layer.getchannel("A")
+    shadow = Image.new("RGBA", layer.size, (*effects.shadow_color, 0))
+    moved = Image.new("L", layer.size, 0)
+    moved.paste(alpha, (dx, dy))
+    shadow.putalpha(moved)
+    return Image.alpha_composite(shadow, layer)
+
+
 def draw_layout(
     layout: TextLayout,
     fonts: FontManager,
@@ -396,6 +472,7 @@ def draw_layout(
     letter_spacing: float = 0.0,
     rotation: float = 0.0,
     center: tuple[int, int] | None = None,
+    effects: TextEffects | None = None,
 ) -> Image.Image:
     """Camada RGBA transparente com o texto (para composição e exportação)."""
     layer = Image.new("RGBA", canvas_size, (0, 0, 0, 0))
@@ -404,6 +481,10 @@ def draw_layout(
     font = fonts.load(layout.font, layout.size)
     draw = ImageDraw.Draw(layer)
     stroke = layout.stroke_width if stroke_fill is not None else 0
+    if effects is not None and effects.outline:
+        stroke = effects.outline
+        if stroke_fill is None:  # contorno pedido sem cor: o oposto do preenchimento
+            stroke_fill = (0, 0, 0) if sum(fill) > 382 else (255, 255, 255)
     for line in layout.lines:
         if layout.vertical:
             for i, ch in enumerate(line.text):
@@ -419,6 +500,10 @@ def draw_layout(
         else:
             draw.text((line.x, line.y), line.text, font=font, fill=(*fill, 255),
                       stroke_width=stroke, stroke_fill=(*(stroke_fill or fill), 255))  # fmt: skip
+    if effects is not None and (effects.curve or effects.perspective):
+        layer = _warp(layer, effects)
+    if effects is not None and effects.shadow:
+        layer = _with_shadow(layer, effects)
     if rotation:
         layer = layer.rotate(rotation, resample=Image.Resampling.BICUBIC, center=center)
     return layer

@@ -520,3 +520,41 @@ def test_lama_experimental_needs_explicit_file_and_consent(tmp_path: Path) -> No
     unit = soft["units"][0]
     assert unit["clean"]["method"] == "ai", unit["reasons"]
     assert "ai_inpainting" in unit["reasons"] and "experimental_model" in unit["reasons"]
+
+
+def test_sfx_typography_effects_are_editable_and_stay_inside_the_area(
+    translated: tuple[Path, Path, FakeEngine],
+) -> None:
+    """004-D §25: contorno, sombra, curvatura e perspectiva por unidade; a camada
+    continua obrigada a caber na área (senão, original e text_clipped)."""
+    work, out, _engine = translated
+    originals = _hash_tree(work)
+    rp.render_project(out, options=V9)
+    _pid, unit = _page_and_unit(out)
+    doc_path = out / "pages/Capítulo 001/001.png.render.json"
+    plain = json.loads(doc_path.read_text("utf-8"))["units"][0]
+    res = run_cli("visual", "set", str(out), unit, "--mark", "approved", "--outline", "3",
+                  "--shadow", '{"dx": 2, "dy": 2, "color": "#303030"}',
+                  "--curve", "0.15", "--perspective", "0.2")  # fmt: skip
+    assert res.returncode == 0, res.stderr
+    rp.render_project(out, options=V9)
+    styled = json.loads(doc_path.read_text("utf-8"))["units"][0]
+    assert styled["colors"]["effects"] == {
+        "outline": 3, "shadow": {"dx": 2, "dy": 2, "color": "#303030"},
+        "curve": 0.15, "perspective": 0.2,
+    }  # fmt: skip
+    if styled["state"] == "rendered":
+        assert styled["text_bbox"] != plain["text_bbox"], "efeito muda a camada de texto"
+    else:  # efeito grande demais para a área: original preservado, nunca máscara maior
+        assert any(r.startswith("text_clipped") for r in styled["reasons"])
+    # Arquivo editado à mão com valor fora da faixa: recusado na leitura.
+    bad = run_cli("visual", "set", str(out), unit, "--curve", "3")
+    assert bad.returncode != 0
+    assert _hash_tree(work) == originals, "originais intactos"
+
+
+def _hash_tree(root: Path) -> dict[str, str]:
+    import hashlib
+
+    return {p.as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in sorted(root.rglob("*")) if p.is_file()}  # fmt: skip

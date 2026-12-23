@@ -725,3 +725,25 @@ def test_long_page_keeps_cropped_layers_and_local_masks() -> None:
     assert_preserved_outside(raster, result)
     alpha = np.asarray(result.text_layer.getchannel("A")) > 0
     assert alpha[:1500].any() and alpha[1500:].any()
+
+
+def test_text_effects_change_only_the_text_layer() -> None:
+    """004-D §25: efeitos agem na camada de texto; sem efeito, a camada é a de antes."""
+    from mcp_translate_img.render.typeset import TextEffects, draw_layout
+
+    image, units = make_page((400, 300), [Bubble(["BOOM"], (200, 150), "BUM", font_size=40)])
+    _raster, result = render(image, units)
+    layout_doc = result.outcomes[0].layout
+    assert layout_doc is not None
+    from mcp_translate_img.render.fonts import FontManager
+
+    fonts = FontManager()
+    kwargs = {"fill": (0, 0, 0), "stroke_fill": None}
+    base = draw_layout(layout_doc, fonts, (400, 300), **kwargs)  # type: ignore[arg-type]
+    same = draw_layout(layout_doc, fonts, (400, 300), effects=TextEffects(), **kwargs)  # type: ignore[arg-type]
+    assert np.array_equal(np.asarray(base), np.asarray(same))
+    for effects in (TextEffects(outline=3), TextEffects(shadow=(3, 3)),
+                    TextEffects(curve=0.3), TextEffects(perspective=0.4)):  # fmt: skip
+        layer = draw_layout(layout_doc, fonts, (400, 300), effects=effects, **kwargs)  # type: ignore[arg-type]
+        assert not np.array_equal(np.asarray(base), np.asarray(layer)), effects
+        assert layer.getbbox() is not None

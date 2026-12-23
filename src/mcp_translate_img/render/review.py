@@ -15,6 +15,8 @@ Formato (versão 1)::
         "font": "comic-neue-bold", "font_size": 22, "color": "#000000",
         "stroke": "none|auto|always", "rotation": -5.0, "offset": [0, 4],
         "lines": "texto com\\nquebras", "letter_spacing": 0.5, "line_spacing": 1.1,
+        "outline": 3, "shadow": {"dx": 2, "dy": 2, "color": "#000000"},
+        "curve": 0.2, "perspective": -0.1,
         "clean_method": "auto|uniform|gradient|telea|ns|ai|preserve",
         "removal_add": [[[x,y],...]], "removal_subtract": [[[x,y],...]],
         "area": [[x,y],...], "bubble": [[x,y],...],
@@ -47,7 +49,7 @@ MAX_REVIEW_BYTES = 32 * 1024 * 1024
 _EDITABLE = (
     "mark", "font", "font_size", "color", "stroke", "rotation", "offset", "lines",
     "letter_spacing", "line_spacing", "clean_method", "removal_add", "removal_subtract",
-    "area", "bubble",
+    "area", "bubble", "outline", "shadow", "curve", "perspective",
 )  # fmt: skip
 
 
@@ -75,6 +77,21 @@ class UnitVisualOverride:
     removal_subtract: list[list[Point]] = field(default_factory=list)
     area: list[Point] | None = None
     bubble: list[Point] | None = None
+    #: 004-D §25: tipografia de efeitos (contorno, sombra, curvatura, perspectiva).
+    outline: int = 0
+    shadow: tuple[int, int, str] | None = None
+    curve: float = 0.0
+    perspective: float = 0.0
+
+    def effects(self) -> Any:
+        from mcp_translate_img.render.typeset import TextEffects
+
+        color = parse_color(self.shadow[2]) if self.shadow else None
+        return TextEffects(
+            outline=self.outline,
+            shadow=(self.shadow[0], self.shadow[1]) if self.shadow else None,
+            shadow_color=color or (0, 0, 0), curve=self.curve, perspective=self.perspective,
+        )  # fmt: skip
 
 
 def unit_basis(unit: Mapping[str, Any], text: str) -> str:
@@ -162,6 +179,20 @@ def _apply_field(ov: UnitVisualOverride, key: str, value: Any, where: str) -> No
         setattr(ov, key, [_polygon(p, here) for p in value])
     elif key in ("area", "bubble"):
         setattr(ov, key, _polygon(value, here))
+    elif key == "outline":
+        ov.outline = int(_number(value, 0, 20, here))
+    elif key == "shadow":
+        if not isinstance(value, dict) or set(value) - {"dx", "dy", "color"}:
+            raise VisualReviewError(f"{here}: {{dx, dy, color}} esperado")
+        color = value.get("color", "#000000")
+        if not isinstance(color, str) or parse_color(color) is None:
+            raise VisualReviewError(f"{here}: cor deve ser #rrggbb")
+        ov.shadow = (int(_number(value.get("dx", 2), -40, 40, here)),
+                     int(_number(value.get("dy", 2), -40, 40, here)), color)  # fmt: skip
+    elif key == "curve":
+        ov.curve = _number(value, -1, 1, here)
+    elif key == "perspective":
+        ov.perspective = _number(value, -0.6, 0.6, here)
 
 
 def empty_review() -> dict[str, Any]:
