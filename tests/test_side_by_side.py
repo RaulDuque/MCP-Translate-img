@@ -34,7 +34,17 @@ def test_side_by_side_copies_images_untouched_and_lists_texts(tmp_path: Path) ->
         assert _sha(copy) == _sha(original), "cópia idêntica byte a byte"
     page = (dest / "Capítulo_001.html").read_text(encoding="utf-8")
     assert "PAGE 1 OK" in page and 'class="card' in page
-    for control in ('data-filter="speech"', 'data-filter="untr"', 'id="overlay"', 'id="font"'):
+    for control in (
+        'data-filter="speech"',
+        'data-filter="untr"',
+        'id="overlay"',
+        'id="font"',
+        'id="ovnew"',
+        'id="ovdel"',
+        'id="pickbg"',
+        'id="rot"',
+        'id="ovexport"',
+    ):
         assert control in page, control
     assert "http://" not in page and "https://" not in page, "nenhum recurso externo"
     assert 'class="box"' in page and "imagens/Capítulo 001/001.png" in page
