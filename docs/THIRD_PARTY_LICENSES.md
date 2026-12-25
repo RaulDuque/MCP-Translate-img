@@ -81,6 +81,8 @@ Modelos avaliados e **recusados**:
 
 Nenhum desses é usado. Decisão do proprietário: modelos sem licença declarada ficam só em caráter experimental, com autorização individual, e nenhum foi autorizado.
 
+> Atualização do 004-D: uma conversão ONNX do LaMa foi autorizada **só** em caráter experimental. Veja "Modelos do checkpoint 004-D" abaixo.
+
 ## Motor contextual local (004-B, experimental e opcional)
 
 Nada aqui é dependência do pacote nem vai para o repositório. O usuário instala o
@@ -126,6 +128,52 @@ Modelos vistos e **não usados**: Qwen2.5-3B (licença "other", Qwen Research), 
 Gemma 3 (licença própria "gemma", com termos de uso adicionais), Ministral-3-8B e
 Qwen3-8B (não avaliados por falta de tempo, não por licença) e Qwen3.6-35B-A3B (19 GB,
 acima do orçamento de memória). A avaliação está em `docs/CONTEXTUAL_TRANSLATION.md`.
+
+## Modelos do checkpoint 004-D (opcionais)
+
+Nenhum destes arquivos vai para o repositório, e o programa não baixa nenhum deles:
+o usuário obtém o arquivo e informa o caminho. Tamanho e SHA-256 estão fixados no
+código. Os hashes abaixo foram reconferidos em 25/12/2026 contra cópias locais dos
+arquivos.
+
+### Projetores multimodais (mmproj)
+
+Catálogo `MMPROJ_MODELS` em `translation/llm.py`. O projetor deixa o mesmo
+`llama-server` ler recortes de imagem (`translate-img project verify-ocr
+--vlm-model … --vlm-mmproj …`). Arquivo fora do catálogo só roda com
+`--accept-unverified-model`.
+
+| Componente | Arquivo | Tamanho / SHA-256 | Origem | Licença declarada |
+|---|---|---|---|---|
+| Projetor do Qwen3.5-4B (Q8_0) | `mmproj-Qwen3.5-4B-Q8_0.gguf` | 366.894.560 B, `5a5ba634d46f9888599963bfc52194eadf099e1efdbee46d71957d911cf62654` | `huggingface.co/ggml-org/Qwen3.5-4B-GGUF` @ `8d43d974efc4` | Apache-2.0 (cartão do repositório; base `Qwen/Qwen3.5-4B`) |
+| Projetor do Gemma 4 12B it (QAT Q4_0) | `mmproj-gemma-4-12b-it-qat-q4_0.gguf` | 175.115.616 B, `cb018338a7538a9814d994bfe54644c71eb7ed54e31eae2f721e45fd3c260da7` | `huggingface.co/google/gemma-4-12B-it-qat-q4_0-gguf` @ `29d097773436` | Apache-2.0 (cartão do repositório oficial do Google) |
+
+**Situação:** autorizados pelo proprietário para avaliação e integração, **sujeitos**
+a validação técnica e à confirmação da licença. Os termos do modelo-base (seção
+"Reconfirmação nos termos oficiais", acima) valem também para o projetor.
+
+### Experimentais (licença dos pesos não comprovada)
+
+| Componente | Arquivo | Tamanho / SHA-256 | Origem | Código | Pesos |
+|---|---|---|---|---|---|
+| LaMa, conversão ONNX (`lama-experimental`, `render/inpaint_models.py → EXPERIMENTAL`) | `inpainting_lama_2025jan.onnx` | 92.591.623 B, `7df918ac3921d3daf0aae1d219776cf0dc4e4935f035af81841b40adcf74fdf2` | OpenCV Zoo (`models/inpainting_lama`), conversão ONNX do LaMa | Apache-2.0 (LaMa, `advimman/lama`) | **não comprovada integralmente**: os pesos originais não declaram licença; o cartão Apache-2.0 da conversão não basta |
+| PARSeq do docTR via OnnxTR (`onnxtr-parseq`, `ocr/engines.py → PARSEQ_MODEL`) | `parseq-06b6a44c.onnx` | 96.486.255 B, `06b6a44c2d38a52ce49d5f779d8a30ab2d76ff69acf8d148cd151d5aa9fb9c9e` | https://github.com/felixdittrich92/OnnxTR/releases/tag/v0.9.0 | Apache-2.0 (OnnxTR, docTR) | **não declarada** |
+
+**Situação:** só experimentais, com autorização individual do proprietário para
+avaliação local. São opcionais, ficam desligados por padrão e estão **fora de
+qualquer distribuição comercial** até a licença dos pesos ser regularizada.
+
+- LaMa: só com `--inpainting lama-experimental --inpainting-model ARQ
+  --accept-experimental-weights`. Toda unidade limpa por ele recebe o motivo
+  `experimental_model`. Treinado no Places2 (cenas naturais). Detalhes em
+  [ADVANCED_INPAINTING.md](ADVANCED_INPAINTING.md).
+- PARSeq: só com `translate-img project verify-ocr --parseq ARQ`. Um arquivo com
+  SHA-256 diferente do fixado é recusado. As leituras ficam em
+  `ocr-verification.json` (motor `onnxtr-parseq`, família `doctr`). Diferente do
+  LaMa, o PARSeq não exige uma opção de consentimento à parte: informar o arquivo
+  já é a escolha explícita.
+
+Esta leitura é técnica e **não** é parecer jurídico.
 
 ## Extra `[dev]`: só para desenvolvimento
 

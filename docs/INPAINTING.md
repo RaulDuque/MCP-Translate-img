@@ -58,7 +58,10 @@ Modelos avaliados e **não** incluídos:
 
 - LaMa: os pesos originais não declaram licença. As versões ONNX com cartão Apache-2.0
   (Carve/LaMa-ONNX, opencv/inpainting_lama) são derivadas desses pesos e têm entrada
-  fixa de 512×512. Ficam fora por precaução de licença.
+  fixa de 512×512. Ficam fora da distribuição por precaução de licença. **004-D:** a
+  versão do OpenCV Zoo foi autorizada pelo proprietário só em caráter experimental
+  (opcional, desligada por padrão, fora da distribuição comercial); ver
+  [ADVANCED_INPAINTING.md](ADVANCED_INPAINTING.md).
 - Modelos específicos de mangá: os checkpoints são *pickle*, com dados de treino de
   origem desconhecida ou código GPL.
 
