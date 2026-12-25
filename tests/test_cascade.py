@@ -234,7 +234,7 @@ def test_project_cascade_runs_in_stages_and_resumes(
         "o que o 1º modelo resolveu não sobe para o 2º"
     )
     manifest = json.loads((out / "project.json").read_text(encoding="utf-8"))
-    assert manifest["cascade"]["stage"] == 2 and manifest["cascade"]["stage1_cache_misses"] == 0
+    assert manifest["cascade"]["stage"] == 3 and manifest["cascade"]["stage1_cache_misses"] == 0
     assert manifest["settings"]["cascade_model"] == "b.gguf"
     assert (out / "llm-cache.sqlite").is_file()
     page = json.loads((out / "pages/Capitulo-1/1.png.translation.json").read_text("utf-8"))
@@ -253,6 +253,33 @@ def test_project_cascade_runs_in_stages_and_resumes(
                            detector=FakeDetector(), provider=EchoProvider())  # fmt: skip
     assert len(again.reused) == 4 and not again.processed
     assert log["started"] == [] and log["asked"] == []
+
+
+def test_cascade_rerun_after_completion_asks_first_model_for_new_pages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Concluída a cascata, páginas novas passam de novo pelo 1º modelo (estágio 1)."""
+    import json
+
+    from mcp_translate_img.translation import project as pj
+    from tests.test_analysis import FakeDetector
+    from tests.test_project import fake_engine, make_work
+
+    log = _fake_server(monkeypatch)
+    monkeypatch.setattr(pj, "verify_server_binary", lambda s: None, raising=False)
+    work = make_work(tmp_path / "obra", chapters=2, pages=1)
+    out = tmp_path / "saida"
+    opts = _cascade_options(tmp_path)
+    pj.run_project(work, out, opts, engine=fake_engine(2, 2),
+                   detector=FakeDetector(), provider=EchoProvider())  # fmt: skip
+    make_work(work, chapters=2, pages=2)  # chega uma página nova por capítulo
+    log["asked"].clear()
+    again = pj.run_project(work, out, opts, engine=fake_engine(2, 2),
+                           detector=FakeDetector(), provider=EchoProvider())  # fmt: skip
+    assert not again.failed
+    assert any(a.startswith("a.gguf:") and "Chapter 1 page 2" in a for a in log["asked"])
+    manifest = json.loads((out / "project.json").read_text(encoding="utf-8"))
+    assert manifest["cascade"]["stage"] == 3 and manifest["cascade"]["stage1_cache_misses"] == 0
 
 
 def test_cascade_requires_both_models(tmp_path: Path) -> None:

@@ -18,7 +18,7 @@ máquina.
 | `hybrid` | o motor rápido traduz tudo; o modelo local dá uma **segunda opinião** só às unidades encaminhadas (critério de 004-C abaixo); a versão não adotada fica em `alternatives` | rápido + contextual em ~15–25% das unidades |
 
 ```
-translate-img project run OBRA SAIDA --target pt-BR --style pt-BR-v9 \
+translate-img project run OBRA --output SAIDA --to pt-BR --style pt-BR-v9 \
     --contextual full --llm-server C:\llm\llama-server.exe \
     --llm-model C:\llm\gemma-4-12b-it-qat-q4_0.gguf --llm-gpu-layers 99
 ```

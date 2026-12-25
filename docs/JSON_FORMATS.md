@@ -13,6 +13,7 @@ Todos os formatos têm `schema` e versão. A leitura recusa esquema desconhecido
 | `install.json` de pacote de tradução | `mcp-translate-img/mt-package` | 1 | `mt-models prepare` |
 | `render.json`, `pages/*.render.json` | `mcp-translate-img/render` | 1.0 | `render`, `project render` (Fase 4) |
 | `visual-review.json` | `mcp-translate-img/visual-review` | 1.0 | usuário / `visual` (veja `docs/VISUAL_REVIEW.md`) |
+| `ocr-verification.json` | `mcp-translate-img/ocr-verification` | 1.0 | `project verify-ocr` (004-D; veja o fim deste documento) |
 
 ## `analysis.json` como entrada da tradução
 
@@ -46,7 +47,7 @@ A validação (`translation/analysis_input.py`) confere:
 | `styled_translation` | depois do perfil de estilo |
 | `final_translation` | revisão manual |
 | `status` | `translated`, `needs_review`, `failed`, `skipped`, `reviewed`, `approved` |
-| `origin` | `machine`, `memory`, `manual`, `none` |
+| `origin` | `machine`, `memory`, `manual`, `sfx_glossary` (004-D), `none` |
 | `route` | pacotes usados (ex.: `["opus_ko_en", "en_pb"]`) |
 | `needs_review`, `review_reasons`, `warnings` | alertas |
 | `applied_rules`, `not_applied_rules` | rastreio do estilo (regras aplicadas e não aplicadas, com motivo) |
@@ -190,4 +191,143 @@ fica **obsoleta** e é listada em vez de aplicada. Detalhes em `docs/VISUAL_REVI
 - Relatório de `project run/resume` (`--json`): `stages` traz o tempo de parede por
   etapa (`ocr_first_pass_and_layout`, `ocr_second_pass`, `translation`,
   `virtual_union`; veja L66), e `llm_units` traz as unidades enviadas ao modelo local.
+
+## Alterações do checkpoint 004-D
+
+Nenhum esquema mudou de versão: todos os campos novos são **opcionais** e só
+aparecem quando a função correspondente foi usada. Arquivos anteriores continuam
+legíveis sem migração. O caminho inverso não vale: `review.json` e
+`visual-review.json` recusam campos desconhecidos, então uma versão anterior do
+programa recusa arquivos que já usam os campos novos.
+
+### `ocr-verification.json` (novo, raiz do projeto)
+
+Gravado por `translate-img project verify-ocr` (`ocr/verify.py`). Só as unidades com
+origem suspeita (ou já verificadas antes) e sem correção manual da origem são relidas.
+
+| Campo | Tipo | Significado |
+|---|---|---|
+| `schema`, `schema_version` | texto | `mcp-translate-img/ocr-verification`, `1.0` |
+| `engines` | lista de objetos | identidade dos motores usados (`name`, `family` e, conforme o motor, `detector`, `model`, `mmproj`; só nomes de arquivo). Motores diferentes na execução seguinte → tudo é relido |
+| `updated_at` | texto (UTC) | última gravação |
+| `summary` | objeto | contagem de unidades por estado |
+| `units` | objeto | por id de unidade, o registro abaixo |
+
+Registro por unidade (`ocr/reconcile.py`, `RECONCILE_VERSION = "1"`):
+
+| Campo | Tipo | Significado |
+|---|---|---|
+| `version` | texto | versão da reconciliação |
+| `state` | texto | `manual`, `confirmed`, `contested`, `same_family_only`, `suggestion_only`, `disagreement`, `no_text`, `unread` |
+| `text` | texto ou `null` | leitura escolhida; `null` sem concordância |
+| `supported_by` | lista | famílias que sustentam o texto (vazia sem escolha) |
+| `lifts_suspicion` | booleano | `true` só em `manual` e `confirmed` |
+| `reason` | texto | explicação legível |
+| `readings[]` | lista | cada leitura: `engine`, `family`, `model`, `profile`, `kind` (`visual`/`visual_llm`), `text`, `confidence` (ou `null`), `confidence_scale`, `preprocessing`, `seconds` e, se houver, `geometry`, `warnings`, `limitations`, `extra`. A primeira é sempre a da primeira passagem (`engine: "primeira-passagem"`) |
+| `same_as_source` | booleano | o texto escolhido é igual (normalizado) ao `source_text` |
+| `source_digest` | texto | 16 hex do SHA-256 do `source_text` lido; registro de outro texto é ignorado |
+| `failures` | lista de texto | motores que falharam neste recorte (opcional) |
+
+**`contested`:** duas famílias concordam, mas um terceiro motor de outra família,
+capaz de ler a escrita em questão, vê **outra escrita** (2 letras ou mais). Nada é
+confirmado; a suspeita continua.
+
+**Compatibilidade:** sem o arquivo, nada muda. Arquivo ilegível ou com outro `schema`
+é ignorado com aviso (a versão não é conferida). O digest dos registros só entra na
+chave de tradução quando há registros, então projetos sem verificação mantêm as
+chaves antigas.
+
+### Unidade de tradução (`translation.json`, `pages/*.translation.json`)
+
+| Campo | Tipo | Significado | Sem o campo |
+|---|---|---|---|
+| `ocr_verification` | objeto (opcional) | efeito da verificação nesta unidade: `state`, `supported_by` e, se `confirmed`, `lifted` (alertas de suspeita retirados; entra `ocr_verified` em `source_alerts`) **ou** `suggestion` (leitura confirmada diferente; nada é trocado) | unidade não verificada |
+| `sfx` | objeto (opcional) | adaptação de efeito sonoro pelo glossário (`translation/sfx.py`, versão `"1"`): `original`, `reading`, `adaptation`, `entry`, `type` (`sound`/`voice`/`mimetic`), `sound`, `equivalent`, `alternatives` e, se houver, `notes` | efeito não adaptado |
+| `origin: "sfx_glossary"` | texto | texto veio do glossário de SFX. Com `equivalent: true`, a unidade recebe `preservation: {kind: "policy", …}` e conta como concluída, não como traduzida | — |
+| `alternatives[].stage` | inteiro (opcional) | estágio da cascata (1 ou 2) em que o registro foi feito | modo `hybrid` ou anterior ao 004-D |
+| `alternatives[].replaced_by` | texto (opcional) | o motor indicado substituiu este texto (o registro guarda o texto anterior, com `adopted: false`) | — |
+| `alternatives[].routed` | lista | pode conter `user_requested` (pessoa pediu o motor contextual; adoção com `reason: "user_requested"`, desde que não introduza problema) | — |
+
+Nível da página:
+
+- `cascade_context` (lista, só em `contextual: cascade`): falas deixadas como
+  contexto para as páginas seguintes. É sempre a do estágio 1; o estágio 2 a relê
+  do arquivo.
+- `settings.sfx` (`{target, entries, version}` ou `null`) e
+  `settings.ocr_verification` (número de registros, só quando existe).
+- Chave de tradução: ganha `sfx` (digest do glossário de SFX, quando ligado e
+  existente) e `ocr_verification` (digest da verificação, quando existe). Com o
+  glossário de SFX ligado por padrão, páginas de destinos que têm glossário
+  (hoje `pt-BR`) ficam obsoletas uma vez. A tradução automática anterior é
+  reaproveitada se a `machine_identity` não mudou.
+- Uma unidade cuja tradução atual veio de um motor de revisão (`replaced_by`) não é
+  reaproveitada como saída do motor rápido.
+
+### Escolha de motor por unidade (`review.json`)
+
+| Campo | Tipo | Significado | Sem o campo |
+|---|---|---|---|
+| `units[...].engine` | `"fast"` ou `"contextual"` | motor pedido para a retradução (L65). `fast`: a unidade nunca vai ao modelo. `contextual`: vai ao 1º modelo de revisão mesmo sem problema detectado (só com projeto em `hybrid` ou `cascade`; origem suspeita e texto revisado ficam de fora) | roteamento automático |
+
+Gravado por `editor.request_retranslation(..., engine=...)` ou à mão. O comando
+`review retranslate` não grava esse campo. O editor expõe o valor como
+`engine_requested`. O campo entra no `page_digest`, então mudar a escolha torna a
+tradução da página obsoleta.
+
+### Cascata (`project.json`)
+
+| Campo | Tipo | Significado |
+|---|---|---|
+| `settings.contextual` | texto | ganha o valor `cascade` |
+| `settings.cascade_model` | texto (opcional) | nome do arquivo do 2º modelo (só em `cascade`) |
+| `settings.sfx_glossary` | booleano | glossário de SFX ligado; ausente = `true` na retomada |
+| `cascade.models` | lista | nomes dos dois modelos |
+| `cascade.stage` | 1, 2 ou 3 | estágio atual (a retomada continua dele); 3 = concluída, e a execução seguinte recomeça pelo estágio 1 reaproveitando as páginas concluídas |
+| `cascade.stage2_reviser` | lista de objetos | identidade dos motores do estágio 2 da última cascata concluída |
+| `cascade.stage1_started_at`, `stage1_finished_at`, `stage2_finished_at` | texto (UTC) | marcos de tempo |
+| `cascade.stage1_summary` | objeto | `processed`, `reused`, `failed` do estágio 1 |
+| `cascade.stage1_cache_misses` | inteiro | respostas do 1º modelo que faltaram no cache local no estágio 2 |
+
+Projetos sem cascata não têm o bloco `cascade`, e a identidade da tradução não muda
+para eles.
+
+### Renderização (`render.json`, `visual-review.json`)
+
+| Arquivo → campo | Tipo | Significado |
+|---|---|---|
+| `render.json → units[].clean.background` | objeto (opcional) | classe do fundo: `kind`, `confidence`, `reasons`, `strategy` ([ADVANCED_INPAINTING.md](ADVANCED_INPAINTING.md)) |
+| `render.json → units[].clean.method` | texto | ganha `pattern` (trama periódica) |
+| `render.json → units[].layout.tight`, `layout.letter_spacing` | booleano, número (opcionais) | composição apertada depois de não caber no normal (motivo `tight_typography`) |
+| `render.json → units[].colors.effects` | objeto (opcional) | efeitos aplicados: `outline`, `shadow {dx, dy, color}`, `curve`, `perspective` |
+| `render.json → units[].complement` | `true` (opcional) | tradução complementar: o original não é removido (motivo `complementary_translation`) |
+| `render.json → units[].reasons` | lista | novos códigos: `experimental_model`, `complementary_translation`, `complement_needs_area`, `tight_typography` |
+| `render.json → settings.inpainting` | objeto | com o LaMa, traz `experimental: true`, arquivo, SHA-256 e licença declarada |
+| `visual-review.json → pages[...].units[...].mark` | texto | ganha `complement`; sem `area` desenhada, a unidade fica preservada com `complement_needs_area` |
+| `visual-review.json → pages[...].units[...].outline`, `shadow`, `curve`, `perspective` | inteiro 0–20; `{dx, dy, color}`; −1 a 1; −0,6 a 0,6 | tipografia de efeitos por unidade |
+| `visual-review.json → pages[...].units[...].clean_method` | texto | aceita `pattern` |
+
+`RENDER_ENGINE_VERSION` passou para `phase4-d1`: renderizações anteriores ficam
+obsoletas e são refeitas.
+
+**Métricas (`project metrics`, `coverage.py`):** o resumo ganha
+`complementary_translations`, e o complemento entra em `failures` como
+`complementary_translation`. Saídas sem o campo `complement` são contadas como antes.
+
+### Cadeias virtuais de 3 ou mais imagens
+
+`translation/virtual_project.py` e `virtual.py`. Formato base em
+[VIRTUAL_PAGES.md](VIRTUAL_PAGES.md).
+
+| Arquivo → campo | Tipo | Significado |
+|---|---|---|
+| nome da página virtual | texto | `<pasta>/<a>+<b>+<c>….virtual` (antes, só `<a>+<b>`) |
+| `project.json → virtual[...].pages` | lista de ids | de 2 a 16 páginas, sem repetição; fora disso o manifesto é recusado |
+| `project.json → virtual[...].parts` | lista | uma parte por imagem (`page_id`, `path`, `sha256`, `offset_y`, `window_rows`, `file_rows`, `merged`) |
+| `project.json → seams["<a>\|<b>"].chain` | inteiro (opcional) | número de imagens da cadeia que cobre o par |
+| `virtual/*.virtual.analysis.json → virtual.chain` | objeto | plano da cadeia: `width`, `seams` (y das emendas na janela), `parts` (`file_rows`, `window_rows`), `edge_groups`. Num par, o bloco continua sendo `virtual.seam` |
+| `virtual.settings.max_images`, `max_window_pixels` | inteiros | teto de imagens (padrão 4) e da área da janela (padrão 12 milhões de px) |
+
+`VIRTUAL_VERSION` continua `"1"`. Projetos do 004-C (só pares) são lidos sem
+mudança. Os pares dentro de uma cadeia não são processados de novo. A renderização
+aplica a unidade virtual em **todas** as imagens da cadeia ou em nenhuma.
 
