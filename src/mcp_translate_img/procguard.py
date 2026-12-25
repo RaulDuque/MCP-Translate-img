@@ -62,6 +62,8 @@ def _linux_preexec() -> Callable[[], None] | None:
 
 
 def _windows_job(proc: subprocess.Popen[bytes]) -> bool:  # pragma: no cover - só Windows
+    if sys.platform != "win32":  # também orienta o mypy em outros sistemas
+        return False
     import ctypes
     from ctypes import wintypes
 
