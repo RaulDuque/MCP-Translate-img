@@ -532,6 +532,9 @@ class _Context:
     reviser: Any = None
     #: 004-D: estágio da cascata em execução (1: só o 1º modelo; 2: os dois).
     cascade_stage: int | None = None
+    #: 004-D: motores do estágio 2 da última cascata concluída. Numa nova execução, o
+    #: estágio 1 reaproveita as páginas que já terminaram o estágio 2 com eles.
+    cascade_done: list[dict[str, Any]] | None = None
     #: Últimas falas traduzidas de cada capítulo (contexto; nunca cruza capítulos).
     recent: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
     #: 004-C §22: tempos por etapa e unidades enviadas ao modelo local (relatório).
@@ -663,7 +666,11 @@ def translation_key(
     page_id: str,
     languages: set[str],
     merged: Mapping[str, str] | None = None,
+    *,
+    as_done: bool = False,
 ) -> str:
+    """Identidade da tradução de uma página. ``as_done``: a chave que a página teria
+    ao fim do estágio 2 da última cascata concluída (``ctx.cascade_done``)."""
     provider = ctx.provider
     assert provider is not None
     routes: dict[str, Any] = {}
@@ -685,7 +692,11 @@ def translation_key(
             "review": ctx.review.page_digest(page_id),
             "chapter_depth": ctx.options.chapter_depth,
             "min_language_confidence": ctx.config.language_min_confidence,
-            **_contextual_identity(ctx),
+            **(
+                {"contextual": "cascade", "cascade_stage": 2, "reviser": ctx.cascade_done}
+                if as_done
+                else _contextual_identity(ctx)
+            ),
             # 004-C: grupos absorvidos por unidades virtuais (só quando há algum).
             **({"virtual_merged": dict(sorted(merged.items()))} if merged else {}),
             # 004-D: glossário de efeitos sonoros (só quando ligado e existente).
@@ -1209,7 +1220,9 @@ def _run_cascade(
     2. o 1º modelo é encerrado; as páginas são refeitas com o 1º modelo **só do
        cache** e o 2º modelo vivo, que recebe apenas o que continua com problema.
 
-    O manifesto guarda o estágio: a retomada continua de onde parou.
+    O manifesto guarda o estágio: a retomada continua de onde parou. Ao terminar, o
+    estágio vira 3 (concluída); uma nova execução (páginas novas ou ``--force``)
+    recomeça pelo estágio 1, e o que já foi respondido vem do cache.
     """
     from mcp_translate_img.translation.llm_cache import CACHE_FILE
 
@@ -1219,6 +1232,8 @@ def _run_cascade(
     second = replace(ctx.options.cascade_llm, cache_path=cache, cache_only=False)
     state = manifest.setdefault("cascade", {})
     state["models"] = [first.model_path.name, second.model_path.name]
+    if state.get("stage") == 3 and isinstance(state.get("stage2_reviser"), list):
+        ctx.cascade_done = state["stage2_reviser"]
     if state.get("stage") != 2:
         state.update(stage=1, stage1_started_at=_now())
         _save_manifest(out_dir, manifest)
@@ -1241,7 +1256,9 @@ def _run_cascade(
     say("cascata — estágio 2: " + second.model_path.name)
     _process(ctx, source, out_dir, manifest, report, say)
     misses = getattr(ctx.reviser[0], "problems", [])
-    state.update(stage2_finished_at=_now(),
+    ctx.cascade_done = None
+    state.update(stage=3, stage2_finished_at=_now(),
+                 stage2_reviser=[r.describe() for r in ctx.reviser],
                  stage1_cache_misses=sum(1 for m in misses if "ausente no cache" in m))  # fmt: skip
 
 
@@ -1465,7 +1482,17 @@ def _translate_entry(
     if (
         not redo
         and not forced
-        and entry.get("translation_key") == t_key
+        and (
+            entry.get("translation_key") == t_key
+            or (
+                ctx.cascade_stage == 1
+                and ctx.cascade_done is not None
+                and entry.get("translation_key")
+                == translation_key(
+                    ctx, entry["analysis_sha256"], pid, languages, merged, as_done=True
+                )
+            )
+        )
         and previous is not None
         and entry.get("translation_analysis_sha256") == entry["analysis_sha256"]
         and entry.get("state") in ("translated", "needs_review")
