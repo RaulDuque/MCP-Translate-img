@@ -336,9 +336,11 @@ os problemas apontados viram tarefas ou limitações.
    - Nas categorias difíceis (texto sobre arte, retícula, explosão), o número é
      relatado como está, com os motivos.
 3. Na obra privada, a cobertura é medida de novo depois de F4-03 a F4-08.
-   - A meta de 90% continua de pé. Por decisão do proprietário (2026-12-26),
-     ela **desconsidera efeitos sonoros e onomatopeias** (classes
-     `stylized_sfx` e `onomatopoeia`); a métrica com SFX segue publicada.
+   - Por decisão do proprietário (2026-12-26), a meta de 90% vale para a
+     **tradução** (cobertura linguística) e **desconsidera efeitos sonoros e
+     onomatopeias** (classes `stylized_sfx` e `onomatopoeia`). A parte visual é
+     uma proposta automática que o usuário revisa e ajusta no editor (balão,
+     posição, tamanho, texto); a cobertura visual continua relatada.
    - Se não for atingida, o relatório mostra quantas unidades faltam e por quê.
    - O proprietário decide se aceita.
 4. A avaliação humana (F4-12) está feita pelo proprietário.
@@ -352,7 +354,7 @@ os problemas apontados viram tarefas ou limitações.
 |---|---|
 | 1. Conjunto D sem pixel fora das máscaras | ✅ 0 pixel; originais intactos |
 | 2. ≥ 90% nas categorias padrão | ✅ 100% (98,1% no total; 62,5% para texto direto sobre a arte, relatado) |
-| 3. Obra privada medida de novo | 🟡 medida em 2026-12-26: **77,4% sem SFX** (776 de 1 003); com SFX, 72,0% (788 de 1 095), contra 70,4% na 004-D; abaixo da meta, faltam 127 unidades; decisão D-11 |
+| 3. Obra privada medida de novo | ✅ 2026-12-26: cobertura linguística sem SFX de **95,9%** (962 de 1 003). Os 41 restantes ficaram iguais à origem por serem interjeições, nomes próprios, palavras inventadas ou lixo do OCR. Visual relatada: 77,4% sem SFX, 72,0% com SFX |
 | 4. Avaliação humana | ⏳ pendente: D-10 |
 | 5. Testes, Ruff, mypy, CI, documentação | ✅ nesta entrega |
 | 6. Sem recurso pago, licenças registradas | ✅ (*Pepper&Carrot* CC-BY 4.0, fora do Git) |

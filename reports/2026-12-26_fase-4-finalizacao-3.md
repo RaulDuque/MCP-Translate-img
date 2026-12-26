@@ -9,6 +9,12 @@ Branch `fase-4-conclusao`. A segunda entrega da Fase 6 está na PR #13
 > desconsidera efeitos sonoros e onomatopeias. Com a nova métrica
 > `translatable_visual_coverage_without_sfx`, a obra privada fica em **77,4%**
 > (776 de 1 003). Faltam 127 unidades para 90%. Detalhes em "Cobertura sem SFX".
+>
+> **Segunda atualização (decisão do proprietário):** a meta de 90% vale para a
+> **tradução**, não para o desenho. A parte visual é uma proposta automática que
+> o usuário ajusta no editor. Cobertura linguística sem SFX: **95,9%** (962 de
+> 1 003). O critério 3 está cumprido; se as traduções estão corretas é medido
+> pela avaliação humana (D-10).
 
 - **Obra privada medida de novo (critério 3):**
   - cobertura visual traduzível de **72,0%** (788 de 1 095), contra 70,4% (777
@@ -155,6 +161,23 @@ sem traduzir nem renderizar de novo.
 
   Todos são proteções da arte ou da tradução. Nenhum muda sem inpainting
   revisado ou sem aceitar leitura suspeita.
+
+### Cobertura linguística sem SFX (meta da fase)
+
+| Resultado | Unidades |
+|---|---:|
+| Traduzidas (diferentes da origem, sem falha) | **962 de 1 003 (95,9%)** |
+| Iguais à origem | 41 |
+
+Os 41 iguais à origem foram conferidos um a um:
+- interjeições curtas que o classificador não marcou como onomatopeia ("GACK!",
+  "GAH!", gargalhada);
+- nomes próprios;
+- palavras inventadas da história (cânticos);
+- lixo do OCR.
+
+Nenhuma fala comum ficou sem tradução. Melhoria possível, sem urgência: marcar
+as interjeições curtas como onomatopeia.
 
 ## GitHub
 

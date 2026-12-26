@@ -534,7 +534,8 @@ def _run_metrics(args: argparse.Namespace) -> int:
         f"cobertura visual sem efeitos sonoros/onomatopeias: "
         f"{pct(t['translatable_visual_coverage_without_sfx'])} "
         f"({t['sfx_translatable']} SFX fora da conta, {t['sfx_drawn']} desenhados)",
-        f"cobertura linguística: {pct(t['linguistic_coverage'])}",
+        f"cobertura linguística: {pct(t['linguistic_coverage'])} "
+        f"(sem SFX: {pct(t['linguistic_coverage_without_sfx'])})",
         f"taxa de conclusão: {pct(t['completion_rate'])}; taxa de falha: {pct(t['failure_rate'])}",
         f"cobertura total (histórica): {pct(t['historical_total_coverage'])}",
         f"falsos positivos do OCR: {pct(t['false_positive_rate'])}",

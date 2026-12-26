@@ -19,6 +19,8 @@ Definições (numerador / denominador) em ``docs/COVERAGE_METRICS.md``:
 - **sem SFX** (decisão do proprietário, Fase 4): a meta da fase desconsidera
   efeitos sonoros e onomatopeias (classes ``SFX_CLASSES``). T_sem_sfx = T - SFX
   traduzíveis; desenhadas idem. A métrica com SFX continua publicada ao lado.
+  A meta da fase é a **cobertura linguística sem SFX**: a parte visual é uma
+  proposta automática que o usuário ajusta no editor.
 """
 
 from __future__ import annotations
@@ -162,6 +164,7 @@ def _count(c: Counter[str], unit: dict[str, Any], outcome: dict[str, Any] | None
     source = str(unit.get("source_text_corrected") or unit.get("source_text") or "").strip()
     if translated and unit.get("status") != "failed" and translated.casefold() != source.casefold():
         c["linguistic_done"] += 1
+        c["sfx_linguistic_done"] += 1 if sfx else 0
     if outcome.get("complement"):
         # 004-D §26: complemento ao lado do original não é substituição integral.
         c["complementary"] += 1
@@ -205,6 +208,9 @@ def _summary(c: Counter[str]) -> dict[str, Any]:
             drawn - c["sfx_drawn"], t - c["sfx_translatable"]
         ),
         "linguistic_coverage": _pct(c["linguistic_done"], t),
+        "linguistic_coverage_without_sfx": _pct(
+            c["linguistic_done"] - c["sfx_linguistic_done"], t - c["sfx_translatable"]
+        ),
         "completion_rate": _pct(drawn + c["intentional"], n - c["not_text"] - c["not_rendered"]),
         "failure_rate": _pct(t - drawn, t),
         "false_positive_rate": _pct(c["not_text"], n),

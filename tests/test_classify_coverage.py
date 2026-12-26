@@ -194,6 +194,7 @@ def test_coverage_without_sfx_keeps_the_full_metric(sample: Path) -> None:
     assert (t["sfx_translatable"], t["sfx_drawn"]) == (1, 0)  # GRRRR! falhou
     assert t["translatable_visual_coverage"] == 60.0  # continua publicada: 3 / 5
     assert t["translatable_visual_coverage_without_sfx"] == 75.0  # 3 / 4
+    assert t["linguistic_coverage_without_sfx"] == 100.0  # 4 / 4: GRRRR! saiu
 
 
 def test_metrics_cli(sample: Path, capsys: pytest.CaptureFixture[str]) -> None:
