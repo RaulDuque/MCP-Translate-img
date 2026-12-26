@@ -375,24 +375,37 @@ async function saveTextBox(u, box, keepOffset) {
 function drawBoxes() {
   const w = S.natural.w;
   const h = S.natural.h;
-  if (!w || !h) { $("b-orig").innerHTML = ""; return; }
+  if (!w || !h) { $("b-orig").innerHTML = ""; $("b-tr").innerHTML = ""; return; }
   const showExcl = S.ufilter === "excluded";
-  $("b-orig").innerHTML = S.units.map((u, i) => {
+  const html = S.units.map((u, i) => {
     const b = boxOf(u);
     if (!b || excluded(u) !== showExcl || !UFILTERS[S.ufilter][1](u)) return "";
     const on = S.unit === u.id;
     return `<div class="bx ${unitKind(u)}${on ? " on" : ""}${S.multi.has(u.id) ? " multi" : ""}" data-uid="${esc(u.id)}">
       <span>${i + 1}</span>${on ? '<i class="rs" title="arraste para mudar o tamanho da caixa do texto"></i>' : ""}</div>`;
   }).join("");
+  $("b-orig").innerHTML = html;
+  $("b-tr").innerHTML = html; // a mesma caixa na imagem traduzida (com o deslocamento do texto)
   // A CSP (style-src 'self') bloqueia atributos style vindos de innerHTML; pelo CSSOM vale.
   document.querySelectorAll(".bx").forEach((el) => {
     const u = S.units.find((x) => x.id === el.dataset.uid);
-    const b = u && boxOf(u);
+    let b = u && boxOf(u);
+    if (b && el.closest("#b-tr")) {
+      const off = (u.visual && u.visual.fields && u.visual.fields.offset) || [0, 0];
+      b = { x: b.x + off[0], y: b.y + off[1], width: b.width, height: b.height };
+      // Faixas cortadas somem da imagem traduzida: a caixa sobe junto.
+      const cuts = S.cuts || [];
+      const above = cuts.filter(([, y1]) => y1 <= b.y).reduce((n, [y0, y1]) => n + y1 - y0, 0);
+      const total = cuts.reduce((n, [y0, y1]) => n + y1 - y0, 0);
+      if (cuts.some(([y0, y1]) => y0 < b.y + b.height && y1 > b.y)) { el.remove(); return; }
+      b = { ...b, y: b.y - above, trH: h - total };
+    }
     if (b) {
+      const hh = b.trH || h;
       el.style.left = `${(100 * b.x) / w}%`;
-      el.style.top = `${(100 * b.y) / h}%`;
+      el.style.top = `${(100 * b.y) / hh}%`;
       el.style.width = `${(100 * b.width) / w}%`;
-      el.style.height = `${(100 * b.height) / h}%`;
+      el.style.height = `${(100 * b.height) / hh}%`;
     }
     el.onclick = (ev) => { if (!pickClick(ev, el.dataset.uid)) selectUnit(el.dataset.uid, true); };
   });
@@ -822,7 +835,7 @@ $("v-reset").onclick = async () => {
   if (r) { toast("aparência automática restaurada"); refreshPage(); }
 };
 // Arrastar a caixa selecionada desloca o texto (em pixels da imagem).
-$("b-orig").addEventListener("mousedown", (e) => {
+function boxDrag(e) {
   const el = e.target.closest(".bx.on");
   if (!el || e.button !== 0) return;
   e.preventDefault();
@@ -858,7 +871,9 @@ $("b-orig").addEventListener("mousedown", (e) => {
   };
   window.addEventListener("mousemove", move);
   window.addEventListener("mouseup", up);
-});
+}
+$("b-orig").addEventListener("mousedown", boxDrag);
+$("b-tr").addEventListener("mousedown", boxDrag);
 $("d-srcsave").onclick = async () => {
   const u = currentUnit(); if (!u) return;
   const r = await call("edit_source", S.project, u.id, $("d-src").value, u.revision);
