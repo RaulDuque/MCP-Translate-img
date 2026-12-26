@@ -1,0 +1,544 @@
+"use strict";
+/* Painel do MCP Translate IMG (Fase 6). Todo acesso a disco passa pela ponte
+   do pywebview (window.pywebview.api); nada aqui usa a rede. */
+
+const $ = (id) => document.getElementById(id);
+const S = {
+  status: null, project: null, overview: null, pages: [], page: null, units: [], unit: null,
+  show: "orig", zoom: 1, fit: true, job: null, jobNext: 0, jobTimer: null, natural: { w: 0, h: 0 },
+};
+
+function esc(text) {
+  return String(text == null ? "" : text).replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  })[c]);
+}
+function fmtPct(v) { return v == null ? "—" : `${String(v).replace(".", ",")}%`; }
+function toast(msg, kind) {
+  const t = $("toast");
+  t.textContent = msg;
+  t.className = `toast show ${kind || ""}`;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { t.className = "toast"; }, kind === "bad" ? 6000 : 3000);
+}
+function confirmBox(text) {
+  return new Promise((resolve) => {
+    $("modal-text").textContent = text;
+    $("modal").classList.remove("hidden");
+    const done = (v) => { $("modal").classList.add("hidden"); resolve(v); };
+    $("modal-yes").onclick = () => done(true);
+    $("modal-no").onclick = () => done(false);
+  });
+}
+async function call(name, ...args) {
+  const api = window.pywebview && window.pywebview.api;
+  if (!api || !api[name]) { toast(`função indisponível: ${name}`, "bad"); return null; }
+  const res = await api[name](...args);
+  if (!res || res.ok === false) {
+    toast((res && res.error) || `falha em ${name}`, "bad");
+    return null;
+  }
+  return res.data;
+}
+
+/* ------------------------------------------------------------ navegação */
+function go(view) {
+  document.querySelectorAll(".view").forEach((v) => v.classList.toggle("on", v.id === `v-${view}`));
+  document.querySelectorAll("nav button").forEach((b) => b.classList.toggle("on", b.dataset.view === view));
+  if (view === "home") loadHome();
+  if (view === "models") loadModels();
+  if (view === "project" && S.project) loadProject();
+  if (view === "editor" && S.project && !S.pages.length) loadPages();
+}
+document.querySelectorAll("nav button").forEach((b) => { b.onclick = () => go(b.dataset.view); });
+document.querySelectorAll("[data-go]").forEach((b) => { b.onclick = () => go(b.dataset.go); });
+
+$("theme").onchange = (e) => document.body.classList.toggle("light", e.target.checked);
+
+/* ------------------------------------------------------------ início */
+function card(k, v, cls) { return `<div class="card ${cls || ""}"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div></div>`; }
+
+async function loadHome() {
+  const st = await call("status");
+  if (st) {
+    S.status = st;
+    $("ver").textContent = `versão ${st.version}`;
+    const ocr = st.ocr_models || {};
+    const mt = st.translation_packages || {};
+    $("ready").innerHTML =
+      card("Reconhecimento (OCR)", ocr.ready ? "pronto" : "preparar", ocr.ready ? "ok" : "warn") +
+      card("Tradução", mt.ready ? `${(mt.packages || []).length} pacote(s)` : "baixar pacote", mt.ready ? "ok" : "warn") +
+      card("Imagens", st.extras && st.extras.render ? "pronto" : "faltando", st.extras && st.extras.render ? "ok" : "bad") +
+      card("Situação", st.ready ? "tudo pronto" : "falta preparar", st.ready ? "ok" : "warn");
+    $("steps").innerHTML = st.ready ? "" :
+      `<b>Antes de começar:</b> abra <a href="#" id="gomodels">Modelos</a> e prepare o que falta.`;
+    const gm = $("gomodels");
+    if (gm) gm.onclick = (e) => { e.preventDefault(); go("models"); };
+    $("n-style").innerHTML = (st.styles || []).map((s) =>
+      `<option value="${esc(s)}"${s === "pt-BR-v9" ? " selected" : ""}>${esc(s)}</option>`).join("");
+  }
+  const rows = await call("recent_projects");
+  $("recent").innerHTML = (rows || []).map((r, i) => `
+    <div class="item"><div class="grow"><b>${esc(r.name)}</b><small>${esc(r.project)}</small></div>
+      ${r.exists ? "" : '<span class="tag bad">não encontrado</span>'}
+      <button data-open="${i}" ${r.exists ? "" : "disabled"}>Abrir</button>
+      <button data-forget="${i}" title="Tira da lista; não apaga arquivos">✕</button></div>`).join("") ||
+    '<p class="hint">Nenhum projeto ainda.</p>';
+  (rows || []).forEach((r, i) => {
+    const o = document.querySelector(`[data-open="${i}"]`);
+    if (o) o.onclick = () => openProject(r.project);
+    document.querySelector(`[data-forget="${i}"]`).onclick = async () => {
+      await call("forget_project", r.project); loadHome();
+    };
+  });
+}
+$("openproj").onclick = async () => {
+  const dir = await call("pick_folder");
+  if (dir) openProject(dir);
+};
+
+async function openProject(path) {
+  const ov = await call("overview", path);
+  if (!ov) return;
+  S.project = ov.project; S.overview = ov; S.pages = []; S.page = null;
+  $("curproj").textContent = ov.name;
+  document.querySelectorAll('nav button[data-view="project"], nav button[data-view="editor"]')
+    .forEach((b) => { b.disabled = false; });
+  go("project");
+}
+
+/* ------------------------------------------------------------ novo projeto */
+async function inspect() {
+  const p = $("n-input").value.trim();
+  if (!p) { $("n-input-info").textContent = ""; return; }
+  const info = await call("inspect_input", p);
+  $("n-input-info").textContent = info ? `${info.images} imagem(ns) encontrada(s) em ${info.name}` : "";
+  if (info && !$("n-output").value) $("n-output").value = `${p.replace(/[\\/]+$/, "").replace(/\.zip$/i, "")}-traduzido`;
+}
+$("n-input").onchange = inspect;
+$("n-input-dir").onclick = async () => { const d = await call("pick_folder"); if (d) { $("n-input").value = d; inspect(); } };
+$("n-input-file").onclick = async () => { const f = await call("pick_input_file"); if (f) { $("n-input").value = f; inspect(); } };
+$("n-output-dir").onclick = async () => { const d = await call("pick_folder"); if (d) $("n-output").value = d; };
+$("n-to").onchange = () => {
+  // As regras de estilo v9 são do português do Brasil (regra 12): outro destino usa neutral.
+  const style = $("n-style");
+  if ($("n-to").value !== "pt-BR" && style.value.startsWith("pt-BR")) style.value = "neutral";
+  if ($("n-to").value === "pt-BR" && style.value === "neutral" && [...style.options].some((o) => o.value === "pt-BR-v9")) style.value = "pt-BR-v9";
+};
+$("n-engine").onchange = () => $("n-llm").classList.toggle("hidden", $("n-engine").value === "economico");
+$("n-llm-server-b").onclick = async () => { const f = await call("pick_input_file"); if (f) $("n-llm-server").value = f; };
+$("n-llm-model-b").onclick = async () => { const f = await call("pick_input_file"); if (f) $("n-llm-model").value = f; };
+$("n-start").onclick = async () => {
+  const params = {
+    input: $("n-input").value.trim(), output: $("n-output").value.trim(),
+    source_language: $("n-from").value, target: $("n-to").value, style: $("n-style").value,
+    reading_order: $("n-order").value, ocr_profile: $("n-ocr").value,
+    engine_profile: $("n-engine").value, llm_server: $("n-llm-server").value.trim(),
+    llm_model: $("n-llm-model").value.trim(), llm_gpu: $("n-llm-gpu").checked,
+    render_after: $("n-render").checked,
+  };
+  if (!params.input || !params.output) { toast("escolha a obra e a pasta de saída", "bad"); return; }
+  const job = await call("start_run", params);
+  if (job) {
+    watchJob(job, async () => { await openProject(params.output); });
+  }
+};
+
+/* ------------------------------------------------------------ tarefas */
+function watchJob(job, onDone) {
+  S.job = job; S.jobNext = 0; S.onJobDone = onDone;
+  $("job").classList.remove("hidden");
+  $("job-title").textContent = job.title;
+  $("job-log").textContent = "";
+  $("job-bar").className = ""; $("job-bar").style.width = "0";
+  $("job-cancel").disabled = false;
+  clearInterval(S.jobTimer);
+  S.jobTimer = setInterval(pollJob, 700);
+  pollJob();
+}
+async function pollJob() {
+  if (!S.job) return;
+  const v = await call("job", S.job.id, S.jobNext);
+  if (!v) { clearInterval(S.jobTimer); return; }
+  S.jobNext = v.next;
+  if (v.lines.length) {
+    const log = $("job-log");
+    log.textContent += v.lines.join("\n") + "\n";
+    log.scrollTop = log.scrollHeight;
+    for (let i = v.lines.length - 1; i >= 0; i--) {
+      const m = /\[(\d+)\/(\d+)\]/.exec(v.lines[i]);
+      if (m) { $("job-bar").style.width = `${(100 * m[1]) / m[2]}%`; break; }
+    }
+    $("job-state").textContent = v.lines[v.lines.length - 1].slice(0, 120);
+  }
+  if (v.done) {
+    clearInterval(S.jobTimer);
+    $("job-cancel").disabled = true;
+    const ok = v.exit_code === 0;
+    $("job-bar").style.width = "100%";
+    $("job-bar").className = ok ? "ok" : "bad";
+    $("job-state").textContent = v.cancelled ? "cancelada" : ok ? `concluída em ${v.seconds} s` : `terminou com código ${v.exit_code}`;
+    toast(`${v.title}: ${$("job-state").textContent}`, ok ? "ok" : "bad");
+    if (!ok) $("job-log").classList.remove("hidden");
+    const cb = S.onJobDone; S.onJobDone = null;
+    if (ok && cb) cb();
+  }
+}
+$("job-toggle").onclick = () => $("job-log").classList.toggle("hidden");
+$("job-cancel").onclick = async () => { await call("cancel_job"); };
+$("job-close").onclick = () => { if (!S.job || $("job-cancel").disabled) $("job").classList.add("hidden"); else toast("a tarefa ainda está rodando"); };
+
+/* ------------------------------------------------------------ projeto */
+async function loadProject() {
+  const ov = await call("overview", S.project);
+  if (!ov) return;
+  S.overview = ov;
+  $("p-title").textContent = ov.name;
+  $("p-sub").textContent = ov.project;
+  const m = ov.metrics || {};
+  const sum = (ov.status && ov.status.summary) || {};
+  $("p-cards").innerHTML =
+    card("Imagens", sum.pages != null ? sum.pages : (ov.status.chapters || []).reduce((a, c) => a + (c.pages || 0), 0)) +
+    card("Textos", m.units != null ? m.units : "—") +
+    card("Desenhados", m.drawn != null ? m.drawn : "—") +
+    card("Cobertura visual", fmtPct(m.translatable_visual_coverage), "ok") +
+    card("Conclusão", fmtPct(m.completion_rate)) +
+    card("Em revisão", sum.needs_review_units != null ? sum.needs_review_units : (sum.needs_review != null ? sum.needs_review : "—"), "warn");
+  $("p-mode").value = ov.mode;
+  $("p-inputpath").textContent = ov.input ? `originais: ${ov.input}` : "originais: não informados (a imagem original não aparece no editor)";
+  $("p-sbs").textContent = ov.side_by_side ? "◫ Abrir lado a lado" : "◫ Gerar lado a lado";
+  const ctx = ov.contextual || "off";
+  $("p-engine").classList.toggle("hidden", ctx === "off");
+  $("p-ctx").textContent = ctx;
+  $("p-cascade-row").classList.toggle("hidden", ctx !== "cascade");
+  const eng = ov.engine || {};
+  $("p-llm-server").value = eng.llm_server || "";
+  $("p-llm-model").value = eng.llm_model || "";
+  $("p-cascade-model").value = eng.cascade_model || "";
+  $("p-gpu").checked = !!eng.gpu;
+  $("p-fallback").checked = !!eng.fallback_fast;
+  const chapters = (ov.status && ov.status.chapters) || [];
+  $("p-chapters").innerHTML = chapters.map((c) => `
+    <div class="item"><div class="grow"><b>${esc(c.id)}</b>
+      <small>${esc(c.pages)} imagem(ns)</small></div></div>`).join("") || '<p class="hint">Sem capítulos.</p>';
+}
+document.querySelectorAll("[data-pickto]").forEach((btn) => {
+  btn.onclick = async () => { const f = await call("pick_input_file"); if (f) $(btn.dataset.pickto).value = f; };
+});
+$("p-engine-save").onclick = async () => {
+  const r = await call("set_engine", S.project, {
+    llm_server: $("p-llm-server").value.trim(), llm_model: $("p-llm-model").value.trim(),
+    cascade_model: $("p-cascade-model").value.trim(), gpu: $("p-gpu").checked,
+    fallback_fast: $("p-fallback").checked,
+  });
+  if (r) toast("motor salvo", "ok");
+};
+$("p-editor").onclick = () => go("editor");
+$("p-resume").onclick = async () => { const j = await call("start_resume", S.project); if (j) watchJob(j, loadProject); };
+$("p-render").onclick = async () => {
+  const j = await call("start_render", S.project, $("p-unrev").checked);
+  if (j) watchJob(j, loadProject);
+};
+$("p-sbs").onclick = async () => {
+  if (S.overview && S.overview.side_by_side) { await call("open_path", S.overview.side_by_side); return; }
+  const j = await call("start_side_by_side", S.project);
+  if (j) watchJob(j, async () => { await loadProject(); if (S.overview.side_by_side) call("open_path", S.overview.side_by_side); });
+};
+$("p-folder").onclick = () => call("open_path", S.project);
+$("p-export").onclick = async () => {
+  const fmt = $("p-fmt").value;
+  const dest = fmt === "images" ? await call("pick_folder") : await call("pick_save", `${S.overview.name}.${fmt}`);
+  if (!dest) return;
+  const j = await call("start_export", S.project, fmt, dest, $("p-confirm").checked, false);
+  if (j) watchJob(j, () => call("open_path", fmt === "images" ? dest : dest.replace(/[\\/][^\\/]*$/, "")));
+};
+$("p-mode").onchange = async () => {
+  const r = await call("set_mode", S.project, $("p-mode").value);
+  if (r) toast(`modo: ${$("p-mode").selectedOptions[0].textContent}`, "ok");
+};
+$("p-input").onclick = async () => {
+  const d = await call("pick_folder");
+  if (d && await call("set_input", S.project, d)) loadProject();
+};
+
+/* ------------------------------------------------------------ editor */
+function pageDot(p) {
+  if (p.render_state === "rendered" && !p.needs_review) return "ok";
+  if (p.translation_state === "failed") return "bad";
+  return p.needs_review ? "warn" : "";
+}
+async function loadPages() {
+  const pages = await call("pages", S.project);
+  if (!pages) return;
+  S.pages = pages;
+  const chapters = [...new Set(pages.map((p) => p.chapter || ""))];
+  $("e-chapter").innerHTML = '<option value="*">todos os capítulos</option>' +
+    chapters.map((c) => `<option value="${esc(c)}">${esc(c || "(sem capítulo)")}</option>`).join("");
+  renderPageList();
+  const first = pages.find((p) => !p.virtual);
+  if (first && !S.page) selectPage(first.page_id);
+}
+function visiblePages() {
+  const ch = $("e-chapter").value;
+  return S.pages.filter((p) => !p.virtual && (ch === "*" || (p.chapter || "") === ch) &&
+    (!$("e-pending").checked || p.needs_review || p.pending_refresh));
+}
+function renderPageList() {
+  $("e-pagelist").innerHTML = visiblePages().map((p) => `
+    <div class="pg${S.page === p.page_id ? " on" : ""}" data-pid="${esc(p.page_id)}">
+      <span class="dot ${pageDot(p)}"></span><span class="n">${$("e-chapter").value === "*" && p.chapter
+        ? `<span class="ch">${esc(p.chapter)} / </span>` : ""}${esc(String(p.path).split("/").pop())}</span>
+      ${p.needs_review ? `<span class="tag warn">${esc(p.needs_review)}</span>` : ""}
+      ${p.pending_refresh ? '<span class="tag">editada</span>' : ""}</div>`).join("");
+  document.querySelectorAll(".pg").forEach((el) => { el.onclick = () => selectPage(el.dataset.pid); });
+}
+$("e-chapter").onchange = renderPageList;
+$("e-pending").onchange = renderPageList;
+
+async function selectPage(pid) {
+  S.page = pid; S.unit = null;
+  renderPageList();
+  const p = S.pages.find((x) => x.page_id === pid);
+  $("e-pagename").textContent = p ? p.path : pid;
+  $("e-detail").classList.add("hidden");
+  const [imgs, units] = await Promise.all([call("page_images", S.project, pid), call("units", S.project, pid, false)]);
+  S.units = units || [];
+  S.natural = { w: 0, h: 0 };
+  $("i-orig").onload = onOrigLoad;
+  $("i-orig").src = (imgs && (imgs.original || imgs.rendered)) || "";
+  $("i-tr").src = (imgs && imgs.rendered) || "";
+  S.hasOriginal = !!(imgs && imgs.original);
+  S.hasRendered = !!(imgs && imgs.rendered);
+  $("e-noimg").textContent = imgs && !imgs.original && !imgs.rendered
+    ? "Imagem indisponível: informe onde estão os originais na tela do projeto." : "";
+  renderUnits();
+  layout();
+}
+function onOrigLoad() {
+  S.natural = { w: $("i-orig").naturalWidth, h: $("i-orig").naturalHeight };
+  if (S.fit) fitZoom();
+  layout();
+}
+function layout() {
+  const show = S.show;
+  $("w-orig").classList.toggle("hidden", show === "tr" && S.hasRendered);
+  $("w-tr").classList.toggle("hidden", show === "orig" || !S.hasRendered);
+  const w = S.natural.w || 800;
+  const width = Math.round(w * S.zoom);
+  $("w-orig").style.width = `${width}px`;
+  $("w-tr").style.width = `${width}px`;
+  $("e-zoom").textContent = `${Math.round(S.zoom * 100)}%`;
+  drawBoxes();
+}
+// Aprovação gravada (valid) conta antes mesmo de aplicar a página.
+function approved(u) { return u.linguistic_approved || u.approval_state === "valid"; }
+function unitKind(u) {
+  if (u.status === "skipped") return "skip";
+  if (approved(u)) return "ok";
+  return u.needs_review ? "warn" : "";
+}
+function drawBoxes() {
+  const w = S.natural.w;
+  const h = S.natural.h;
+  if (!w || !h) { $("b-orig").innerHTML = ""; return; }
+  $("b-orig").innerHTML = S.units.map((u, i) => {
+    const b = u.bbox;
+    if (!b) return "";
+    return `<div class="bx ${unitKind(u)}${S.unit === u.id ? " on" : ""}" data-uid="${esc(u.id)}"
+      style="left:${(100 * b.x) / w}%;top:${(100 * b.y) / h}%;width:${(100 * b.width) / w}%;height:${(100 * b.height) / h}%">
+      <span>${i + 1}</span></div>`;
+  }).join("");
+  document.querySelectorAll(".bx").forEach((el) => { el.onclick = () => selectUnit(el.dataset.uid, true); });
+}
+document.querySelectorAll("#e-show button").forEach((b) => {
+  b.onclick = () => {
+    S.show = b.dataset.show;
+    document.querySelectorAll("#e-show button").forEach((x) => x.classList.toggle("on", x === b));
+    if (S.fit) fitZoom();
+    layout();
+  };
+});
+function fitZoom() {
+  // Cabe na largura da área (uma imagem, ou duas no modo lado a lado), sem ampliar.
+  const area = $("e-stage").clientWidth - 40;
+  const n = S.show === "both" && S.hasRendered ? 2 : 1;
+  if (S.natural.w) S.zoom = Math.min(1, Math.max(0.1, (area - 12 * (n - 1)) / n / S.natural.w));
+}
+$("e-zoomin").onclick = () => { S.fit = false; S.zoom = Math.min(3, S.zoom * 1.25); layout(); };
+$("e-zoomout").onclick = () => { S.fit = false; S.zoom = Math.max(0.1, S.zoom / 1.25); layout(); };
+$("e-zoom").onclick = () => { S.fit = true; fitZoom(); layout(); };
+window.addEventListener("resize", () => { if (S.fit && $("v-editor").classList.contains("on")) { fitZoom(); layout(); } });
+function stepPage(d) {
+  const list = visiblePages();
+  const i = list.findIndex((p) => p.page_id === S.page);
+  const next = list[i + d];
+  if (next) selectPage(next.page_id);
+}
+$("e-prev").onclick = () => stepPage(-1);
+$("e-next").onclick = () => stepPage(1);
+$("e-approvepage").onclick = async () => {
+  const r = await call("approve_page", S.project, S.page);
+  if (r) { toast(`aprovadas: ${(r.done || []).length}; puladas: ${(r.skipped || []).length}`, "ok"); refreshPage(); }
+};
+$("e-apply").onclick = async () => {
+  const j = await call("apply_page", S.project, S.page);
+  if (j) watchJob(j, async () => { await loadPages(); selectPage(S.page); });
+};
+
+function unitText(u) { return u.layers.reviewed || u.layers.effective || ""; }
+function renderUnits() {
+  const only = $("e-upending").checked;
+  const list = S.units.filter((u) => !only || (u.status !== "skipped" && (u.needs_review || !approved(u))));
+  $("e-ucount").textContent = `${S.units.length} balões`;
+  $("e-unitlist").innerHTML = list.map((u) => {
+    const i = S.units.indexOf(u) + 1;
+    const tags = [];
+    if (approved(u)) tags.push('<span class="tag ok">aprovada</span>');
+    else if (u.needs_review) tags.push('<span class="tag warn">revisar</span>');
+    if (u.status === "skipped") tags.push('<span class="tag">mantida</span>');
+    if (u.source_suspect) tags.push('<span class="tag bad">OCR suspeito</span>');
+    if (u.pending_refresh) tags.push('<span class="tag">aplicar</span>');
+    if (u.visual && u.visual.render_state) tags.push(`<span class="tag">${esc(u.visual.render_state)}</span>`);
+    return `<div class="unit${S.unit === u.id ? " on" : ""}" data-uid="${esc(u.id)}">
+      <div class="src">${i}. ${esc(u.layers.ocr_corrected || u.layers.ocr_raw)}</div>
+      <div class="tr">${esc(unitText(u)) || "<i>sem tradução</i>"}</div>
+      <div class="tags">${tags.join("")}</div></div>`;
+  }).join("");
+  document.querySelectorAll(".unit").forEach((el) => { el.onclick = () => selectUnit(el.dataset.uid, false); });
+}
+$("e-upending").onchange = renderUnits;
+
+function selectUnit(uid, scroll) {
+  S.unit = uid;
+  const u = S.units.find((x) => x.id === uid);
+  renderUnits(); drawBoxes();
+  if (!u) return;
+  if (scroll) {
+    const el = document.querySelector(`.unit[data-uid="${CSS.escape(uid)}"]`);
+    if (el) el.scrollIntoView({ block: "nearest" });
+  } else {
+    const bx = document.querySelector(`.bx[data-uid="${CSS.escape(uid)}"]`);
+    if (bx) bx.scrollIntoView({ block: "center", inline: "nearest" });
+  }
+  $("e-detail").classList.remove("hidden");
+  $("d-src").value = u.layers.ocr_corrected || u.layers.ocr_raw || "";
+  $("d-tr").value = unitText(u);
+  const b = [];
+  b.push(`<span class="tag">${esc(u.translation_state)}</span>`);
+  b.push(`<span class="tag ${approved(u) ? "ok" : ""}">aprovação: ${esc(u.approval_state)}</span>`);
+  if (u.origin) b.push(`<span class="tag">origem: ${esc(u.origin)}</span>`);
+  if (u.engine_requested) b.push(`<span class="tag">motor pedido: ${esc(u.engine_requested)}</span>`);
+  $("d-badges").innerHTML = b.join("");
+  const reasons = (u.review_reasons || []).concat((u.visual && u.visual.render_reasons) || []);
+  const checks = (u.linguistic_checks || []).map((c) => (typeof c === "string" ? c : c.code || c.id)).filter(Boolean);
+  $("d-reasons").innerHTML = reasons.length || checks.length
+    ? `<b>Motivos:</b> ${esc(reasons.concat(checks).join(" · "))}` : "";
+  $("d-approve").disabled = approved(u);
+  $("d-unapprove").disabled = !approved(u);
+  $("d-alts").innerHTML = "";
+  $("d-histlist").innerHTML = "";
+  if (u.layers.machine_styled && u.layers.reviewed && u.layers.reviewed !== u.layers.machine_styled) {
+    $("d-alts").innerHTML = `<div class="alt" id="d-usemachine">↺ usar a automática: ${esc(u.layers.machine_styled)}</div>`;
+    $("d-usemachine").onclick = () => { $("d-tr").value = u.layers.machine_styled; };
+  }
+}
+function currentUnit() { return S.units.find((x) => x.id === S.unit); }
+async function refreshPage() {
+  const units = await call("units", S.project, S.page, false);
+  if (units) { S.units = units; renderUnits(); drawBoxes(); if (S.unit) selectUnit(S.unit, true); }
+  const pages = await call("pages", S.project);
+  if (pages) { S.pages = pages; renderPageList(); }
+}
+$("d-save").onclick = async () => {
+  const u = currentUnit(); if (!u) return;
+  const text = $("d-tr").value;
+  if (!text.trim()) { toast("tradução vazia", "bad"); return; }
+  const r = await call("edit_translation", S.project, u.id, text, u.revision);
+  if (r) { toast("tradução salva; aplique a página para renderizar", "ok"); refreshPage(); }
+};
+$("d-srcsave").onclick = async () => {
+  const u = currentUnit(); if (!u) return;
+  const r = await call("edit_source", S.project, u.id, $("d-src").value, u.revision);
+  if (r) { toast("OCR corrigido; aplique a página para traduzir de novo", "ok"); refreshPage(); }
+};
+$("d-approve").onclick = async () => {
+  const u = currentUnit(); if (!u) return;
+  const r = await call("approve", S.project, u.id, u.revision);
+  if (r) { toast("aprovada", "ok"); refreshPage(); }
+};
+$("d-unapprove").onclick = async () => {
+  const u = currentUnit(); if (!u) return;
+  const r = await call("unapprove", S.project, u.id, u.revision);
+  if (r) { toast("aprovação retirada"); refreshPage(); }
+};
+$("d-retr").onclick = async () => {
+  const u = currentUnit(); if (!u) return;
+  const r = await call("retranslate", S.project, u.id, u.revision, $("d-engine").value || null);
+  if (r) { toast("nova tradução pedida; aplique a página", "ok"); refreshPage(); }
+};
+$("d-hist").onclick = async () => {
+  const u = currentUnit(); if (!u) return;
+  const h = await call("history", S.project, u.id);
+  $("d-histlist").innerHTML = (h || []).map((e) =>
+    `<div>rev. ${esc(e.revision)} · ${esc(e.at || e.time || "")} · ${esc(e.action || e.kind || "")}: ${esc(e.final_translation || e.source_text || "")}</div>`).join("") ||
+    "<div>sem histórico</div>";
+};
+
+document.addEventListener("keydown", (e) => {
+  if (!$("v-editor").classList.contains("on")) return;
+  if (e.key === "PageDown") { e.preventDefault(); stepPage(1); }
+  else if (e.key === "PageUp") { e.preventDefault(); stepPage(-1); }
+  else if (e.ctrlKey && e.key.toLowerCase() === "s") { e.preventDefault(); $("d-save").click(); }
+  else if (e.ctrlKey && e.key === "Enter") { e.preventDefault(); $("d-approve").click(); }
+  else if (e.altKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+    e.preventDefault();
+    const i = S.units.findIndex((u) => u.id === S.unit);
+    const next = S.units[Math.max(0, Math.min(S.units.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))];
+    if (next) selectUnit(next.id, true);
+  }
+});
+
+/* ------------------------------------------------------------ modelos */
+function mib(n) { return n ? `${Math.round(n / 2 ** 20)} MB` : "—"; }
+async function loadModels() {
+  const m = await call("models");
+  if (!m) return;
+  $("m-dir").textContent = m.models_dir;
+  $("m-ocr").innerHTML = Object.entries(m.ocr).map(([name, p]) => `
+    <div class="item"><div class="grow"><b>${esc(name)}</b><small>${esc(p.description)}</small></div>
+      ${p.ready ? '<span class="tag ok">pronto</span>' : `<button data-ocr="${esc(name)}">Preparar</button>`}</div>`).join("");
+  document.querySelectorAll("[data-ocr]").forEach((b) => {
+    b.onclick = async () => {
+      const name = b.dataset.ocr;
+      const ok = await confirmBox(name === "korean"
+        ? "Baixar o modelo de OCR coreano (13,5 MB)? O arquivo é conferido por SHA-256."
+        : "Preparar o OCR multilíngue? Ele é copiado do pacote instalado, sem internet.");
+      if (!ok) return;
+      const j = await call("start_prepare_ocr", name);
+      if (j) watchJob(j, loadModels);
+    };
+  });
+  $("m-tr").querySelector("tbody").innerHTML = m.translation.map((p) => `
+    <tr><td><b>${esc(p.key)}</b></td><td>${esc(p.source)} → ${esc(p.target)}</td><td>${mib(p.size)}</td>
+      <td>${esc(p.license)} ${p.license_verified ? "" : '<span class="tag bad">não verificada</span>'}</td>
+      <td>${esc(p.quality_note || "")}</td>
+      <td>${p.installed ? '<span class="tag ok">instalado</span>' : p.supported === false ? '<span class="tag">não suportado</span>'
+        : `<button data-pkg="${esc(p.key)}">Baixar</button>`}</td></tr>`).join("");
+  document.querySelectorAll("[data-pkg]").forEach((b) => {
+    b.onclick = async () => {
+      const p = m.translation.find((x) => x.key === b.dataset.pkg);
+      const ok = await confirmBox(`Baixar o pacote ${p.key} (${p.source} → ${p.target}, ${mib(p.size)})?\n` +
+        `Licença: ${p.license}${p.license_verified ? "" : " (NÃO verificada)"}.\nO arquivo é conferido por SHA-256.`);
+      if (!ok) return;
+      const j = await call("start_prepare_translation", p.key);
+      if (j) watchJob(j, loadModels);
+    };
+  });
+}
+
+/* ------------------------------------------------------------ partida */
+window.addEventListener("pywebviewready", async () => {
+  loadHome();
+  const cur = await call("current_job");
+  if (cur && !cur.done) watchJob(cur);
+});

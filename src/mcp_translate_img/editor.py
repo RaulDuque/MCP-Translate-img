@@ -150,6 +150,8 @@ def _unit_view(
         "id": uid,
         "page_id": uid.split("/")[0],
         "revision": int(raw.get("revision", 0)),
+        # Fase 6: caixa da unidade na imagem (x, y, width, height), para selecionar.
+        "bbox": dict(unit["bbox"]) if isinstance(unit.get("bbox"), Mapping) else None,
         "layers": {
             "ocr_raw": unit.get("source_text"),
             "ocr_corrected": raw.get("source_text"),

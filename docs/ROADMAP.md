@@ -90,9 +90,12 @@ Outros projetos devem poder usar o motor sem a interface gráfica. Os contratos 
 - [ ] Paralelismo entre páginas na renderização (L36), com limite configurável.
 - [ ] Exemplo de instalação via `pip install git+https://github.com/RaulDuque/MCP-Translate-img.git` após pacote pronto.
 
-## Fase 6 — Interface gráfica e editor profissional (planejada)
-- [ ] **Editor lateral profissional (obrigatório)**: requisitos E1 a E17 em [EDITOR_REQUIREMENTS.md](EDITOR_REQUIREMENTS.md), construído sobre `mcp_translate_img.editor`.
-- [ ] Interface gráfica com upload/seleção de destino, pré-visualização e correção manual.
+## Fase 6 — Interface gráfica e editor profissional (em andamento)
+Iniciada antes da Fase 5 por decisão do proprietário (2026-12-25). Tecnologia: pywebview + painel local; `.exe` pelo PyInstaller ([GUI.md](GUI.md)).
+- [x] Primeira entrega: programa em janela e `.exe`; novo projeto, tarefas com progresso e cancelamento, projeto (métricas, modo, renderizar, exportar, lado a lado), modelos com confirmação, editor com caixas sobre os balões.
+- [x] Requisitos atendidos nesta entrega: E1, E2, E3, E5, E7, E10 (só ver o histórico; restaurar continua na API), E11, E12, E14, E15, E16, E17.
+- [ ] Ainda faltam: E4 (prévia em memória), E6 (aprovação visual), E8/E9 (fonte, cor, posição e máscara na janela), E13 (buscar e substituir), união e separação de unidades, páginas virtuais no editor.
+- [ ] Assinatura digital e instalador do `.exe`.
 
 ## Fase 7 — Distribuição e implantação web multiusuário (planejada e autorizada)
 Uso do motor em servidores, sites e aplicações públicas ou privadas. Os requisitos estão em [MULTIUSER_REQUIREMENTS.md](MULTIUSER_REQUIREMENTS.md). O projeto **não** está pronto para exposição pública na internet.
