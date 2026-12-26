@@ -354,6 +354,11 @@ Abra `D:\saidas\minha-obra\exports\lado-a-lado\index.html` no navegador.
 
 Tudo local e gratuito. Detalhes em `docs/SIDE_BY_SIDE.md`.
 
+## Próximos passos
+
+O plano até a conclusão do projeto, com todas as tarefas, recursos (todos
+gratuitos) e decisões pendentes, está em [`docs/proximos-passos/`](docs/proximos-passos/README.md).
+
 ## Usar com agentes de IA (Claude, Codex, Cursor, Gemini…)
 
 O agente usa o programa pelo terminal. Para ele aprender a usá-lo:

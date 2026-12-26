@@ -292,3 +292,21 @@ def test_private_references_if_available(models_dir: Path, tmp_path: Path, filen
     else:  # "NAH, I'D WIN." tem só 8 letras: o detector deve se recusar a adivinhar
         assert image["language"]["language"] == "und"
     assert sha256_file(path) == before
+
+
+def test_line_reading_does_not_disable_detection_on_the_next_page(models_dir: Path) -> None:
+    """F4-01: o RapidOCR guarda os parâmetros da chamada anterior. Depois da releitura
+    de uma linha (segunda passagem, sem detecção), a página seguinte era lida sem
+    detecção e perdia quase todo o texto."""
+    import numpy as np
+
+    from mcp_translate_img.ocr.rapid import RapidOcrEngine
+
+    case = next(c for c in build_cases() if c.name == "multi_balloon")
+    engine = RapidOcrEngine(resolve_models("multi", models_dir), min_score=0.3)
+    before = engine.read(case.image)
+    line = np.ascontiguousarray(np.asarray(case.image.convert("RGB"))[:60, :200, ::-1])
+    engine.read_line(line)
+    after = engine.read(case.image)
+    assert len(before.regions) >= 2
+    assert [(r.text, r.bbox) for r in after.regions] == [(r.text, r.bbox) for r in before.regions]

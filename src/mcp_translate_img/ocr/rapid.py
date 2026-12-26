@@ -44,6 +44,10 @@ MIN_OCR_SIDE = 8
 TILE_OVERLAP = 0.15
 MIN_OVERLAP_PX = 256
 _DEDUP_IOU = 0.5
+ADAPTER_VERSION = 2
+#: Parâmetros explícitos de cada chamada ao RapidOCR, que guarda os da chamada anterior.
+FULL_PIPELINE: dict[str, bool] = {"use_det": True, "use_cls": True, "use_rec": True}
+LINE_ONLY: dict[str, bool] = {"use_det": False, "use_cls": False, "use_rec": True}
 
 
 def _pkg_version(name: str) -> str | None:
@@ -145,6 +149,9 @@ class RapidOcrEngine:
     def describe(self) -> dict[str, Any]:
         return {
             "name": self.name,
+            # 2 (F4-01): parâmetros explícitos em cada chamada. Muda a chave da análise:
+            # análises feitas com o defeito (página sem detecção) são refeitas.
+            "adapter_version": ADAPTER_VERSION,
             "rapidocr_version": _pkg_version("rapidocr"),
             "onnxruntime_version": _pkg_version("onnxruntime"),
             "execution": "CPU",
@@ -162,7 +169,11 @@ class RapidOcrEngine:
 
     def _run(self, bgr: Any) -> list[_RawBox]:
         with self._lock:  # a sessão ONNX é compartilhada; serializa por segurança
-            output = self._engine(bgr)
+            # F4-01: o RapidOCR **guarda** os parâmetros de cada chamada
+            # (``update_params``). Depois de um ``read_line`` (sem detecção), uma
+            # chamada sem parâmetros continuava sem detecção: a página seguinte
+            # inteira era lida como uma linha só. Toda chamada diz o que quer.
+            output = self._engine(bgr, **FULL_PIPELINE)
         boxes = getattr(output, "boxes", None)
         txts = getattr(output, "txts", None)
         scores = getattr(output, "scores", None)
@@ -182,7 +193,7 @@ class RapidOcrEngine:
         tentativa). O reconhecimento direto leva milissegundos.
         """
         with self._lock:
-            output = self._engine(bgr, use_det=False, use_cls=False, use_rec=True)
+            output = self._engine(bgr, **LINE_ONLY)
         txts = getattr(output, "txts", None) or ()
         scores = getattr(output, "scores", None) or ()
         if not txts:
