@@ -304,6 +304,30 @@ def test_do_not_translate_button_keeps_the_original_and_is_reversible(
     assert snapshot(work) == originals
 
 
+def test_create_unit_from_marked_area_by_ocr_or_typed_text(
+    tmp_path: Path, work_out: tuple[Path, Path, FakeEngine]
+) -> None:
+    """Criar balão: área marcada, lida pelo OCR local ou com o texto escrito."""
+    work, out, _ = work_out
+    originals = snapshot(work)
+    backend, _ = _backend(tmp_path)
+    page = backend.pages(str(out))["data"][0]
+    box = {"x": 5, "y": 5, "width": 60, "height": 30}
+    reads = iter(["HELLO THERE", "", ""])
+    backend._ocr_area = lambda *_a: next(reads)  # type: ignore[method-assign]
+    by_ocr = backend.create_unit(str(out), page["page_id"], box, "ocr")
+    assert by_ocr["ok"] and by_ocr["data"]["source"] == "HELLO THERE", by_ocr
+    empty = backend.create_unit(str(out), page["page_id"], box, "ocr")
+    assert empty["ok"] is False and "Escrever" in empty["error"]
+    typed = backend.create_unit(str(out), page["page_id"], box, "manual", "Olá!")
+    assert typed["ok"], typed
+    assert typed["data"]["unit_id"].endswith("/m002")
+    assert backend.create_unit(str(out), page["page_id"], box, "x")["ok"] is False
+    removed = backend.remove_unit(str(out), typed["data"]["unit_id"])
+    assert removed["ok"], removed
+    assert snapshot(work) == originals
+
+
 def test_preview_in_memory_uses_pending_edits_and_writes_nothing(
     tmp_path: Path, work_out: tuple[Path, Path, FakeEngine]
 ) -> None:

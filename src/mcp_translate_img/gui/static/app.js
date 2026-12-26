@@ -756,8 +756,15 @@ async function setPreserve(value, msg) {
 }
 $("d-preserve").onclick = () => setPreserve(true, "o balão vai ficar com o original; clique em Aplicar e renderizar");
 $("d-unpreserve").onclick = () => setPreserve(null, "o balão volta a ser traduzido; clique em Aplicar e renderizar");
+function isManualUnit(u) { return /\/m\d{1,4}$/.test(u.id); }
 async function setExcluded(value, msg) {
   const u = currentUnit(); if (!u) return;
+  if (isManualUnit(u)) {
+    if (!(await confirmBox("Apagar este balão criado à mão? A imagem original não muda."))) return;
+    const r = await call("remove_unit", S.project, u.id);
+    if (r) { toast("balão criado à mão apagado; aplicando a página", "ok"); S.unit = null; $("e-apply").click(); }
+    return;
+  }
   const r = await call("exclude", S.project, u.id, value, u.revision);
   if (r) { toast(msg, "ok"); await refreshPage(); }
 }
@@ -780,14 +787,15 @@ const CTX_ITEMS = [
   ["d-retr", "↻ Pedir nova tradução"],
   ["d-look", "🎨 Aparência (fonte, cor, posição)", "open"],
   ["d-hist", "🕘 Histórico"],
+  ["e-create", "＋ Criar balão"],
 ];
 function closeCtx() { const m = $("ctxmenu"); if (m) m.remove(); }
-function openCtx(x, y) {
+function openCtx(x, y, items = CTX_ITEMS) {
   closeCtx();
   const menu = document.createElement("div");
   menu.id = "ctxmenu";
   menu.className = "ctxmenu";
-  for (const [id, label, how] of CTX_ITEMS) {
+  for (const [id, label, how] of items) {
     const target = $(id);
     if (!target || target.classList.contains("hidden") || target.disabled) continue;
     const item = document.createElement("button");
@@ -807,6 +815,11 @@ function openCtx(x, y) {
 }
 document.addEventListener("contextmenu", (ev) => {
   const el = ev.target.closest && ev.target.closest(".bx[data-uid], .unit[data-uid]");
+  if (!el && ev.target.closest && ev.target.closest("#w-orig") && S.page) {
+    ev.preventDefault();
+    openCtx(ev.clientX, ev.clientY, [["e-create", "＋ Criar balão"]]);
+    return;
+  }
   if (!el) return;
   ev.preventDefault();
   selectUnit(el.dataset.uid, el.classList.contains("bx"));
@@ -815,6 +828,71 @@ document.addEventListener("contextmenu", (ev) => {
 document.addEventListener("click", (ev) => { if (!ev.target.closest(".ctxmenu")) closeCtx(); });
 document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closeCtx(); });
 window.addEventListener("blur", closeCtx);
+
+/* Criar balão: arrastar um retângulo na imagem original; ler pelo OCR ou escrever. */
+$("e-create").onclick = () => {
+  if (!S.page) return;
+  stopDraw();
+  if (S.show === "tr") document.querySelector('#e-show button[data-show="orig"]').click();
+  S.create = { start: null, box: null };
+  $("e-create").classList.add("on");
+  $("g-draw").classList.add("active");
+  toast("arraste um retângulo na imagem original sobre a área do novo balão (Esc cancela)");
+};
+function stopCreate() {
+  S.create = null;
+  $("e-create").classList.remove("on");
+  if (!S.draw) $("g-draw").classList.remove("active");
+  drawShapes();
+}
+function imgPoint(e) {
+  const r = $("g-draw").getBoundingClientRect();
+  return [Math.max(0, Math.min(S.natural.w, Math.round(((e.clientX - r.left) / r.width) * S.natural.w))),
+          Math.max(0, Math.min(S.natural.h, Math.round(((e.clientY - r.top) / r.height) * S.natural.h)))];
+}
+$("g-draw").addEventListener("mousedown", (e) => {
+  if (!S.create || e.button !== 0) return;
+  e.preventDefault();
+  S.create.start = imgPoint(e);
+});
+$("g-draw").addEventListener("mousemove", (e) => {
+  if (!S.create || !S.create.start) return;
+  const [x0, y0] = S.create.start, [x1, y1] = imgPoint(e);
+  S.create.box = { x: Math.min(x0, x1), y: Math.min(y0, y1), width: Math.abs(x1 - x0), height: Math.abs(y1 - y0) };
+  drawShapes();
+  const b = S.create.box;
+  $("g-draw").insertAdjacentHTML("beforeend",
+    `<polygon class="area" points="${b.x},${b.y} ${b.x + b.width},${b.y} ${b.x + b.width},${b.y + b.height} ${b.x},${b.y + b.height}"/>`);
+});
+$("g-draw").addEventListener("mouseup", () => {
+  if (!S.create || !S.create.start) return;
+  const b = S.create.box;
+  S.create.start = null;
+  if (!b || b.width < 4 || b.height < 4) { toast("área pequena demais; arraste de novo", "bad"); return; }
+  $("c-size").textContent = `(${b.width}×${b.height} px)`;
+  $("c-text").value = "";
+  $("cmodal").classList.remove("hidden");
+  $("c-text").focus();
+});
+async function createUnit(mode) {
+  const b = S.create && S.create.box; if (!b) return;
+  const text = $("c-text").value;
+  if (mode === "manual" && !text.trim()) { toast("escreva o texto do balão", "bad"); return; }
+  $("cmodal").classList.add("hidden");
+  toast(mode === "ocr" ? "lendo a área com o OCR…" : "criando o balão…");
+  const r = await call("create_unit", S.project, S.page, b, mode, text);
+  stopCreate();
+  if (!r) return;
+  toast(mode === "ocr" ? `lido: "${r.source}"; aplicando a página` : "balão criado; aplicando a página", "ok");
+  S.unit = r.unit_id;
+  $("e-apply").click();
+}
+$("c-ocr").onclick = () => createUnit("ocr");
+$("c-manual").onclick = () => createUnit("manual");
+$("c-cancel").onclick = () => { $("cmodal").classList.add("hidden"); stopCreate(); };
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && S.create) { $("cmodal").classList.add("hidden"); stopCreate(); }
+});
 
 /* E13: buscar e substituir no projeto inteiro, com prévia e confirmação. */
 $("e-find").onclick = () => { $("e-findbox").classList.toggle("hidden"); $("f-needle").focus(); };

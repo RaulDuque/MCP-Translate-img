@@ -849,6 +849,87 @@ def set_page_structure(
                 "pending_refresh": True}  # fmt: skip
 
 
+# ----------------------------------------------------- balões criados à mão (F6)
+
+
+def add_unit(
+    project: Path,
+    page_id: str,
+    bbox: Mapping[str, Any],
+    text: str,
+    *,
+    expected_digest: str,
+    translation: str | None = None,
+) -> dict[str, Any]:
+    """Cria um balão numa área marcada pelo usuário.
+
+    ``text`` é o texto de origem (lido pelo OCR da área ou escrito pelo usuário).
+    ``translation``, se houver, é gravada como tradução revisada (não aprovada).
+    Vale na próxima aplicação da página; a imagem original não muda.
+    """
+    from mcp_translate_img.translation.review import ADDED_ID, _check_page
+
+    with OutputLock(project, timeout=pj.LOCK_WAIT_SECONDS):
+        manifest = _manifest(project)
+        _entry(manifest, page_id)
+        size = _translation(project, manifest, page_id).get("page") or {}
+        box = {k: int(bbox[k]) for k in ("x", "y", "width", "height")}
+        width, height = int(size.get("width") or 0), int(size.get("height") or 0)
+        if width and height and (box["x"] + box["width"] > width
+                                 or box["y"] + box["height"] > height):  # fmt: skip
+            raise InputValidationError("a área marcada sai da imagem")
+        review = load_review(project / REVIEW_FILE)
+        if review.page_digest(page_id) != expected_digest:
+            raise EditConflictError(
+                f"{page_id}: a estrutura da página mudou; recarregue. Nada foi gravado"
+            )
+        page = dict(review.pages.get(page_id) or {})
+        added = [dict(a) for a in page.get("add", [])]
+        used = [int(str(a["id"])[1:]) for a in added if ADDED_ID.fullmatch(str(a["id"]))]
+        mid = f"m{(max(used) + 1) if used else 1:03d}"
+        source = " ".join(text.split())
+        added.append({"id": mid, "bbox": box, "text": source})
+        page["add"] = added
+        try:
+            review.pages[page_id] = _check_page(page_id, page)
+        except TranslationInputError as exc:
+            raise InputValidationError(str(exc)) from exc
+        uid = f"{page_id}/{mid}"
+        if translation is not None and translation.strip():
+            cur: dict[str, Any] = {"expected_source": source}
+            record_translation(cur, {"source_text": source}, translation.strip(), approve=False)
+            review.units[uid] = cur
+            stamp_unit(review, uid, None, "add_unit")
+        save_review(project / REVIEW_FILE, review)
+        return {"unit_id": uid, "digest": review.page_digest(page_id), "pending_refresh": True}
+
+
+def remove_added_unit(project: Path, unit_id: str, *, expected_digest: str) -> dict[str, Any]:
+    """Remove um balão criado à mão (só esses; os do OCR usam "excluir")."""
+    from mcp_translate_img.translation.review import _check_page
+
+    page_id, _, mid = unit_id.partition("/")
+    with OutputLock(project, timeout=pj.LOCK_WAIT_SECONDS):
+        review = load_review(project / REVIEW_FILE)
+        if review.page_digest(page_id) != expected_digest:
+            raise EditConflictError(
+                f"{page_id}: a estrutura da página mudou; recarregue. Nada foi gravado"
+            )
+        page = dict(review.pages.get(page_id) or {})
+        added = [a for a in page.get("add", []) if a.get("id") != mid]
+        if len(added) == len(page.get("add", [])):
+            raise InputValidationError(f"{unit_id} não é um balão criado à mão")
+        page["add"] = added
+        page = {k: v for k, v in page.items() if v not in ([], {}, None)}
+        if page:
+            review.pages[page_id] = _check_page(page_id, page)
+        else:
+            review.pages.pop(page_id, None)
+        review.units.pop(unit_id, None)
+        save_review(project / REVIEW_FILE, review)
+        return {"unit_id": unit_id, "digest": review.page_digest(page_id), "pending_refresh": True}
+
+
 # ----------------------------------------------------------- prévia e aplicação
 
 

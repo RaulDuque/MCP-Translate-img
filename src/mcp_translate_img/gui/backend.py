@@ -84,6 +84,7 @@ class GuiBackend:
     def __init__(self, state_file: Path | None = None, runner: JobRunner | None = None) -> None:
         self._state_file = state_file or default_state_file()
         self._jobs = runner or JobRunner()
+        self._ocr: dict[str, Any] = {}  # motor de OCR por perfil (criar balão)
 
     # ------------------------------------------------------------------ estado local
 
@@ -425,10 +426,14 @@ class GuiBackend:
                 "input_known": self._input_of(path) is not None}  # fmt: skip
 
     def _read_original(self, project: Path, rel: str) -> str | None:
+        data = self._original_bytes(project, rel)
+        return None if data is None else _data_url(Path(rel).suffix, data)
+
+    def _original_bytes(self, project: Path, rel: str) -> bytes | None:
+        """Bytes da imagem original (pasta, arquivo único ou ZIP), só leitura."""
         source = self._input_of(project)
         if source is None or not rel:
             return None
-        suffix = Path(rel).suffix.lower()
         if source.is_file() and source.suffix.lower() == ".zip":
             with zipfile.ZipFile(source) as zf:
                 try:
@@ -437,13 +442,45 @@ class GuiBackend:
                     return None
                 if info.file_size > MAX_IMAGE_BYTES:
                     raise ValueError("imagem grande demais para o painel")
-                return _data_url(suffix, zf.read(info))
+                return zf.read(info)
         if source.is_file():
-            return _data_url(source.suffix, _read_limited(source)) if source.name == rel else None
+            return _read_limited(source) if source.name == rel else None
         target = _inside(source, source / rel)
         if target is None or not target.is_file():
             return None
-        return _data_url(suffix, _read_limited(target))
+        return _read_limited(target)
+
+    def _ocr_area(self, project: Path, page_id: str, box: Mapping[str, int]) -> str:
+        """Lê com o OCR local só a área marcada da imagem original."""
+        import io
+
+        from PIL import Image
+
+        from mcp_translate_img.config import AppConfig
+        from mcp_translate_img.ocr.auto import build_engine
+
+        manifest = json.loads((project / "project.json").read_text(encoding="utf-8"))
+        entry = (manifest.get("pages") or {}).get(page_id) or {}
+        data = self._original_bytes(project, str(entry.get("path") or ""))
+        if data is None:
+            raise ValueError("imagem original indisponível: informe a pasta dos originais")
+        with Image.open(io.BytesIO(data)) as img:
+            crop = img.convert("RGB").crop(
+                (box["x"], box["y"], box["x"] + box["width"], box["y"] + box["height"])
+            )
+        settings = manifest.get("settings") or {}
+        profile = str(settings.get("ocr_profile") or "auto")
+        source_language = settings.get("source_language")
+        key = f"{profile}:{source_language}"
+        if key not in self._ocr:
+            config = AppConfig.from_env()
+            self._ocr[key] = build_engine(
+                profile, source_language=source_language, models_dir=config.models_dir,
+                min_score=config.ocr_min_score, threads=config.ocr_threads or None,
+            )  # fmt: skip
+        result = self._ocr[key].read(crop)
+        regions = sorted(result.regions, key=lambda r: (r.bbox.y, r.bbox.x))
+        return " ".join(r.text for r in regions if r.text).strip()
 
     # ------------------------------------------------------------------ edição
 
@@ -598,6 +635,50 @@ class GuiBackend:
             text_class="ocr_false_positive" if excluded else None,
             preserve=True if excluded else None,
         )
+
+    @_safe
+    def create_unit(
+        self, project: str, page_id: str, bbox: Mapping[str, Any], mode: str, text: str = ""
+    ) -> dict[str, Any]:
+        """Cria um balão na área marcada.
+
+        ``mode="ocr"``: lê a área com o OCR local e traduz ao aplicar a página.
+        ``mode="manual"``: ``text`` é o texto que vai no balão (tradução escrita pela
+        pessoa); a origem é a leitura do OCR da área, se houver, senão o próprio texto.
+        """
+        from mcp_translate_img import editor
+
+        path = Path(project)
+        box = {k: int(bbox[k]) for k in ("x", "y", "width", "height")}
+        if box["width"] < 4 or box["height"] < 4:
+            raise ValueError("área pequena demais")
+        digest = str(editor.page_structure(path, page_id)["digest"])
+        if mode == "ocr":
+            source = self._ocr_area(path, page_id, box)
+            if not source:
+                raise ValueError('o OCR não leu texto na área; use "Escrever o texto"')
+            done = editor.add_unit(path, page_id, box, source, expected_digest=digest)
+        elif mode == "manual":
+            if not text.strip():
+                raise ValueError("escreva o texto do balão")
+            try:
+                source = self._ocr_area(path, page_id, box)
+            except Exception:  # sem original ou sem OCR: a origem fica o próprio texto
+                source = ""
+            done = editor.add_unit(path, page_id, box, source or text, expected_digest=digest,
+                                   translation=text)  # fmt: skip
+        else:
+            raise ValueError("modo: 'ocr' ou 'manual'")
+        return {**done, "source": source}
+
+    @_safe
+    def remove_unit(self, project: str, unit_id: str) -> dict[str, Any]:
+        """Apaga um balão criado à mão (os do OCR usam "excluir")."""
+        from mcp_translate_img import editor
+
+        path = Path(project)
+        digest = str(editor.page_structure(path, unit_id.split("/")[0])["digest"])
+        return editor.remove_added_unit(path, unit_id, expected_digest=digest)
 
     @_safe
     def approve_visual(self, project: str, unit_id: str, expected_version: int) -> dict[str, Any]:

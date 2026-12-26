@@ -24,6 +24,7 @@ alterado fora das máscaras autorizadas reprova a página e **nada** é gravado.
 from __future__ import annotations
 
 import math
+import re
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -832,7 +833,18 @@ def _render_unit(
             add=ov.removal_add if ov else (), subtract=ov.removal_subtract if ov else (),
         )  # fmt: skip
         outcome.masks = masks
-        if not masks.ok:
+        # Balão criado à mão sobre área sem texto: nada a apagar; a área marcada pela
+        # pessoa é a autorizada para escrever (como no complemento, nada é removido).
+        blank_manual = (
+            not masks.ok
+            and set(masks.alerts) <= {"empty_mask", "textured_background"}
+            and re.fullmatch(r"m\d{1,4}", geom.group_id) is not None
+        )
+        if blank_manual:
+            masks = UnitMasks(geom.id, authorized=area, removal=np.zeros_like(area),
+                              composition=area, method="manual_blank")  # fmt: skip
+            outcome.masks = masks
+        elif not masks.ok:
             outcome.reasons += masks.alerts
             return outcome
         method = ov.clean_method if ov and ov.clean_method else options.clean_method
@@ -846,10 +858,13 @@ def _render_unit(
             far = color_distance_near(rgb, bg_color, masks.authorized, 8) > 45  # contexto: até 6 px
             inner_far = far & bubble.interior & ~masks.removal
             exclude = inner_far if exclude is None else exclude | inner_far
-        cleaned = clean_unit(
-            work, masks.authorized, masks.removal, method=method,
-            provider=options.inpainting, exclude=exclude,
-        )  # fmt: skip
+        if blank_manual:
+            cleaned = CleanResult("none", True, "balão criado à mão: nada a apagar", 0.0, 0)
+        else:
+            cleaned = clean_unit(
+                work, masks.authorized, masks.removal, method=method,
+                provider=options.inpainting, exclude=exclude,
+            )  # fmt: skip
         outcome.clean = cleaned
         if not cleaned.applied:
             outcome.reasons.append(f"unsafe_background: {cleaned.reason}")
@@ -870,7 +885,12 @@ def _render_unit(
     ratio = contrast_ratio(fill, bg)
     use_stroke = stroke_mode == "always" or (
         stroke_mode == "auto"
-        and (ratio < profile.min_contrast or bubble.kind == "no_bubble" or complement)
+        and (
+            ratio < profile.min_contrast
+            or bubble.kind == "no_bubble"
+            or complement
+            or (not complement and masks.method == "manual_blank" and not bubble.flat)
+        )
     )
     outcome.colors = {
         "fill": "#{:02x}{:02x}{:02x}".format(*fill),

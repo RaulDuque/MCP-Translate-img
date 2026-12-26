@@ -163,6 +163,7 @@
         <span class="sep"></span>
         <button id="e-approvepage">✔ Aprovar página</button>
         <button id="e-find" title="Buscar e substituir no projeto inteiro">🔍 Buscar e substituir</button>
+        <button id="e-create" title="Marque uma área na imagem original para criar um balão">＋ Criar balão</button>
         <button id="e-apply" class="primary" title="Reprocessa e renderiza só esta página">⟳ Aplicar e renderizar</button>
       </div>
       <div class="e-stage" id="e-stage">
@@ -295,6 +296,13 @@
   <pre id="job-log" class="hidden"></pre>
 </div>
 <div class="toast" id="toast"></div>
+<div class="modal hidden" id="cmodal"><div class="modal-box">
+  <p><b>Novo balão</b> <span class="muted" id="c-size"></span></p>
+  <p class="muted">Ler a área: o OCR local lê o texto marcado e ele é traduzido ao aplicar a página.<br>
+  Escrever: o texto abaixo vai direto no balão (tradução sua, fica para revisão).</p>
+  <textarea id="c-text" rows="3" placeholder="texto do balão (só para &quot;Escrever o texto&quot;)"></textarea>
+  <div class="row"><button id="c-cancel">Cancelar</button><button id="c-ocr">📖 Ler e traduzir a área</button>
+    <button class="primary" id="c-manual">✎ Escrever o texto</button></div></div></div>
 <div class="modal hidden" id="modal"><div class="modal-box"><p id="modal-text"></p>
   <div class="row"><button id="modal-no">Cancelar</button><button class="primary" id="modal-yes">Confirmar</button></div></div></div>
 <script src="app.js"></script>
