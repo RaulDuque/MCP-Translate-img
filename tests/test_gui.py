@@ -227,3 +227,186 @@ def test_edit_and_approve_through_the_editor_contract(
     assert render[:3] == ["project", "render", str(out)]
     assert resume[resume.index("--input") + 1] == str(work.resolve())
     assert snapshot(work) == originals, "originais intactos"
+
+
+def test_restore_visual_approval_and_replace_from_the_window(
+    tmp_path: Path, work_out: tuple[Path, Path, FakeEngine]
+) -> None:
+    """F6-03, F6-04 e F6-05: aprovação visual, buscar e substituir, restaurar versão."""
+    work, out, _ = work_out
+    originals = snapshot(work)
+    backend, _ = _backend(tmp_path)
+    page = backend.pages(str(out))["data"][0]
+    unit = backend.units(str(out), page["page_id"])["data"][0]
+
+    first = backend.edit_translation(str(out), unit["id"], "Olá, Mundo", unit["revision"])["data"]
+    second = backend.edit_translation(str(out), unit["id"], "Oi, Mundo", first["revision"])["data"]
+    restored = backend.restore(str(out), unit["id"], first["revision"], second["revision"])
+    assert restored["ok"], restored
+    view = backend.units(str(out), page["page_id"])["data"][0]
+    assert view["layers"]["reviewed"] == "Olá, Mundo"
+    stale = backend.restore(str(out), unit["id"], first["revision"], second["revision"])
+    assert stale["ok"] is False, "revisão esperada antiga é recusada"
+
+    hits = backend.search(str(out), "mundo")["data"]
+    assert [h["id"] for h in hits] == [unit["id"]]
+    assert backend.search(str(out), "mundo", True)["data"] == []
+    replaced = backend.replace(str(out), "MUNDO", "Planeta", [unit["id"]])["data"]
+    assert len(replaced["done"]) == 1 and not replaced["partial"]
+    view = backend.units(str(out), page["page_id"])["data"][0]
+    assert view["layers"]["reviewed"] == "Olá, Planeta"
+    actions = [h["action"] for h in backend.history(str(out), unit["id"])["data"]]
+    assert actions[-1] == "edit_translation", "a troca entra no histórico"
+    assert backend.replace(str(out), "Planeta", "X", [])["data"]["requested"] == 0
+
+    marked = backend.approve_visual(str(out), unit["id"], view["visual"]["version"] or 0)
+    assert marked["ok"], marked
+    view = backend.units(str(out), page["page_id"])["data"][0]
+    assert view["visual"]["mark"] == "approved"
+    assert view["approval_state"] != "valid", "a visual não aprova o conteúdo"
+    wrong = backend.unapprove_visual(str(out), unit["id"], marked["data"]["version"] + 3)
+    assert wrong["ok"] is False
+    back = backend.unapprove_visual(str(out), unit["id"], marked["data"]["version"])
+    assert back["ok"], back
+    assert backend.units(str(out), page["page_id"])["data"][0]["visual"]["mark"] is None
+    assert snapshot(work) == originals
+
+
+def test_do_not_translate_button_keeps_the_original_and_is_reversible(
+    tmp_path: Path, work_out: tuple[Path, Path, FakeEngine]
+) -> None:
+    """ "Não traduzir": preservação decidida pelo usuário, reversível, sem apagar nada."""
+    work, out, _ = work_out
+    originals = snapshot(work)
+    backend, _ = _backend(tmp_path)
+    page = backend.pages(str(out))["data"][0]
+    unit = backend.units(str(out), page["page_id"])["data"][0]
+    assert unit["preserve"] is None
+    stale = backend.set_preserve(str(out), unit["id"], True, unit["revision"] + 3)
+    assert stale["ok"] is False, "revisão esperada antiga é recusada"
+    done = backend.set_preserve(str(out), unit["id"], True, unit["revision"])
+    assert done["ok"], done
+    view = backend.units(str(out), page["page_id"])["data"][0]
+    assert view["preserve"] is True and view["pending_refresh"]
+    undone = backend.set_preserve(str(out), unit["id"], None, view["revision"])
+    assert undone["ok"], undone
+    assert backend.units(str(out), page["page_id"])["data"][0]["preserve"] is None
+
+    view = backend.units(str(out), page["page_id"])["data"][0]
+    gone = backend.exclude(str(out), unit["id"], True, view["revision"])
+    assert gone["ok"], gone
+    view = backend.units(str(out), page["page_id"])["data"][0]
+    assert (view["text_class"], view["preserve"]) == ("ocr_false_positive", True)
+    back = backend.exclude(str(out), unit["id"], False, view["revision"])
+    assert back["ok"], back
+    view = backend.units(str(out), page["page_id"])["data"][0]
+    assert (view["text_class"], view["preserve"]) == (None, None)
+    assert snapshot(work) == originals
+
+
+def test_create_unit_from_marked_area_by_ocr_or_typed_text(
+    tmp_path: Path, work_out: tuple[Path, Path, FakeEngine]
+) -> None:
+    """Criar balão: área marcada, lida pelo OCR local ou com o texto escrito."""
+    work, out, _ = work_out
+    originals = snapshot(work)
+    backend, _ = _backend(tmp_path)
+    page = backend.pages(str(out))["data"][0]
+    box = {"x": 5, "y": 5, "width": 60, "height": 30}
+    reads = iter(["HELLO THERE", "", ""])
+    backend._ocr_area = lambda *_a: next(reads)  # type: ignore[method-assign]
+    by_ocr = backend.create_unit(str(out), page["page_id"], box, "ocr")
+    assert by_ocr["ok"] and by_ocr["data"]["source"] == "HELLO THERE", by_ocr
+    empty = backend.create_unit(str(out), page["page_id"], box, "ocr")
+    assert empty["ok"] is False and "Escrever" in empty["error"]
+    typed = backend.create_unit(str(out), page["page_id"], box, "manual", "Olá!")
+    assert typed["ok"], typed
+    assert typed["data"]["unit_id"].endswith("/m002")
+    assert backend.create_unit(str(out), page["page_id"], box, "x")["ok"] is False
+    removed = backend.remove_unit(str(out), typed["data"]["unit_id"])
+    assert removed["ok"], removed
+    assert snapshot(work) == originals
+
+
+def test_preview_in_memory_uses_pending_edits_and_writes_nothing(
+    tmp_path: Path, work_out: tuple[Path, Path, FakeEngine]
+) -> None:
+    """F6-02 (E4): prévia com a edição salva e ainda não aplicada, mais a da caixa."""
+    work, out, _ = work_out
+    backend, _ = _backend(tmp_path)
+    backend.set_input(str(out), str(work))
+    page = backend.pages(str(out))["data"][0]
+    unit = backend.units(str(out), page["page_id"])["data"][0]
+    backend.edit_translation(str(out), unit["id"], "salva e não aplicada", unit["revision"])
+    before = snapshot(out)
+    result = backend.preview(str(out), page["page_id"], {})
+    assert result["ok"], result
+    data = result["data"]
+    assert data["image"].startswith("data:image/png;base64,")
+    assert data["changed_outside_authorized"] == 0 and data["seconds"] < 2
+    assert set(data["units"]) == {unit["id"]}
+    typed = backend.preview(str(out), page["page_id"], {unit["id"]: "digitada agora"})["data"]
+    assert typed["image"] != data["image"], "o texto da caixa muda a prévia"
+    blank = backend.preview(str(out), page["page_id"], {unit["id"]: "  "})["data"]
+    assert blank["image"] == data["image"], "caixa vazia não apaga a edição salva"
+    assert snapshot(out) == before, "a prévia não grava nada"
+
+
+def test_appearance_is_saved_previewed_and_reset_from_the_window(
+    tmp_path: Path, work_out: tuple[Path, Path, FakeEngine]
+) -> None:
+    """F6-01 (E8/E9): aparência gravada no projeto, com versão esperada e prévia."""
+    work, out, _ = work_out
+    backend, _ = _backend(tmp_path)
+    backend.set_input(str(out), str(work))
+    fonts = backend.fonts()["data"]
+    assert fonts and all(f["license"] for f in fonts)
+    page = backend.units(str(out), backend.pages(str(out))["data"][0]["page_id"])["data"]
+    unit = page[0]
+    pid = unit["page_id"]
+    plain = backend.preview(str(out), pid, {})["data"]
+    look = {"font": fonts[0]["ref"], "font_size": 30, "color": "#aa0000", "stroke": None,
+            "offset": [4, -3], "rotation": None, "lines": None}  # fmt: skip
+    tried = backend.preview(str(out), pid, {}, {unit["id"]: look})["data"]
+    assert tried["image"] != plain["image"] and tried["changed_outside_authorized"] == 0
+    before = snapshot(out)
+    assert backend.preview(str(out), pid, {}, {unit["id"]: look})["ok"]
+    assert snapshot(out) == before, "a prévia da aparência não grava"
+
+    saved = backend.set_visual(str(out), unit["id"], look, 0)
+    assert saved["ok"], saved
+    fields = backend.units(str(out), pid)["data"][0]["visual"]["fields"]
+    assert fields == {"font": fonts[0]["ref"], "font_size": 30, "color": "#aa0000",
+                      "offset": [4, -3]}  # fmt: skip
+    assert backend.set_visual(str(out), unit["id"], {"font_size": 12}, 0)["ok"] is False
+    bad = backend.set_visual(str(out), unit["id"], {"color": "vermelho"}, 1)
+    assert bad["ok"] is False, "valor inválido é recusado"
+    assert backend.set_visual(str(out), unit["id"], {"mark": "approved"}, 1)["ok"] is False
+    reset = backend.set_visual(str(out), unit["id"], dict.fromkeys(look), 1)
+    assert reset["ok"], reset
+    assert backend.units(str(out), pid)["data"][0]["visual"]["fields"] == {}
+
+
+def test_drawn_masks_and_area_are_saved_and_validated(
+    tmp_path: Path, work_out: tuple[Path, Path, FakeEngine]
+) -> None:
+    """F6-01 (E9): polígonos desenhados na janela chegam ao projeto validados."""
+    work, out, _ = work_out
+    backend, _ = _backend(tmp_path)
+    backend.set_input(str(out), str(work))
+    unit = backend.units(str(out), backend.pages(str(out))["data"][0]["page_id"])["data"][0]
+    box = unit["bbox"]
+    x, y, w, h = box["x"], box["y"], box["width"], box["height"]
+    area = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]
+    keep = [[x, y], [x + 2, y], [x + 2, y + 2]]
+    shapes = {"area": area, "removal_subtract": [keep], "removal_add": None, "bubble": None}
+    tried = backend.preview(str(out), unit["page_id"], {}, {unit["id"]: shapes})["data"]
+    assert tried["changed_outside_authorized"] == 0
+    saved = backend.set_visual(str(out), unit["id"], shapes, 0)
+    assert saved["ok"], saved
+    fields = backend.units(str(out), unit["page_id"])["data"][0]["visual"]["fields"]
+    assert fields == {"area": area, "removal_subtract": [keep]}
+    two_points = backend.set_visual(str(out), unit["id"], {"area": area[:2]}, 1)
+    assert two_points["ok"] is False, "polígono com menos de 3 pontos é recusado"
+    negative = backend.set_visual(str(out), unit["id"], {"bubble": [[-1, 0], [5, 0], [5, 5]]}, 1)
+    assert negative["ok"] is False

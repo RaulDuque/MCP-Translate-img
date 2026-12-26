@@ -27,6 +27,7 @@ Formato (``mcp-translate-img/review`` v1)::
         "<page_id>": {
           "merge": [["g001", "g002"]],            unir grupos do mesmo balão
           "split": {"g003": [["r004"], ["r005"]]}, dividir um grupo por regiões
+          "add": [{"id": "m001", "bbox": {...}, "text": "..."}],  balão criado à mão
           "order": ["g002", "g001"],               nova ordem de leitura
           "basis": {"g001": "<16 hex>"}            impressão digital dos grupos
         }
@@ -59,7 +60,7 @@ from typing import Any
 from mcp_translate_img.errors import TranslationInputError
 from mcp_translate_img.models import normalize_language_tag
 from mcp_translate_img.safe_output import atomic_replace_file, path_kind
-from mcp_translate_img.translation.analysis_input import SourceUnit, union_bbox
+from mcp_translate_img.translation.analysis_input import RegionRef, SourceUnit, union_bbox
 from mcp_translate_img.translation.classify import TEXT_CLASSES
 from mcp_translate_img.translation.engine import UnitOverride
 
@@ -166,8 +167,17 @@ def _check_unit(key: str, raw: Any) -> dict[str, Any]:
 
 def _check_page(key: str, raw: Any) -> dict[str, Any]:
     where = f"review.json pages[{key!r}]"
-    if not isinstance(raw, dict) or set(raw) - {"merge", "split", "order", "basis", "seam_below"}:
-        raise TranslationInputError(f"{where}: use apenas merge, split, order, basis e seam_below")
+    if not isinstance(raw, dict) or set(raw) - {
+        "merge",
+        "split",
+        "order",
+        "basis",
+        "seam_below",
+        "add",
+    }:
+        raise TranslationInputError(
+            f"{where}: use apenas merge, split, order, basis, seam_below e add"
+        )
     if raw.get("seam_below", "auto") not in ("auto", "independent"):
         raise TranslationInputError(f"{where}.seam_below: 'auto' ou 'independent'")
 
@@ -189,6 +199,7 @@ def _check_page(key: str, raw: Any) -> dict[str, Any]:
             str_list(part, f"split[{gid!r}]")
     if "order" in raw:
         str_list(raw["order"], "order")
+    _check_added(where, raw.get("add", []))
     basis = raw.get("basis", {})
     if not isinstance(basis, dict) or not all(
         isinstance(k, str) and isinstance(v, str) and re.fullmatch(r"[0-9a-f]{16}", v)
@@ -196,6 +207,53 @@ def _check_page(key: str, raw: Any) -> dict[str, Any]:
     ):
         raise TranslationInputError(f"{where}.basis: grupo → impressão digital (16 hex)")
     return dict(raw)
+
+
+#: Balão criado à mão: identificador ``m`` + dígitos, nunca igual a um grupo do OCR.
+ADDED_ID = re.compile(r"m\d{1,4}")
+MAX_ADDED_TEXT = 2000
+
+
+def _check_added(where: str, added: Any) -> None:
+    if not isinstance(added, list):
+        raise TranslationInputError(f"{where}.add: lista de balões")
+    seen: set[str] = set()
+    for item in added:
+        if not isinstance(item, dict) or set(item) != {"id", "bbox", "text"}:
+            raise TranslationInputError(f"{where}.add: cada balão tem id, bbox e text")
+        mid = item["id"]
+        if not isinstance(mid, str) or not ADDED_ID.fullmatch(mid) or mid in seen:
+            raise TranslationInputError(f"{where}.add: id inválido ou repetido {mid!r}")
+        seen.add(mid)
+        box = item["bbox"]
+        if (
+            not isinstance(box, dict)
+            or set(box) != {"x", "y", "width", "height"}
+            or not all(isinstance(v, int) and not isinstance(v, bool) for v in box.values())
+            or box["x"] < 0 or box["y"] < 0 or box["width"] < 4 or box["height"] < 4
+        ):  # fmt: skip
+            raise TranslationInputError(f"{where}.add[{mid}]: retângulo inválido")
+        text = item["text"]
+        if not isinstance(text, str) or not text.strip() or len(text) > MAX_ADDED_TEXT:
+            raise TranslationInputError(f"{where}.add[{mid}]: texto vazio ou longo demais")
+
+
+def added_unit(item: Mapping[str, Any], page_id: str, chapter_id: str, language: str) -> SourceUnit:
+    """Unidade de um balão criado à mão: uma região retangular com o texto informado."""
+    mid = str(item["id"])
+    box = {k: int(item["bbox"][k]) for k in ("x", "y", "width", "height")}
+    x, y, w, h = box["x"], box["y"], box["width"], box["height"]
+    text = " ".join(str(item["text"]).split())
+    region = RegionRef(
+        id=f"{mid}.r1", bbox=box, polygon=((x, y), (x + w, y), (x + w, y + h), (x, y + h)),
+        text=text, confidence=1.0,
+    )  # fmt: skip
+    return SourceUnit(
+        id=f"{page_id}/{mid}", page_id=page_id, chapter_id=chapter_id, group_id=mid,
+        region_ids=(region.id,), bbox=box, reading_order=0, text=text, language=language,
+        language_confidence=None, region_types=("speech",), language_source="manual",
+        regions=(region,), source_group_ids=(mid,),
+    )  # fmt: skip
 
 
 def load_review(path: Path) -> ReviewFile:
@@ -340,6 +398,9 @@ def apply_structure(
     page: Mapping[str, Any],
     *,
     page_size: tuple[int, int] | None = None,
+    page_id: str = "",
+    chapter_id: str = "",
+    language: str = "en",
 ) -> StructureResult:
     """Aplica uniões, divisões e nova ordem de leitura aos grupos de uma página.
 
@@ -465,6 +526,21 @@ def apply_structure(
             )
             sort_key[part_id] = (base_key[0], base_key[1], index)
 
+    # Balões criados à mão: entram na ordem de leitura pela posição vertical.
+    pid = page_id or (units[0].page_id if units else "")
+    chapter = chapter_id or (units[0].chapter_id if units else "")
+    for item in page.get("add", []):
+        mid = str(item["id"])
+        if mid in result or not pid:
+            problem("add", "invalid_add", f"{mid}: identificador já existe ou página sem id", [])
+            continue
+        unit = added_unit(item, pid, chapter, language)
+        top = unit.bbox["y"] + unit.bbox["height"] / 2
+        above = [k for g, k in sort_key.items() if g in result
+                 and result[g].bbox["y"] + result[g].bbox["height"] / 2 <= top]  # fmt: skip
+        base = max(above) if above else (-1, -1, 0)
+        result[mid] = unit
+        sort_key[mid] = (base[0], base[1], base[2] + 1)
     ordered_units = sorted(result.values(), key=lambda u: (sort_key[u.group_id], u.group_id))
     order = list(page.get("order", []))
     if order:

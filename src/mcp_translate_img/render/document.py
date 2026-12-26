@@ -228,15 +228,35 @@ def write_file(root: Path, rel: str, data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def cut_rows(pixels: Any, cuts: Sequence[tuple[int, int]]) -> Any:
+    """Remove as faixas horizontais ``[y0, y1)`` (largura inteira) de uma imagem."""
+    if not cuts:
+        return pixels
+    import numpy as np
+
+    keep = np.ones(pixels.shape[0], dtype=bool)
+    for y0, y1 in cuts:
+        keep[y0:y1] = False
+    return pixels[keep]
+
+
 def build_outputs(
-    raster: Raster, result: PageRender, options: RenderOptions
+    raster: Raster,
+    result: PageRender,
+    options: RenderOptions,
+    cuts: Sequence[tuple[int, int]] = (),
 ) -> tuple[bytes | None, dict[str, bytes], list[str]]:
-    """Bytes da imagem final e das camadas pedidas; confere o PNG sem perdas."""
+    """Bytes da imagem final e das camadas pedidas; confere o PNG sem perdas.
+
+    ``cuts``: faixas cortadas pela pessoa, aplicadas só na imagem final e DEPOIS da
+    verificação de pixels (feita na página inteira, contra o original).
+    """
     problems: list[str] = []
     final_png: bytes | None = None
     if result.state != "failed":
-        final_png = encode_png(raster, result.final)
-        problems += check_png_roundtrip(final_png, result.final, raster.mode)
+        final = cut_rows(result.final, cuts)
+        final_png = encode_png(raster, final)
+        problems += check_png_roundtrip(final_png, final, raster.mode)
         if problems:
             final_png = None
     layers: dict[str, bytes] = {}

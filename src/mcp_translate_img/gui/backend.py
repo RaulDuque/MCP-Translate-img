@@ -24,6 +24,7 @@ import json
 import logging
 import os
 import sys
+import time
 import zipfile
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -83,6 +84,7 @@ class GuiBackend:
     def __init__(self, state_file: Path | None = None, runner: JobRunner | None = None) -> None:
         self._state_file = state_file or default_state_file()
         self._jobs = runner or JobRunner()
+        self._ocr: dict[str, Any] = {}  # motor de OCR por perfil (criar balão)
 
     # ------------------------------------------------------------------ estado local
 
@@ -424,10 +426,14 @@ class GuiBackend:
                 "input_known": self._input_of(path) is not None}  # fmt: skip
 
     def _read_original(self, project: Path, rel: str) -> str | None:
+        data = self._original_bytes(project, rel)
+        return None if data is None else _data_url(Path(rel).suffix, data)
+
+    def _original_bytes(self, project: Path, rel: str) -> bytes | None:
+        """Bytes da imagem original (pasta, arquivo único ou ZIP), só leitura."""
         source = self._input_of(project)
         if source is None or not rel:
             return None
-        suffix = Path(rel).suffix.lower()
         if source.is_file() and source.suffix.lower() == ".zip":
             with zipfile.ZipFile(source) as zf:
                 try:
@@ -436,13 +442,45 @@ class GuiBackend:
                     return None
                 if info.file_size > MAX_IMAGE_BYTES:
                     raise ValueError("imagem grande demais para o painel")
-                return _data_url(suffix, zf.read(info))
+                return zf.read(info)
         if source.is_file():
-            return _data_url(source.suffix, _read_limited(source)) if source.name == rel else None
+            return _read_limited(source) if source.name == rel else None
         target = _inside(source, source / rel)
         if target is None or not target.is_file():
             return None
-        return _data_url(suffix, _read_limited(target))
+        return _read_limited(target)
+
+    def _ocr_area(self, project: Path, page_id: str, box: Mapping[str, int]) -> str:
+        """Lê com o OCR local só a área marcada da imagem original."""
+        import io
+
+        from PIL import Image
+
+        from mcp_translate_img.config import AppConfig
+        from mcp_translate_img.ocr.auto import build_engine
+
+        manifest = json.loads((project / "project.json").read_text(encoding="utf-8"))
+        entry = (manifest.get("pages") or {}).get(page_id) or {}
+        data = self._original_bytes(project, str(entry.get("path") or ""))
+        if data is None:
+            raise ValueError("imagem original indisponível: informe a pasta dos originais")
+        with Image.open(io.BytesIO(data)) as img:
+            crop = img.convert("RGB").crop(
+                (box["x"], box["y"], box["x"] + box["width"], box["y"] + box["height"])
+            )
+        settings = manifest.get("settings") or {}
+        profile = str(settings.get("ocr_profile") or "auto")
+        source_language = settings.get("source_language")
+        key = f"{profile}:{source_language}"
+        if key not in self._ocr:
+            config = AppConfig.from_env()
+            self._ocr[key] = build_engine(
+                profile, source_language=source_language, models_dir=config.models_dir,
+                min_score=config.ocr_min_score, threads=config.ocr_threads or None,
+            )  # fmt: skip
+        result = self._ocr[key].read(crop)
+        regions = sorted(result.regions, key=lambda r: (r.bbox.y, r.bbox.x))
+        return " ".join(r.text for r in regions if r.text).strip()
 
     # ------------------------------------------------------------------ edição
 
@@ -495,6 +533,209 @@ class GuiBackend:
         from mcp_translate_img import editor
 
         return editor.history(Path(project), unit_id)
+
+    @_safe
+    def preview(
+        self,
+        project: str,
+        page_id: str,
+        edits: Mapping[str, str],
+        visual: Mapping[str, Mapping[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """E4: a página renderizada em memória com as edições ainda não aplicadas.
+
+        Vale o que está gravado em ``review.json`` e ainda não foi aplicado,
+        mais ``edits`` (texto da caixa de edição, nem salvo ainda) e ``visual``
+        (ajustes de aparência ainda não salvos, por unidade). Nada é
+        gravado; a verificação de pixels fora das máscaras vale também aqui.
+        """
+        from mcp_translate_img import editor
+
+        path = Path(project)
+        units = editor.list_units(path, page_id)
+        texts = {str(u["id"]): str(u["layers"]["reviewed"])
+                 for u in units if u["layers"].get("reviewed")}  # fmt: skip
+        texts.update({str(k): str(v) for k, v in (edits or {}).items() if str(v).strip()})
+        started = time.perf_counter()
+        result = editor.preview_page(path, page_id, source=self._input_of(path),
+                                     translations=texts,
+                                     visual_changes={str(k): dict(v) for k, v
+                                                     in (visual or {}).items()})  # fmt: skip
+        return {
+            "image": _data_url(".png", result["png"]),
+            "units": {
+                str(o["unit_id"]): {"state": o.get("state"), "reasons": o.get("reasons") or []}
+                for o in result["units"]
+            },
+            "changed_outside_authorized": result["changed_outside_authorized"],
+            "seconds": round(time.perf_counter() - started, 2),
+        }
+
+    @_safe
+    def fonts(self) -> list[dict[str, str]]:
+        """F6-01: fontes embutidas (licença verificada) para o ajuste de aparência."""
+        from mcp_translate_img.render.fonts import BUNDLED
+
+        return [{"ref": f.id, "family": f.family, "license": f.license}
+                for f in BUNDLED.values()]  # fmt: skip
+
+    @_safe
+    def set_visual(self, project: str, unit_id: str, changes: Mapping[str, Any],
+                   expected_version: int) -> dict[str, Any]:  # fmt: skip
+        """F6-01 (E8/E9): grava ajustes de aparência no projeto (vale ao renderizar).
+
+        ``None`` num campo volta ao automático. A aprovação visual não passa por
+        aqui (use ``approve_visual``).
+        """
+        from mcp_translate_img import editor
+
+        return editor.set_visual(Path(project), unit_id, dict(changes),
+                                 expected_version=int(expected_version))  # fmt: skip
+
+    @_safe
+    def restore(self, project: str, unit_id: str, revision: int,
+                expected_revision: int) -> dict[str, Any]:  # fmt: skip
+        """E10: volta uma versão do histórico (cria uma versão nova; nada se perde)."""
+        from mcp_translate_img import editor
+
+        return editor.restore(Path(project), unit_id, int(revision),
+                              expected_revision=int(expected_revision))  # fmt: skip
+
+    @_safe
+    def set_preserve(self, project: str, unit_id: str, preserve: bool | None,
+                     expected_revision: int) -> dict[str, Any]:  # fmt: skip
+        """ "Não traduzir": o balão fica com o original (preservação decidida pelo usuário).
+
+        ``None`` desfaz a decisão. Vale ao aplicar a página; nada é apagado.
+        """
+        from mcp_translate_img import editor
+
+        unit = editor.get_unit(Path(project), unit_id)
+        return editor.set_classification(
+            Path(project), unit_id, expected_revision=int(expected_revision),
+            text_class=unit.get("text_class"),  # mantém a classe manual, se houver
+            preserve=None if preserve is None else bool(preserve),
+        )  # fmt: skip
+
+    @_safe
+    def exclude(
+        self, project: str, unit_id: str, excluded: bool, expected_revision: int
+    ) -> dict[str, Any]:
+        """ "Excluir balão": detecção errada; não é texto, fica com o original e some da lista.
+
+        Grava a classe ``ocr_false_positive`` com preservação decidida pelo usuário.
+        ``excluded=False`` restaura (volta à classificação automática). Nada é apagado.
+        """
+        from mcp_translate_img import editor
+
+        return editor.set_classification(
+            Path(project),
+            unit_id,
+            expected_revision=int(expected_revision),
+            text_class="ocr_false_positive" if excluded else None,
+            preserve=True if excluded else None,
+        )
+
+    @_safe
+    def create_unit(
+        self, project: str, page_id: str, bbox: Mapping[str, Any], mode: str, text: str = ""
+    ) -> dict[str, Any]:
+        """Cria um balão na área marcada.
+
+        ``mode="ocr"``: lê a área com o OCR local e traduz ao aplicar a página.
+        ``mode="manual"``: ``text`` é o texto que vai no balão (tradução escrita pela
+        pessoa); a origem é a leitura do OCR da área, se houver, senão o próprio texto.
+        """
+        from mcp_translate_img import editor
+
+        path = Path(project)
+        box = {k: int(bbox[k]) for k in ("x", "y", "width", "height")}
+        if box["width"] < 4 or box["height"] < 4:
+            raise ValueError("área pequena demais")
+        digest = str(editor.page_structure(path, page_id)["digest"])
+        if mode == "ocr":
+            source = self._ocr_area(path, page_id, box)
+            if not source:
+                raise ValueError('o OCR não leu texto na área; use "Escrever o texto"')
+            done = editor.add_unit(path, page_id, box, source, expected_digest=digest)
+        elif mode == "manual":
+            if not text.strip():
+                raise ValueError("escreva o texto do balão")
+            try:
+                source = self._ocr_area(path, page_id, box)
+            except Exception:  # sem original ou sem OCR: a origem fica o próprio texto
+                source = ""
+            done = editor.add_unit(path, page_id, box, source or text, expected_digest=digest,
+                                   translation=text)  # fmt: skip
+        else:
+            raise ValueError("modo: 'ocr' ou 'manual'")
+        return {**done, "source": source}
+
+    @_safe
+    def set_page_done(self, project: str, page_id: str, done: bool) -> dict[str, Any]:
+        """Marca a página como concluída (só acompanhamento; não aprova nada)."""
+        from mcp_translate_img import editor
+
+        return editor.set_page_done(Path(project), page_id, bool(done))
+
+    @_safe
+    def cuts(self, project: str, page_id: str) -> list[list[int]]:
+        """Faixas cortadas da imagem traduzida da página."""
+        from mcp_translate_img import editor
+
+        return editor.page_cuts(Path(project), page_id)
+
+    @_safe
+    def set_cuts(self, project: str, page_id: str, cuts: list[list[int]]) -> dict[str, Any]:
+        """✂ Cortar faixa: grava os cortes (lista vazia desfaz). Original intacto."""
+        from mcp_translate_img import editor
+
+        return editor.set_page_cuts(Path(project), page_id, cuts)
+
+    @_safe
+    def remove_unit(self, project: str, unit_id: str) -> dict[str, Any]:
+        """Apaga um balão criado à mão (os do OCR usam "excluir")."""
+        from mcp_translate_img import editor
+
+        path = Path(project)
+        digest = str(editor.page_structure(path, unit_id.split("/")[0])["digest"])
+        return editor.remove_added_unit(path, unit_id, expected_digest=digest)
+
+    @_safe
+    def approve_visual(self, project: str, unit_id: str, expected_version: int) -> dict[str, Any]:
+        """E6: aprovação visual, separada da linguística."""
+        from mcp_translate_img import editor
+
+        return editor.approve_visual(Path(project), unit_id,
+                                     expected_version=int(expected_version))  # fmt: skip
+
+    @_safe
+    def unapprove_visual(self, project: str, unit_id: str,
+                         expected_version: int) -> dict[str, Any]:  # fmt: skip
+        from mcp_translate_img import editor
+
+        return editor.unapprove_visual(Path(project), unit_id,
+                                       expected_version=int(expected_version))  # fmt: skip
+
+    @_safe
+    def search(self, project: str, needle: str, case_sensitive: bool = False) -> list[Any]:
+        """E13: ocorrências na tradução de todas as páginas (prévia da troca)."""
+        from mcp_translate_img import editor
+
+        if not needle:
+            return []
+        return editor.search(Path(project), needle, layer="current",
+                             case_sensitive=bool(case_sensitive))  # fmt: skip
+
+    @_safe
+    def replace(self, project: str, needle: str, replacement: str, ids: list[str],
+                case_sensitive: bool = False) -> dict[str, Any]:  # fmt: skip
+        """E13: troca só nas unidades confirmadas; cada troca é uma edição com histórico."""
+        from mcp_translate_img import editor
+
+        return editor.replace_text(Path(project), needle, replacement,
+                                   ids=[str(i) for i in ids],
+                                   case_sensitive=bool(case_sensitive))  # fmt: skip
 
     @_safe
     def apply_page(self, project: str, page_id: str) -> dict[str, Any]:

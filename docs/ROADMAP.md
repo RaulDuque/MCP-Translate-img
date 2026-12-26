@@ -109,7 +109,9 @@ Outros projetos devem poder usar o motor sem a interface gráfica. Os contratos 
 Iniciada antes da Fase 5 por decisão do proprietário (2026-12-25). Tecnologia: pywebview + painel local; `.exe` pelo PyInstaller ([GUI.md](GUI.md)).
 - [x] Primeira entrega: programa em janela e `.exe`; novo projeto, tarefas com progresso e cancelamento, projeto (métricas, modo, renderizar, exportar, lado a lado), modelos com confirmação, editor com caixas sobre os balões.
 - [x] Requisitos atendidos nesta entrega: E1, E2, E3, E5, E7, E10 (só ver o histórico; restaurar continua na API), E11, E12, E14, E15, E16, E17.
-- [ ] Ainda faltam: E4 (prévia em memória), E6 (aprovação visual), E8/E9 (fonte, cor, posição e máscara na janela), E13 (buscar e substituir), união e separação de unidades, páginas virtuais no editor.
+- [x] Segunda entrega: E8 (aparência: fonte, tamanho, cor, contorno, posição arrastando, quebras), E9 (área, balão e máscaras desenhados), E4 (prévia em memória, sem gravar), E6 (aprovação visual e filtro "visual pendente"), E10 completo (restaurar versão) e E13 (buscar e substituir com prévia).
+- [x] Terceira entrega (2026-12-26): não traduzir, excluir balão, criar balão (OCR da área ou texto escrito), menu do botão direito, prévia ao digitar, filtros com contagem e seleção múltipla com ações em lote, concluir página, cortar faixa, forçar tradução, mover e redimensionar a caixa do texto (na original e na traduzida), sugestões de acento e aprovação de "OCR suspeito".
+- [ ] Ainda faltam: união e separação de unidades, páginas virtuais no editor.
 - [ ] Assinatura digital e instalador do `.exe`.
 
 ## Fase 7 — Distribuição e implantação web multiusuário (planejada e autorizada)

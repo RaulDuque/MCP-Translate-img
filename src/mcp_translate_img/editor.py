@@ -35,6 +35,7 @@ from __future__ import annotations
 import fnmatch
 import io
 import json
+import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -172,6 +173,9 @@ def _unit_view(
         "translation_state": translation_state(raw, unit),
         "approval_state": approval_state(raw, unit),
         "retranslate_requested": bool(raw.get("retranslate")),
+        # Decisão manual "não traduzir" (preservação intencional aprovada pelo usuário).
+        "preserve": raw.get("preserve"),
+        "text_class": raw.get("text_class"),
         "engine_requested": raw.get("engine"),
         "visual": {
             "version": vis.get("version"),
@@ -179,11 +183,21 @@ def _unit_view(
             "approved": bool(drawn.get("visual_approved")),
             "render_state": drawn.get("state"),
             "render_reasons": list(drawn.get("reasons") or []),
+            # F6-01: os ajustes de aparência gravados (para preencher a janela).
+            "fields": {k: v for k, v in vis.items() if k in _VISUAL_FIELDS and k != "mark"},
         },
         # Edições gravadas em review.json ainda não aplicadas (execute refresh).
         "pending_refresh": not page_applied,
     }
 
+
+def _visual_fields() -> tuple[str, ...]:
+    from mcp_translate_img.render.review import EDITABLE_FIELDS
+
+    return EDITABLE_FIELDS
+
+
+_VISUAL_FIELDS = frozenset(_visual_fields())
 
 #: Arquivos de estado compartilhados entre motor e editor.
 _STATE_FILES = ("project.json", REVIEW_FILE, "visual-review.json")
@@ -225,6 +239,7 @@ def list_pages(project: Path) -> list[dict[str, Any]]:
 def _list_pages(project: Path) -> list[dict[str, Any]]:
     manifest = _manifest(project)
     review = load_review(project / REVIEW_FILE)
+    visual_pages = _visual(project).get("pages") or {}
     rows = []
     for pid, entry in sorted(manifest["pages"].items(),
                              key=lambda kv: natural_key(str(kv[1].get("path")))):  # fmt: skip
@@ -234,6 +249,7 @@ def _list_pages(project: Path) -> list[dict[str, Any]]:
             "translation_state": entry.get("state"), "units": entry.get("units"),
             "needs_review": entry.get("needs_review"), "render_state": record.get("state"),
             "pending_refresh": entry.get("review_digest") != review.page_digest(pid),
+            "done": (visual_pages.get(pid) or {}).get("done"),
         })  # fmt: skip
     for vid, ventry in sorted((manifest.get("virtual") or {}).items()):
         if ventry.get("state") not in ("translated", "needs_review"):
@@ -291,7 +307,11 @@ def history(project: Path, unit_id: str) -> list[dict[str, Any]]:
 def search(
     project: Path, needle: str, *, layer: str = "effective", case_sensitive: bool = False
 ) -> list[dict[str, Any]]:
-    """Busca em uma camada de texto de todas as páginas traduzidas."""
+    """Busca em uma camada de texto de todas as páginas traduzidas.
+
+    ``layer="current"`` é o que o revisor vê: a revisada, se houver, senão a
+    efetiva (a revisada só vira efetiva quando a página é aplicada).
+    """
     out = []
     key = needle if case_sensitive else needle.casefold()
     for page in list_pages(project):
@@ -300,7 +320,11 @@ def search(
         except InputValidationError:
             continue
         for view in units:
-            text = view["layers"].get(layer) or ""
+            layers = view["layers"]
+            if layer == "current":
+                text = layers.get("reviewed") or layers.get("effective") or ""
+            else:
+                text = layers.get(layer) or ""
             if key in (text if case_sensitive else text.casefold()):
                 out.append({"id": view["id"], "revision": view["revision"], "text": text})
     return out
@@ -413,10 +437,10 @@ def approve(project: Path, unit_id: str, *, expected_revision: int) -> dict[str,
 
     def change(cur: dict[str, Any], unit: Mapping[str, Any]) -> None:
         if unit.get("source_suspect") and not cur.get("source_text"):
-            raise InputValidationError(
-                f"{unit_id}: origem suspeita (provável arte lida pelo OCR); corrija o "
-                "texto de origem ou marque a unidade para preservar o original"
-            )
+            # Decisão do proprietário (2026-12-26): quem aprova olhou a imagem. A
+            # aprovação confirma a leitura do OCR como texto de origem (fica no
+            # histórico como origem revisada); não é preciso reescrevê-la.
+            cur["source_text"] = str(unit.get("source_text") or "")
         try:
             approve_current(cur, unit, unit_id)
         except TranslationInputError as exc:
@@ -497,6 +521,34 @@ def _bulk(
             skipped.append({"id": uid, "reason": str(exc)})
     return {"done": done, "skipped": skipped, "conflicts": conflicts,
             "requested": total, "partial": len(done) != total}  # fmt: skip
+
+
+def replace_text(
+    project: Path,
+    needle: str,
+    replacement: str,
+    *,
+    ids: Iterable[str] | None = None,
+    case_sensitive: bool = False,
+) -> dict[str, Any]:
+    """Buscar e substituir (E13) na tradução de todas as páginas.
+
+    Cada troca é uma edição comum (``edit_translation``), com histórico e na
+    revisão em que a unidade foi lida; a aprovação da unidade é retirada, porque
+    o texto mudou. ``ids`` limita às ocorrências que o revisor confirmou.
+    """
+    if not needle:
+        raise InputValidationError("informe o texto a buscar")
+    pattern = re.compile(re.escape(needle), 0 if case_sensitive else re.IGNORECASE)
+    wanted = None if ids is None else set(ids)
+    hits = [h for h in search(project, needle, layer="current", case_sensitive=case_sensitive)
+            if wanted is None or h["id"] in wanted]  # fmt: skip
+    new_text = {h["id"]: pattern.sub(lambda _m: replacement, h["text"]) for h in hits}
+
+    def action(project: Path, uid: str, *, expected_revision: int) -> dict[str, Any]:
+        return edit_translation(project, uid, new_text[uid], expected_revision=expected_revision)
+
+    return _bulk(project, [(h["id"], h["revision"]) for h in hits], action)
 
 
 def approve_page(project: Path, page_id: str) -> dict[str, Any]:
@@ -797,6 +849,154 @@ def set_page_structure(
         save_review(project / REVIEW_FILE, review)
         return {"page_id": page_id, "digest": review.page_digest(page_id),
                 "pending_refresh": True}  # fmt: skip
+
+
+# ---------------------------------------------- página concluída pela pessoa (F6)
+
+
+def set_page_done(project: Path, page_id: str, done: bool) -> dict[str, Any]:
+    """Marca (ou desmarca) a página como concluída pela pessoa.
+
+    É só uma marcação de acompanhamento: não aprova balões nem muda a imagem.
+    """
+    import datetime as _dt
+
+    from mcp_translate_img.render import review as vr
+    from mcp_translate_img.render.document import write_file
+
+    with OutputLock(project, timeout=pj.LOCK_WAIT_SECONDS):
+        entry = _entry(_manifest(project), page_id)
+        review = _visual(project)
+        page = review["pages"].setdefault(
+            page_id, {"image_sha256": str(entry["sha256"]), "units": {}}
+        )
+        when = _dt.datetime.now(_dt.UTC).isoformat(timespec="seconds") if done else None
+        if when:
+            page["done"] = when
+        else:
+            page.pop("done", None)
+        payload = (json.dumps(review, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        write_file(project, vr.VISUAL_REVIEW_FILE, payload)
+        return {"page_id": page_id, "done": when}
+
+
+# ------------------------------------------------- cortes da imagem final (F6)
+
+
+def page_cuts(project: Path, page_id: str) -> list[list[int]]:
+    """Faixas horizontais cortadas da imagem traduzida desta página."""
+    from mcp_translate_img.render import review as vr
+
+    entry = _entry(_manifest(project), page_id)
+    return [[a, b] for a, b in vr.page_cuts(_visual(project), page_id, str(entry["sha256"]))]
+
+
+def set_page_cuts(project: Path, page_id: str, cuts: Sequence[Sequence[int]]) -> dict[str, Any]:
+    """Grava as faixas cortadas (largura inteira) da imagem traduzida. Lista vazia limpa.
+
+    O original nunca muda; a verificação de pixels roda na página inteira, antes do
+    corte. Vale na próxima renderização da página.
+    """
+    from mcp_translate_img.render import review as vr
+    from mcp_translate_img.render.document import write_file
+
+    with OutputLock(project, timeout=pj.LOCK_WAIT_SECONDS):
+        manifest = _manifest(project)
+        entry = _entry(manifest, page_id)
+        size = _translation(project, manifest, page_id).get("page") or {}
+        height = int(size.get("height") or 0)
+        if height <= 0:
+            raise InputValidationError("altura da página desconhecida")
+        review = _visual(project)
+        try:
+            bands = vr.set_cuts(review, page_id, str(entry["sha256"]),
+                                [list(c) for c in cuts], height)  # fmt: skip
+        except vr.VisualReviewError as exc:
+            raise InputValidationError(str(exc)) from exc
+        payload = (json.dumps(review, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        write_file(project, vr.VISUAL_REVIEW_FILE, payload)
+        return {"page_id": page_id, "cuts": [[a, b] for a, b in bands], "height": height}
+
+
+# ----------------------------------------------------- balões criados à mão (F6)
+
+
+def add_unit(
+    project: Path,
+    page_id: str,
+    bbox: Mapping[str, Any],
+    text: str,
+    *,
+    expected_digest: str,
+    translation: str | None = None,
+) -> dict[str, Any]:
+    """Cria um balão numa área marcada pelo usuário.
+
+    ``text`` é o texto de origem (lido pelo OCR da área ou escrito pelo usuário).
+    ``translation``, se houver, é gravada como tradução revisada (não aprovada).
+    Vale na próxima aplicação da página; a imagem original não muda.
+    """
+    from mcp_translate_img.translation.review import ADDED_ID, _check_page
+
+    with OutputLock(project, timeout=pj.LOCK_WAIT_SECONDS):
+        manifest = _manifest(project)
+        _entry(manifest, page_id)
+        size = _translation(project, manifest, page_id).get("page") or {}
+        box = {k: int(bbox[k]) for k in ("x", "y", "width", "height")}
+        width, height = int(size.get("width") or 0), int(size.get("height") or 0)
+        if width and height and (box["x"] + box["width"] > width
+                                 or box["y"] + box["height"] > height):  # fmt: skip
+            raise InputValidationError("a área marcada sai da imagem")
+        review = load_review(project / REVIEW_FILE)
+        if review.page_digest(page_id) != expected_digest:
+            raise EditConflictError(
+                f"{page_id}: a estrutura da página mudou; recarregue. Nada foi gravado"
+            )
+        page = dict(review.pages.get(page_id) or {})
+        added = [dict(a) for a in page.get("add", [])]
+        used = [int(str(a["id"])[1:]) for a in added if ADDED_ID.fullmatch(str(a["id"]))]
+        mid = f"m{(max(used) + 1) if used else 1:03d}"
+        source = " ".join(text.split())
+        added.append({"id": mid, "bbox": box, "text": source})
+        page["add"] = added
+        try:
+            review.pages[page_id] = _check_page(page_id, page)
+        except TranslationInputError as exc:
+            raise InputValidationError(str(exc)) from exc
+        uid = f"{page_id}/{mid}"
+        if translation is not None and translation.strip():
+            cur: dict[str, Any] = {"expected_source": source}
+            record_translation(cur, {"source_text": source}, translation.strip(), approve=False)
+            review.units[uid] = cur
+            stamp_unit(review, uid, None, "add_unit")
+        save_review(project / REVIEW_FILE, review)
+        return {"unit_id": uid, "digest": review.page_digest(page_id), "pending_refresh": True}
+
+
+def remove_added_unit(project: Path, unit_id: str, *, expected_digest: str) -> dict[str, Any]:
+    """Remove um balão criado à mão (só esses; os do OCR usam "excluir")."""
+    from mcp_translate_img.translation.review import _check_page
+
+    page_id, _, mid = unit_id.partition("/")
+    with OutputLock(project, timeout=pj.LOCK_WAIT_SECONDS):
+        review = load_review(project / REVIEW_FILE)
+        if review.page_digest(page_id) != expected_digest:
+            raise EditConflictError(
+                f"{page_id}: a estrutura da página mudou; recarregue. Nada foi gravado"
+            )
+        page = dict(review.pages.get(page_id) or {})
+        added = [a for a in page.get("add", []) if a.get("id") != mid]
+        if len(added) == len(page.get("add", [])):
+            raise InputValidationError(f"{unit_id} não é um balão criado à mão")
+        page["add"] = added
+        page = {k: v for k, v in page.items() if v not in ([], {}, None)}
+        if page:
+            review.pages[page_id] = _check_page(page_id, page)
+        else:
+            review.pages.pop(page_id, None)
+        review.units.pop(unit_id, None)
+        save_review(project / REVIEW_FILE, review)
+        return {"unit_id": unit_id, "digest": review.page_digest(page_id), "pending_refresh": True}
 
 
 # ----------------------------------------------------------- prévia e aplicação

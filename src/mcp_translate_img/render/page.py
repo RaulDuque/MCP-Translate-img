@@ -24,6 +24,7 @@ alterado fora das máscaras autorizadas reprova a página e **nada** é gravado.
 from __future__ import annotations
 
 import math
+import re
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -100,6 +101,10 @@ class UnitOutcome:
     visual_approved: bool = False
     #: 004-D §26: tradução complementar (original mantido; não é substituição).
     complement: bool = False
+    #: A aprovação visual foi dada a outro texto: desenhado no automático, para revisar.
+    stale_approval: bool = False
+    #: "Forçar tradução": área coberta com a cor do fundo por ordem da pessoa.
+    forced: bool = False
 
     @property
     def needs_review(self) -> bool:
@@ -124,6 +129,7 @@ class UnitOutcome:
             "colors": self.colors,
             "visual_review_version": self.override_version,
             **({"complement": True} if self.complement else {}),
+            **({"forced": True} if self.forced else {}),
             "translation_status": self.translation_status,
             "translation_origin": self.translation_origin,
             "linguistic_approved": self.translation_status == "approved",
@@ -689,6 +695,46 @@ def _bubble_from_override(
     )  # fmt: skip
 
 
+def _force_cover(
+    work: Pixels, rgb: Pixels, geom: UnitGeom, area: Mask, height: int, width: int
+) -> tuple[UnitMasks, CleanResult, tuple[int, int, int]]:
+    """ "Forçar tradução": cobre o retângulo do texto com a cor do fundo ao redor.
+
+    Só por ordem da pessoa. A área coberta e a de composição são as autorizadas; a
+    verificação de pixels continua barrando qualquer mudança fora delas.
+    """
+    own = unit_text_area(geom, height, width)
+    box = mask_bbox(own | area) or mask_bbox(area)
+    rect = np.zeros((height, width), dtype=bool)
+    if box is not None:
+        pad = 4
+        y0, x0 = max(0, box["y"] - pad), max(0, box["x"] - pad)
+        y1 = min(height, box["y"] + box["height"] + pad)
+        x1 = min(width, box["x"] + box["width"] + pad)
+        rect[y0:y1, x0:x1] = True
+    ring = dilate(rect, 4) & ~rect
+    sample = rgb[ring] if ring.any() else rgb[rect]
+    color = (
+        tuple(int(c) for c in np.median(sample.reshape(-1, 3), axis=0))
+        if sample.size
+        else (
+            255,
+            255,
+            255,
+        )
+    )
+    cover = (color[0], color[1], color[2])
+    channels = work.shape[2]
+    value = np.array([*cover, 255][:channels] if channels != 1 else [int(np.mean(cover))],
+                     dtype=work.dtype)  # fmt: skip
+    work[rect] = value
+    masks = UnitMasks(geom.id, authorized=rect | area, removal=rect, composition=area,
+                      method="forced_cover")  # fmt: skip
+    cleaned = CleanResult("cover", True, "forçado pela pessoa: área coberta com a cor do fundo",
+                          0.0, int(rect.sum()))  # fmt: skip
+    return masks, cleaned, cover
+
+
 def _render_unit(
     raw: Mapping[str, Any],
     geom: UnitGeom,
@@ -710,14 +756,24 @@ def _render_unit(
     if text is None or raw.get("status") == "failed":
         outcome.reasons.append("no_translation")
         return outcome
+    # Balão criado à mão já é uma ordem da pessoa: sem limpeza segura, cobre e escreve.
+    forced = bool(ov is not None and ov.force) or (
+        re.fullmatch(r"m\d{1,4}", geom.group_id) is not None
+    )
     if ov is not None:
         outcome.override_version = ov.version
         if overrides is not None and not overrides.image_matches:
             outcome.reasons.append("stale_visual_review: imagem mudou")
             return outcome
-        if ov.basis != unit_basis(raw, text):
+        if ov.basis != unit_basis(raw, text) and ov.only_approval():
+            # Só a aprovação visual ficou velha (o texto mudou depois): ela deixa de
+            # valer e o balão é desenhado no automático, pendente de nova aprovação.
+            outcome.stale_approval = ov.mark == "approved"
+            ov = None  # "forçar" continua valendo (decisão sobre o balão, não sobre o texto)
+        elif ov.basis != unit_basis(raw, text):
             outcome.reasons.append("stale_visual_review: geometria ou tradução mudou")
             return outcome
+    if ov is not None:
         if ov.mark in ("do_not_translate", "preserve_original"):
             outcome.reasons.append("manual_mark")
             return outcome
@@ -834,7 +890,18 @@ def _render_unit(
             known_text=None if page_text is None else page_text & ~own_text,
         )  # fmt: skip
         outcome.masks = masks
-        if not masks.ok:
+        # Balão criado à mão sobre área sem texto: nada a apagar; a área marcada pela
+        # pessoa é a autorizada para escrever (como no complemento, nada é removido).
+        blank_manual = (
+            not masks.ok
+            and set(masks.alerts) <= {"empty_mask", "textured_background"}
+            and re.fullmatch(r"m\d{1,4}", geom.group_id) is not None
+        )
+        if blank_manual:
+            masks = UnitMasks(geom.id, authorized=area, removal=np.zeros_like(area),
+                              composition=area, method="manual_blank")  # fmt: skip
+            outcome.masks = masks
+        elif not masks.ok and not forced:
             outcome.reasons += masks.alerts
             return outcome
         method = ov.clean_method if ov and ov.clean_method else options.clean_method
@@ -848,12 +915,23 @@ def _render_unit(
             far = color_distance_near(rgb, bg_color, masks.authorized, 8) > 45  # contexto: até 6 px
             inner_far = far & bubble.interior & ~masks.removal
             exclude = inner_far if exclude is None else exclude | inner_far
-        cleaned = clean_unit(
-            work, masks.authorized, masks.removal, method=method,
-            provider=options.inpainting, exclude=exclude,
-        )  # fmt: skip
+        if blank_manual:
+            cleaned = CleanResult("none", True, "balão criado à mão: nada a apagar", 0.0, 0)
+        elif not masks.ok:  # forçado: cobre direto
+            cleaned = CleanResult("none", False, "máscara insegura", 0.0, 0)
+        else:
+            cleaned = clean_unit(
+                work, masks.authorized, masks.removal, method=method,
+                provider=options.inpainting, exclude=exclude,
+            )  # fmt: skip
         outcome.clean = cleaned
-        if not cleaned.applied:
+        if not cleaned.applied and forced:
+            masks, cleaned, cover_color = _force_cover(work, rgb, geom, area, height, width)
+            outcome.masks = masks
+            outcome.clean = cleaned
+            outcome.forced = True
+            bubble = replace(bubble, background=cover_color)
+        elif not cleaned.applied:
             outcome.reasons.append(f"unsafe_background: {cleaned.reason}")
             return outcome
 
@@ -872,7 +950,12 @@ def _render_unit(
     ratio = contrast_ratio(fill, bg)
     use_stroke = stroke_mode == "always" or (
         stroke_mode == "auto"
-        and (ratio < profile.min_contrast or bubble.kind == "no_bubble" or complement)
+        and (
+            ratio < profile.min_contrast
+            or bubble.kind == "no_bubble"
+            or complement
+            or (not complement and masks.method == "manual_blank" and not bubble.flat)
+        )
     )
     outcome.colors = {
         "fill": "#{:02x}{:02x}{:02x}".format(*fill),
@@ -929,6 +1012,8 @@ def _render_unit(
         outcome.reasons.append("experimental_model")
     if complement:
         outcome.reasons.append("complementary_translation")
+    if outcome.stale_approval:
+        outcome.reasons.append("visual_approval_outdated")
     if "possible_missed_text" in masks.alerts and not approved:
         outcome.reasons.append("possible_missed_text")
     if outcome.reasons:

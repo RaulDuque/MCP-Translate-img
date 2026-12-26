@@ -162,25 +162,46 @@
         <button id="e-zoomout">−</button><button id="e-zoom" title="Ajustar à largura">100%</button><button id="e-zoomin">＋</button>
         <span class="sep"></span>
         <button id="e-approvepage">✔ Aprovar página</button>
+        <button id="e-done" title="Marca a página como terminada na lista de páginas (não muda a imagem)">🏁 Concluir página</button>
+        <button id="e-find" title="Buscar e substituir no projeto inteiro">🔍 Buscar e substituir</button>
+        <button id="e-create" title="Marque uma área na imagem original para criar um balão">＋ Criar balão</button>
+        <button id="e-cut" title="Arraste na imagem original a faixa (altura) que sai da imagem traduzida">✂ Cortar faixa</button>
+        <button id="e-uncut" class="hidden" title="Desfaz os cortes desta página">↺ Desfazer cortes</button>
         <button id="e-apply" class="primary" title="Reprocessa e renderiza só esta página">⟳ Aplicar e renderizar</button>
       </div>
       <div class="e-stage" id="e-stage">
-        <div class="imgwrap" id="w-orig"><img id="i-orig" alt=""><div class="boxes" id="b-orig"></div></div>
-        <div class="imgwrap" id="w-tr"><img id="i-tr" alt=""></div>
+        <div class="imgwrap" id="w-orig"><img id="i-orig" alt=""><div class="boxes" id="b-orig"></div><svg id="g-draw" class="draw" preserveAspectRatio="none"></svg></div>
+        <div class="imgwrap" id="w-tr"><img id="i-tr" alt=""><div class="boxes" id="b-tr"></div><div class="previewtag hidden" id="e-previewtag">PRÉVIA — não gravada</div></div>
         <div class="noimg" id="e-noimg"></div>
       </div>
     </div>
     <div class="e-units">
-      <div class="e-head"><b id="e-ucount"></b>
-        <label class="inline"><input type="checkbox" id="e-upending"> só pendentes</label></div>
+      <div class="u-head"><b id="e-ucount"></b>
+        <label class="inline" title="marca todos os balões mostrados pelo filtro"><input type="checkbox" id="e-pickall"> marcar todos</label></div>
+      <div id="e-ufilters" class="u-filters"></div>
+      <div id="e-multi" class="multibar hidden"><b id="m-count"></b>
+        <button id="m-exclude" title="Tira os balões marcados da lista (ficam com o original)">🗑 Excluir</button>
+        <button id="m-approve" title="Aprova a tradução dos balões marcados como está">✔ Aprovar</button>
+        <button id="m-force" title="Cobre a área do texto com a cor do fundo e escreve a tradução nos marcados">⚡ Forçar</button>
+        <button id="m-preserve" title="Os balões marcados ficam com o texto original">🚫 Não traduzir</button>
+        <button id="m-include" class="hidden">↺ Restaurar</button>
+        <button id="m-clear">Limpar seleção</button></div>
+      <div id="e-findbox" class="findbox hidden">
+        <div class="row"><input id="f-needle" placeholder="buscar na tradução"><input id="f-repl" placeholder="substituir por"></div>
+        <div class="row wrap"><label class="inline"><input type="checkbox" id="f-case"> diferenciar maiúsculas</label>
+          <button id="f-search" class="small">Buscar</button><button id="f-replace" class="small primary" disabled>Substituir marcadas</button></div>
+        <div id="f-results" class="hist"></div>
+      </div>
       <div id="e-unitlist" class="unitlist"></div>
       <div id="e-detail" class="detail hidden">
         <div class="badges" id="d-badges"></div>
         <label>Texto original (OCR)<textarea id="d-src" rows="3"></textarea></label>
         <button id="d-srcsave" class="small">Corrigir OCR</button>
-        <label>Tradução<textarea id="d-tr" rows="4"></textarea></label>
+        <label>Tradução<textarea id="d-tr" rows="4" spellcheck="true" lang="pt-BR"></textarea></label>
+        <div id="d-spell" class="spell hidden"></div>
         <div class="row wrap">
           <button id="d-save" class="primary" title="Ctrl+S">Salvar tradução</button>
+          <button id="d-preview" title="Renderiza a página em memória com este texto, sem gravar (Ctrl+P)">👁 Prévia</button>
           <button id="d-approve" title="Ctrl+Enter">✔ Aprovar</button>
           <button id="d-unapprove">Retirar aprovação</button>
         </div>
@@ -189,6 +210,51 @@
           <button id="d-retr">Pedir nova tradução</button>
           <button id="d-hist">Histórico</button>
         </div>
+        <div class="row wrap">
+          <button id="d-vapprove" title="Aprovação visual: a aparência da página está certa">✔ Aprovar visual</button>
+          <button id="d-vunapprove">Retirar aprovação visual</button>
+        </div>
+        <div class="row wrap">
+          <button id="d-force" title="Quando o programa não consegue apagar o texto com segurança: cobre a área do texto com a cor do fundo e escreve a tradução. Se ficar ruim, desfaça ou exclua o balão.">⚡ Forçar tradução</button>
+          <button id="d-unforce" class="hidden" title="Volta ao comportamento seguro (fica o original quando não dá para limpar)">↺ Não forçar</button>
+          <button id="d-preserve" title="O balão fica com o texto original: nada é traduzido nem apagado nele">🚫 Não traduzir este balão</button>
+          <button id="d-unpreserve" class="hidden">↺ Voltar a traduzir</button>
+          <button id="d-exclude" title="Detecção errada: a caixa some da imagem e da lista; a página fica com o original">🗑 Excluir balão</button>
+          <button id="d-include" class="hidden">↺ Restaurar balão</button>
+        </div>
+        <details id="d-look" class="look">
+          <summary>Aparência (fonte, cor, posição)</summary>
+          <div class="lookgrid">
+            <label>Fonte<select id="v-font"><option value="">automática</option></select></label>
+            <label>Tamanho<input id="v-font_size" type="number" min="4" max="400" placeholder="auto"></label>
+            <label>Cor<span class="row"><input id="v-color" type="color" value="#000000"><label class="inline"><input type="checkbox" id="v-colorauto" checked> auto</label></span></label>
+            <label>Contorno<select id="v-stroke"><option value="">automático</option><option value="always">sempre</option><option value="none">nenhum</option></select></label>
+            <label>Espessura do contorno<input id="v-outline" type="number" min="0" max="20" placeholder="auto"></label>
+            <label>Rotação (°)<input id="v-rotation" type="number" min="-90" max="90" step="1" placeholder="0"></label>
+            <label>Deslocar X (px)<input id="v-dx" type="number" min="-5000" max="5000" placeholder="0"></label>
+            <label>Deslocar Y (px)<input id="v-dy" type="number" min="-5000" max="5000" placeholder="0"></label>
+            <label>Entrelinha<input id="v-line_spacing" type="number" min="0.5" max="10" step="0.05" placeholder="auto"></label>
+            <label>Espaço entre letras<input id="v-letter_spacing" type="number" min="-10" max="10" step="0.5" placeholder="auto"></label>
+          </div>
+          <label>Quebras de linha (só as quebras; as palavras não mudam)<textarea id="v-lines" rows="3" placeholder="automáticas"></textarea></label>
+          <small class="muted">Dica: arraste a caixa selecionada na imagem original para deslocar o texto.</small>
+          <div class="drawbar">
+            <b>Desenhar na imagem original</b> <small class="muted">(clique os pontos; duplo clique ou Enter fecha; Esc cancela)</small>
+            <div class="row wrap">
+              <button class="small" data-draw="area" title="Onde o texto traduzido pode ser escrito">Área do texto</button>
+              <button class="small" data-draw="bubble" title="Contorno do balão, quando a detecção errou">Balão</button>
+              <button class="small" data-draw="removal_add" title="Texto original que também deve ser apagado">Apagar também</button>
+              <button class="small" data-draw="removal_subtract" title="Arte que não pode ser apagada">Preservar</button>
+              <button class="small" id="v-clearshapes">Limpar desenhos</button>
+            </div>
+            <div id="v-shapes" class="hist"></div>
+          </div>
+          <div class="row wrap">
+            <button id="v-preview">👁 Prévia da aparência</button>
+            <button id="v-save" class="primary">Salvar aparência</button>
+            <button id="v-reset">Voltar ao automático</button>
+          </div>
+        </details>
         <div id="d-alts" class="alts"></div>
         <div id="d-reasons" class="reasons"></div>
         <div id="d-histlist" class="hist"></div>
@@ -242,6 +308,14 @@
   <pre id="job-log" class="hidden"></pre>
 </div>
 <div class="toast" id="toast"></div>
+<div class="modal hidden" id="cmodal"><div class="modal-box">
+  <p><b>Novo balão</b> <span class="muted" id="c-size"></span></p>
+  <p class="muted">Ler a área: o OCR local lê o texto marcado e ele é traduzido ao aplicar a página.<br>
+  Escrever: o texto abaixo vai direto no balão (tradução sua, fica para revisão).</p>
+  <textarea id="c-text" rows="3" spellcheck="true" lang="pt-BR" placeholder="texto do balão (só para &quot;Escrever o texto&quot;)"></textarea>
+  <div id="c-spell" class="spell hidden"></div>
+  <div class="row"><button id="c-cancel">Cancelar</button><button id="c-ocr">📖 Ler e traduzir a área</button>
+    <button class="primary" id="c-manual">✎ Escrever o texto</button></div></div></div>
 <div class="modal hidden" id="modal"><div class="modal-box"><p id="modal-text"></p>
   <div class="row"><button id="modal-no">Cancelar</button><button class="primary" id="modal-yes">Confirmar</button></div></div></div>
 <script src="app.js"></script>

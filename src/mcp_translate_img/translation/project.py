@@ -930,9 +930,13 @@ def _translate_page(
         for u in page.units
         if u.group_id not in merged  # absorvido por uma unidade virtual (004-C)
     ]
+    languages = [u.language for u in units if u.language and u.language != "und"]
     structure: StructureResult = apply_structure(
-        units, ctx.review.pages.get(page_id, {}), page_size=(page.width, page.height)
-    )
+        units, ctx.review.pages.get(page_id, {}), page_size=(page.width, page.height),
+        page_id=page_id, chapter_id=chapter,
+        language=ctx.options.source_language
+        or (max(set(languages), key=languages.count) if languages else "en"),
+    )  # fmt: skip
     units = structure.units
     applied = overrides_for(units, ctx.review)
     settings = TranslationSettings(

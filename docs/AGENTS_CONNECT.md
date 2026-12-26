@@ -20,6 +20,8 @@ translate-img agent check --json     # o que está pronto nesta máquina (sem re
   servidor MCP: não há o que conectar.
 - Tudo roda localmente e de graça. Nenhuma imagem ou texto sai do computador.
 
+Lista de todas as funções (janela, CLI e biblioteca): [FUNCOES.md](FUNCOES.md).
+
 ## Como o agente descobre o programa
 
 | Arquivo ou comando | Quem lê |

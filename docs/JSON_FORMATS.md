@@ -93,6 +93,10 @@ Campos novos por imagem: `regions[].ocr_pass` (`second`/`missing`; ausente = pri
 
 Arquivos em `virtual/<a>+<b>.virtual.{analysis,translation,render}.json`, mais as chaves `virtual` e `seams` em `project.json`, `pages[...].virtual_merged`, `pages[...].render.virtual_applied`, `translation.json → virtual_merged`, `render.json → key_components.virtual` e `render.json → virtual`. Formato completo em [VIRTUAL_PAGES.md](VIRTUAL_PAGES.md). `review.json → pages[...].seam_below` (`auto` | `independent`).
 
+**Balões criados à mão (Fase 6):** `review.json → pages[...].add` é uma lista de `{"id": "m001", "bbox": {"x", "y", "width", "height"}, "text": "<texto de origem>"}`. Cada item vira a unidade `<página>/m001`, com uma região retangular `m001.r1` (polígono igual ao retângulo). Essa região não existe na análise: a validação de geometria aceita só esse espaço de nomes e esse formato. Numa área sem texto a apagar (`empty_mask`), nada é removido e a área marcada é a autorizada para escrever (`masks.method = manual_blank`); `check_page` continua obrigatório.
+
+**Cortes da imagem final (Fase 6):** `visual-review.json → pages[...].cuts` é uma lista de faixas `[y0, y1]` (largura inteira, até 64, unidas e ordenadas) removidas só da imagem traduzida. A verificação de pixels (`check`) é feita na página inteira, antes do corte; `render.json → output.cuts` e `output.height` registram o corte. Cortar a página inteira é recusado.
+
 ## `project.json`
 
 | Campo | Conteúdo |

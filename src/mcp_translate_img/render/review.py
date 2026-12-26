@@ -32,7 +32,7 @@ import datetime as _dt
 import json
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
@@ -49,8 +49,10 @@ MAX_REVIEW_BYTES = 32 * 1024 * 1024
 _EDITABLE = (
     "mark", "font", "font_size", "color", "stroke", "rotation", "offset", "lines",
     "letter_spacing", "line_spacing", "clean_method", "removal_add", "removal_subtract",
-    "area", "bubble", "outline", "shadow", "curve", "perspective",
+    "area", "bubble", "outline", "shadow", "curve", "perspective", "force",
 )  # fmt: skip
+#: Campos de aparência que o editor pode ler e gravar (público para a janela).
+EDITABLE_FIELDS: tuple[str, ...] = tuple(_EDITABLE)
 
 
 class VisualReviewError(InputValidationError):
@@ -82,6 +84,19 @@ class UnitVisualOverride:
     shadow: tuple[int, int, str] | None = None
     curve: float = 0.0
     perspective: float = 0.0
+    #: F6 (decisão do proprietário): "Forçar tradução". Quando a limpeza segura não
+    #: é possível, a área do texto é coberta com a cor do fundo e a tradução entra.
+    #: Só por ordem da pessoa, balão a balão; pixels fora da área continuam intactos.
+    force: bool = False
+
+    def only_approval(self) -> bool:
+        """Só a marca de aprovação visual (ou nada), sem nenhum ajuste de aparência."""
+        defaults = UnitVisualOverride(self.unit_id, self.basis, self.version)
+        return self.mark in (None, "approved") and all(
+            getattr(self, f.name) == getattr(defaults, f.name)
+            for f in fields(self)
+            if f.name not in ("unit_id", "basis", "version", "mark", "force")
+        )
 
     def effects(self) -> Any:
         from mcp_translate_img.render.typeset import TextEffects
@@ -169,6 +184,10 @@ def _apply_field(ov: UnitVisualOverride, key: str, value: Any, where: str) -> No
         ov.lines = value
     elif key in ("letter_spacing", "line_spacing"):
         setattr(ov, key, _number(value, -10 if key == "letter_spacing" else 0.5, 10, here))
+    elif key == "force":
+        if not isinstance(value, bool):
+            raise VisualReviewError(f"{here}: 'force' deve ser true/false")
+        ov.force = value
     elif key == "clean_method":
         if value not in CLEAN_METHODS:
             raise VisualReviewError(f"{here}: método desconhecido {value!r}")
@@ -222,11 +241,70 @@ def load_visual_review(path: Path) -> dict[str, Any]:
     for pid, page in data["pages"].items():
         if not isinstance(page, dict) or not isinstance(page.get("units", {}), dict):
             raise VisualReviewError(f"{path.name}: página {pid!r} inválida")
+        parse_cuts(page.get("cuts", []), f"{path.name}: página {pid!r}")
         for uid, raw in page.get("units", {}).items():
             if not isinstance(raw, dict):
                 raise VisualReviewError(f"{path.name}: unidade {uid!r} inválida")
             parse_override(uid, raw, f"{path.name}:{uid}")
     return data
+
+
+MAX_CUTS = 64
+
+
+def parse_cuts(raw: Any, where: str, height: int | None = None) -> list[tuple[int, int]]:
+    """Faixas horizontais ``[y0, y1)`` cortadas da imagem final (largura inteira).
+
+    Ordenadas e unidas. O original nunca muda; só a imagem traduzida perde as faixas.
+    """
+    if not isinstance(raw, list) or len(raw) > MAX_CUTS:
+        raise VisualReviewError(f"{where}: cortes devem ser uma lista (até {MAX_CUTS})")
+    bands: list[tuple[int, int]] = []
+    for item in raw:
+        if not isinstance(item, list) or len(item) != 2:
+            raise VisualReviewError(f"{where}: corte deve ser [y0, y1]")
+        y0, y1 = finite_int(item[0]), finite_int(item[1])
+        if y0 is None or y1 is None or not 0 <= y0 < y1 <= 1_000_000:
+            raise VisualReviewError(f"{where}: corte inválido {item}")
+        if height is not None and y1 > height:
+            raise VisualReviewError(f"{where}: corte {item} passa da altura {height}")
+        bands.append((y0, y1))
+    merged: list[tuple[int, int]] = []
+    for y0, y1 in sorted(bands):
+        if merged and y0 <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], y1))
+        else:
+            merged.append((y0, y1))
+    return merged
+
+
+def page_cuts(review: Mapping[str, Any], page_id: str, image_sha256: str) -> list[tuple[int, int]]:
+    """Cortes da página, só se foram feitos sobre esta mesma imagem."""
+    page = (review.get("pages") or {}).get(page_id) or {}
+    if page.get("image_sha256") not in (None, image_sha256):
+        return []
+    return parse_cuts(page.get("cuts", []), f"{VISUAL_REVIEW_FILE}:{page_id}")
+
+
+def set_cuts(
+    review: dict[str, Any], page_id: str, image_sha256: str, cuts: Any, height: int
+) -> list[tuple[int, int]]:
+    """Grava os cortes da página (lista vazia remove)."""
+    bands = parse_cuts(cuts, f"página {page_id}", height)
+    total = sum(y1 - y0 for y0, y1 in bands)
+    if total >= height:
+        raise VisualReviewError("os cortes removeriam a página inteira")
+    page = review["pages"].setdefault(page_id, {"image_sha256": image_sha256, "units": {}})
+    if page.get("image_sha256") not in (None, image_sha256):
+        raise VisualReviewError(
+            "a imagem mudou desde as correções visuais desta página; revise antes de editar"
+        )
+    page["image_sha256"] = image_sha256
+    if bands:
+        page["cuts"] = [[y0, y1] for y0, y1 in bands]
+    else:
+        page.pop("cuts", None)
+    return bands
 
 
 @dataclass

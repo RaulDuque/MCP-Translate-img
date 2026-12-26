@@ -300,6 +300,9 @@ def _validate_unit(
             return None
         if analysis_regions is not None:
             original = analysis_regions.get(rid)
+            if original is None and _manual_region(rid, rbox, poly, raw.get("group_id")):
+                regions.append(RegionGeom(rid, rbox, poly, str(r.get("text") or "")))
+                continue
             if original is None:
                 fail("analysis_mismatch", f"região {rid} não existe na análise")
                 return None
@@ -325,6 +328,21 @@ def _validate_unit(
         fail("metadata", "ordem de leitura ou orientação inválidas")
         return None
     return UnitGeom(uid, str(raw.get("group_id") or uid), box, tuple(regions), order, orientation)
+
+
+def _manual_region(rid: str, box: Mapping[str, int], poly: Any, group: Any) -> bool:
+    """Região de um balão criado à mão (``review.json`` → ``add``): retângulo exato.
+
+    Não vem do OCR, então não está na análise. Só vale para o espaço de nomes
+    ``m<n>.r1`` (a análise usa ``r<n>``) e para o polígono igual ao retângulo.
+    """
+    if not isinstance(group, str) or not re.fullmatch(r"m\d{1,4}", group):
+        return False
+    if rid != f"{group}.r1":
+        return False
+    x, y, w, h = box["x"], box["y"], box["width"], box["height"]
+    rect = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]
+    return [list(p) for p in poly] == rect
 
 
 def _check_overlaps(report: GeometryReport) -> None:
