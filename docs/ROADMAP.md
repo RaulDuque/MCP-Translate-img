@@ -79,6 +79,21 @@
 - [x] Métricas de cobertura honestas, mantendo a histórica (§23, §24).
 - [ ] Meta de 90% de cobertura visual traduzível: veja o relatório da Fase 4, seção 004-C.
 
+### Finalização (F4-01 a F4-13, plano em [proximos-passos/FASE_4.md](proximos-passos/FASE_4.md))
+- [x] F4-01: Conjunto D, com imagens variadas e sintéticas com gabarito (4 formatos, 6 balões, 6 fundos, 7 estilos, 6 degradações, 6 idiomas). Corrigiu 2 defeitos do OCR.
+- [x] F4-02: quadrinho real de licença livre (*Pepper&Carrot*, CC-BY 4.0), fora do Git, com chrF contra a tradução humana.
+- [x] F4-03: leitura-lixo não esconde balão; alerta `possible_missed_text`.
+- [x] F4-04: texto claro sobre escuro e texto colorido no mesmo nível do texto escuro.
+- [ ] F4-05: balões brancos sem contorno corrigidos; falta arte pintada e balão translúcido.
+- [ ] F4-06: área sobre o fundo liso para texto fora de balão; a hifenização depende de D-04.
+- [ ] F4-07: fila "confirmar leitura" no editor (Fase 6, D-02).
+- [ ] F4-08: interjeições e onomatopeias no glossário de SFX; faltam nomes próprios (L88).
+- [x] F4-09: auditoria de generalidade.
+- [x] F4-10: desempenho em computador modesto (2 núcleos: 8,3 s/página; 4 núcleos: 4,5 s/página; ~0,7 GB).
+- [ ] F4-11: referências visuais (D-03).
+- [ ] F4-12: avaliação humana. A ferramenta está pronta e falta a avaliação (D-10).
+- [ ] F4-13: fechamento e versão 0.4.x (D-05).
+
 Estado das fases (004-C §26): fases 1 a 3 concluídas, com melhorias evolutivas; a Fase 4 está em desenvolvimento; as fases 5 a 7 estão planejadas e **não** foram implementadas antecipadamente.
 
 ## Fase 5 — MCP Server, API REST e integração externa (planejada e autorizada)

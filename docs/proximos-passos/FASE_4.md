@@ -262,6 +262,23 @@ japonês/coreano/chinês quando houver fonte local.
 
 ### F4-10 — Desempenho em computador modesto
 
+**Status:** ✅ medido em 2026-12-26 (`scripts/bench_cpu.py`).
+- Configuração: Conjunto D em inglês (24 páginas, 108 itens), só CPU, sem modelo
+  de linguagem. O processo fica preso a 2 ou 4 núcleos (afinidade de CPU), num
+  computador de 24 threads.
+
+| Núcleos | Tempo por página | Tradução (24 pág.) | Renderização (24 pág.) | Memória máxima |
+|---:|---:|---:|---:|---:|
+| 2 | 8,3 s | 175 s | 23 s | 711 MB |
+| 4 | 4,5 s | 86 s | 22 s | 682 MB |
+
+- O resultado é o mesmo nos dois casos: 100% detectado, 97,2% desenhado e 0
+  pixel fora das máscaras. Nenhuma página foi recusada por tamanho.
+- O tempo da tradução inclui carregar o OCR e os pacotes, e é dominado pelo OCR.
+- **Configuração mínima recomendada:** 4 núcleos e 4 GB de RAM livres para
+  páginas comuns. Tiras longas de webtoon precisam de mais (L47).
+- A medida simula só o número de núcleos, não disco ou memória mais lentos.
+
 **O que é:** medir o Conjunto D só na CPU, sem GPU e sem modelo de linguagem:
 tempo por página, memória máxima e páginas recusadas por tamanho (regra 26).
 
@@ -333,7 +350,7 @@ os problemas apontados viram tarefas ou limitações.
 |---|---|
 | 1. Conjunto D sem pixel fora das máscaras | ✅ 0 pixel; originais intactos |
 | 2. ≥ 90% nas categorias padrão | ✅ 100% (98,1% no total; 62,5% para texto direto sobre a arte, relatado) |
-| 3. Obra privada medida de novo | ⏳ pendente: o OCR é refeito (chave nova), umas 2 a 3 h de CPU no PC do proprietário |
+| 3. Obra privada medida de novo | 🟡 medida em 2026-12-26: **72,0%** (788 de 1 095), contra 70,4% na 004-D; abaixo da meta, faltam 198 unidades; decisão D-11 |
 | 4. Avaliação humana | ⏳ pendente: D-10 |
 | 5. Testes, Ruff, mypy, CI, documentação | ✅ nesta entrega |
 | 6. Sem recurso pago, licenças registradas | ✅ (*Pepper&Carrot* CC-BY 4.0, fora do Git) |
