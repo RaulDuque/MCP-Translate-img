@@ -51,7 +51,7 @@ EXIT_PARTIAL = 4
 EXIT_OCR_UNAVAILABLE = 5
 SUBCOMMANDS = (
     "analyze", "models", "mt-models", "translate", "project", "review", "memory",
-    "render", "visual", "inpaint-models", "agent",
+    "render", "visual", "inpaint-models", "agent", "gui",
 )  # fmt: skip
 
 _DESCRIPTION = """\
@@ -62,7 +62,7 @@ pt-BR -o SAIDA" faz OCR, tradução e renderização num projeto em SAIDA (os
 originais nunca são alterados). Cada etapa também tem o seu subcomando.
 
 Subcomandos: analyze, translate, project, review, memory, render, visual,
-models, mt-models, inpaint-models, agent (veja "translate-img SUBCOMANDO --help").
+models, mt-models, inpaint-models, agent, gui (veja "translate-img SUBCOMANDO --help").
 Agentes de IA: "translate-img agent guide" explica como usar o programa.
 """
 
@@ -359,7 +359,24 @@ def subcommand_builders() -> dict[str, Any]:
         "visual": (cli_render.build_visual_parser, cli_render.run_visual),
         "inpaint-models": (cli_render.build_inpaint_parser, cli_render.run_inpaint_models),
         "agent": (agent_info.build_agent_parser, lambda args, _config: agent_info.run_agent(args)),
+        "gui": (build_gui_parser, _run_gui),
     }
+
+
+def build_gui_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="translate-img gui",
+        description="Abrir a interface em janela (painel, editor e exportação). "
+        'Requer o extra [gui]: python -m pip install -e ".[gui]".',
+    )
+    parser.add_argument("--debug", action="store_true", help="ferramentas de desenvolvedor")
+    return parser
+
+
+def _run_gui(args: argparse.Namespace, _config: AppConfig) -> int:
+    from mcp_translate_img.gui.app import main as gui_main
+
+    return gui_main(["--debug"] if args.debug else [])
 
 
 def _main_subcommand(argv: list[str]) -> int:

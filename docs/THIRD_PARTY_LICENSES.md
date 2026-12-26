@@ -175,6 +175,22 @@ qualquer distribuição comercial** até a licença dos pesos ser regularizada.
 
 Esta leitura é técnica e **não** é parecer jurídico.
 
+## Extras `[gui]` e `[exe]` (Fase 6)
+
+| Pacote | Versão verificada | Licença | Uso |
+|---|---|---|---|
+| pywebview | 6.2.1 | BSD-3-Clause | janela (WebView2 do Windows) |
+| pythonnet | 3.2.1 | MIT | ponte do pywebview com o .NET no Windows |
+| proxy_tools | 0.1.0 | MIT | dependência do pywebview |
+| bottle | 0.13.5 | MIT | dependência do pywebview (o painel não usa servidor HTTP) |
+| PyInstaller | 6.22.3 | GPL-2.0-or-later **com exceção** que permite distribuir programas gerados, inclusive comerciais | só para gerar o `.exe`; não vai dentro do programa |
+
+O WebView2 é componente do Windows (Microsoft). O `.exe` gerado contém as
+bibliotecas dos extras `[ocr,translate,render]` já listadas acima e os arquivos
+`LICENSE` e `THIRD_PARTY_LICENSES.md`. Nenhum modelo de tradução, de linguagem
+ou experimental entra no pacote; os modelos de OCR embutidos são os do próprio
+pacote rapidocr (Apache-2.0), como na instalação por pip.
+
 ## Extra `[dev]`: só para desenvolvimento
 
 pytest (MIT), ruff (MIT), mypy (MIT), build 1.6.1 (MIT), psutil 7.2.2 (BSD-3-Clause, usado para medir memória no benchmark) e types-PyYAML (Apache-2.0).

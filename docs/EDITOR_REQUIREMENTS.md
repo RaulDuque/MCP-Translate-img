@@ -1,7 +1,8 @@
 # Editor lateral profissional — requisitos (Fase 6) e contrato atual
 
 Status: **requisito obrigatório da Fase 6**, registrado no checkpoint 004-A. A
-interface gráfica **não** foi implementada. O que existe é o contrato
+primeira entrega da interface em janela (2026-12-25, [GUI.md](GUI.md)) atende E1,
+E2, E3, E5, E7, E10 (só ver o histórico), E11, E12, E14, E15, E16 e E17; os demais estão pendentes. O que existe é o contrato
 (`mcp_translate_img.editor`) que ela deve usar. O editor nunca grava os JSON
 internos diretamente.
 
