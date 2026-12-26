@@ -446,6 +446,7 @@ function selectUnit(uid, scroll) {
     ? `<b>Motivos:</b> ${esc(reasons.concat(checks).join(" · "))}` : "";
   $("d-approve").disabled = approved(u);
   $("d-unapprove").disabled = !approved(u);
+  fillLook(u);
   const vMarked = !!(u.visual && u.visual.mark === "approved");
   $("d-vapprove").disabled = vMarked;
   $("d-vunapprove").disabled = !vMarked;
@@ -479,7 +480,8 @@ $("d-preview").onclick = async () => {
   const u = currentUnit(); if (!u) return;
   $("d-preview").disabled = true;
   try {
-    const r = await call("preview", S.project, S.page, { [u.id]: $("d-tr").value });
+    const r = await call("preview", S.project, S.page, { [u.id]: $("d-tr").value },
+      $("d-look").open ? { [u.id]: lookChanges() } : null);
     if (!r) return;
     $("i-tr").src = r.image;
     S.hasRendered = true;
@@ -491,6 +493,74 @@ $("d-preview").onclick = async () => {
     toast(`prévia em ${r.seconds}s: ${st.state || "?"}${why}`, st.state === "rendered" ? "ok" : "");
   } finally { $("d-preview").disabled = false; }
 };
+/* F6-01 (E8/E9): aparência da unidade. Campo vazio = automático. */
+const LOOK_NUM = ["font_size", "outline", "rotation", "line_spacing", "letter_spacing"];
+async function loadFonts() {
+  const fonts = await call("fonts");
+  if (!fonts) return;
+  $("v-font").innerHTML = '<option value="">automática</option>' +
+    fonts.map((f) => `<option value="${esc(f.ref)}">${esc(f.family)} (${esc(f.license)})</option>`).join("");
+}
+function fillLook(u) {
+  const f = (u.visual && u.visual.fields) || {};
+  $("v-font").value = f.font || "";
+  if (f.font && $("v-font").value !== f.font) {
+    $("v-font").insertAdjacentHTML("beforeend", `<option value="${esc(f.font)}">${esc(f.font)}</option>`);
+    $("v-font").value = f.font;
+  }
+  LOOK_NUM.forEach((k) => { $(`v-${k}`).value = f[k] ?? ""; });
+  $("v-colorauto").checked = !f.color;
+  $("v-color").value = f.color || "#000000";
+  $("v-stroke").value = f.stroke && f.stroke !== "auto" ? f.stroke : "";
+  $("v-dx").value = f.offset ? f.offset[0] : "";
+  $("v-dy").value = f.offset ? f.offset[1] : "";
+  $("v-lines").value = f.lines || "";
+}
+function lookChanges() {
+  const out = { font: $("v-font").value || null };
+  LOOK_NUM.forEach((k) => { const v = $(`v-${k}`).value.trim(); out[k] = v === "" ? null : Number(v); });
+  out.color = $("v-colorauto").checked ? null : $("v-color").value;
+  out.stroke = $("v-stroke").value || null;
+  const dx = Number($("v-dx").value || 0), dy = Number($("v-dy").value || 0);
+  out.offset = dx || dy ? [Math.round(dx), Math.round(dy)] : null;
+  out.lines = $("v-lines").value.trim() ? $("v-lines").value : null;
+  return out;
+}
+$("v-color").oninput = () => { $("v-colorauto").checked = false; };
+$("v-preview").onclick = () => { $("d-look").open = true; $("d-preview").click(); };
+$("v-save").onclick = async () => {
+  const u = currentUnit(); if (!u) return;
+  const r = await call("set_visual", S.project, u.id, lookChanges(), visualVersion(u));
+  if (r) { toast("aparência salva; aplique a página para renderizar", "ok"); refreshPage(); }
+};
+$("v-reset").onclick = async () => {
+  const u = currentUnit(); if (!u) return;
+  const clear = {}; ["font", "color", "stroke", "offset", "lines", ...LOOK_NUM].forEach((k) => { clear[k] = null; });
+  const r = await call("set_visual", S.project, u.id, clear, visualVersion(u));
+  if (r) { toast("aparência automática restaurada"); refreshPage(); }
+};
+// Arrastar a caixa selecionada desloca o texto (em pixels da imagem).
+$("b-orig").addEventListener("mousedown", (e) => {
+  const el = e.target.closest(".bx.on");
+  if (!el || e.button !== 0) return;
+  e.preventDefault();
+  const start = { x: e.clientX, y: e.clientY };
+  el.classList.add("dragging");
+  const move = (ev) => { el.style.transform = `translate(${ev.clientX - start.x}px, ${ev.clientY - start.y}px)`; };
+  const up = (ev) => {
+    window.removeEventListener("mousemove", move);
+    window.removeEventListener("mouseup", up);
+    el.classList.remove("dragging"); el.style.transform = "";
+    const dx = Math.round((ev.clientX - start.x) / S.zoom), dy = Math.round((ev.clientY - start.y) / S.zoom);
+    if (Math.abs(dx) + Math.abs(dy) < 2) return;
+    $("d-look").open = true;
+    $("v-dx").value = Number($("v-dx").value || 0) + dx;
+    $("v-dy").value = Number($("v-dy").value || 0) + dy;
+    $("d-preview").click();
+  };
+  window.addEventListener("mousemove", move);
+  window.addEventListener("mouseup", up);
+});
 $("d-srcsave").onclick = async () => {
   const u = currentUnit(); if (!u) return;
   const r = await call("edit_source", S.project, u.id, $("d-src").value, u.revision);
@@ -629,6 +699,7 @@ async function loadModels() {
 /* ------------------------------------------------------------ partida */
 window.addEventListener("pywebviewready", async () => {
   loadHome();
+  loadFonts();
   const cur = await call("current_job");
   if (cur && !cur.done) watchJob(cur);
 });

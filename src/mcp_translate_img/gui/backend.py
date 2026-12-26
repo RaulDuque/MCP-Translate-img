@@ -498,11 +498,18 @@ class GuiBackend:
         return editor.history(Path(project), unit_id)
 
     @_safe
-    def preview(self, project: str, page_id: str, edits: Mapping[str, str]) -> dict[str, Any]:
+    def preview(
+        self,
+        project: str,
+        page_id: str,
+        edits: Mapping[str, str],
+        visual: Mapping[str, Mapping[str, Any]] | None = None,
+    ) -> dict[str, Any]:
         """E4: a página renderizada em memória com as edições ainda não aplicadas.
 
         Vale o que está gravado em ``review.json`` e ainda não foi aplicado,
-        mais ``edits`` (texto da caixa de edição, nem salvo ainda). Nada é
+        mais ``edits`` (texto da caixa de edição, nem salvo ainda) e ``visual``
+        (ajustes de aparência ainda não salvos, por unidade). Nada é
         gravado; a verificação de pixels fora das máscaras vale também aqui.
         """
         from mcp_translate_img import editor
@@ -514,7 +521,9 @@ class GuiBackend:
         texts.update({str(k): str(v) for k, v in (edits or {}).items() if str(v).strip()})
         started = time.perf_counter()
         result = editor.preview_page(path, page_id, source=self._input_of(path),
-                                     translations=texts)  # fmt: skip
+                                     translations=texts,
+                                     visual_changes={str(k): dict(v) for k, v
+                                                     in (visual or {}).items()})  # fmt: skip
         return {
             "image": _data_url(".png", result["png"]),
             "units": {
@@ -524,6 +533,27 @@ class GuiBackend:
             "changed_outside_authorized": result["changed_outside_authorized"],
             "seconds": round(time.perf_counter() - started, 2),
         }
+
+    @_safe
+    def fonts(self) -> list[dict[str, str]]:
+        """F6-01: fontes embutidas (licença verificada) para o ajuste de aparência."""
+        from mcp_translate_img.render.fonts import BUNDLED
+
+        return [{"ref": f.id, "family": f.family, "license": f.license}
+                for f in BUNDLED.values()]  # fmt: skip
+
+    @_safe
+    def set_visual(self, project: str, unit_id: str, changes: Mapping[str, Any],
+                   expected_version: int) -> dict[str, Any]:  # fmt: skip
+        """F6-01 (E8/E9): grava ajustes de aparência no projeto (vale ao renderizar).
+
+        ``None`` num campo volta ao automático. A aprovação visual não passa por
+        aqui (use ``approve_visual``).
+        """
+        from mcp_translate_img import editor
+
+        return editor.set_visual(Path(project), unit_id, dict(changes),
+                                 expected_version=int(expected_version))  # fmt: skip
 
     @_safe
     def restore(self, project: str, unit_id: str, revision: int,

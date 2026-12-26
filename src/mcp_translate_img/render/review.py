@@ -51,6 +51,8 @@ _EDITABLE = (
     "letter_spacing", "line_spacing", "clean_method", "removal_add", "removal_subtract",
     "area", "bubble", "outline", "shadow", "curve", "perspective",
 )  # fmt: skip
+#: Campos de aparência que o editor pode ler e gravar (público para a janela).
+EDITABLE_FIELDS: tuple[str, ...] = tuple(_EDITABLE)
 
 
 class VisualReviewError(InputValidationError):

@@ -202,6 +202,28 @@
           <button id="d-vapprove" title="Aprovação visual: a aparência da página está certa">✔ Aprovar visual</button>
           <button id="d-vunapprove">Retirar aprovação visual</button>
         </div>
+        <details id="d-look" class="look">
+          <summary>Aparência (fonte, cor, posição)</summary>
+          <div class="lookgrid">
+            <label>Fonte<select id="v-font"><option value="">automática</option></select></label>
+            <label>Tamanho<input id="v-font_size" type="number" min="4" max="400" placeholder="auto"></label>
+            <label>Cor<span class="row"><input id="v-color" type="color" value="#000000"><label class="inline"><input type="checkbox" id="v-colorauto" checked> auto</label></span></label>
+            <label>Contorno<select id="v-stroke"><option value="">automático</option><option value="always">sempre</option><option value="none">nenhum</option></select></label>
+            <label>Espessura do contorno<input id="v-outline" type="number" min="0" max="20" placeholder="auto"></label>
+            <label>Rotação (°)<input id="v-rotation" type="number" min="-90" max="90" step="1" placeholder="0"></label>
+            <label>Deslocar X (px)<input id="v-dx" type="number" min="-5000" max="5000" placeholder="0"></label>
+            <label>Deslocar Y (px)<input id="v-dy" type="number" min="-5000" max="5000" placeholder="0"></label>
+            <label>Entrelinha<input id="v-line_spacing" type="number" min="0.5" max="10" step="0.05" placeholder="auto"></label>
+            <label>Espaço entre letras<input id="v-letter_spacing" type="number" min="-10" max="10" step="0.5" placeholder="auto"></label>
+          </div>
+          <label>Quebras de linha (só as quebras; as palavras não mudam)<textarea id="v-lines" rows="3" placeholder="automáticas"></textarea></label>
+          <small class="muted">Dica: arraste a caixa selecionada na imagem original para deslocar o texto.</small>
+          <div class="row wrap">
+            <button id="v-preview">👁 Prévia da aparência</button>
+            <button id="v-save" class="primary">Salvar aparência</button>
+            <button id="v-reset">Voltar ao automático</button>
+          </div>
+        </details>
         <div id="d-alts" class="alts"></div>
         <div id="d-reasons" class="reasons"></div>
         <div id="d-histlist" class="hist"></div>

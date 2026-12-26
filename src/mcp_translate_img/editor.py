@@ -180,11 +180,21 @@ def _unit_view(
             "approved": bool(drawn.get("visual_approved")),
             "render_state": drawn.get("state"),
             "render_reasons": list(drawn.get("reasons") or []),
+            # F6-01: os ajustes de aparência gravados (para preencher a janela).
+            "fields": {k: v for k, v in vis.items() if k in _VISUAL_FIELDS and k != "mark"},
         },
         # Edições gravadas em review.json ainda não aplicadas (execute refresh).
         "pending_refresh": not page_applied,
     }
 
+
+def _visual_fields() -> tuple[str, ...]:
+    from mcp_translate_img.render.review import EDITABLE_FIELDS
+
+    return EDITABLE_FIELDS
+
+
+_VISUAL_FIELDS = frozenset(_visual_fields())
 
 #: Arquivos de estado compartilhados entre motor e editor.
 _STATE_FILES = ("project.json", REVIEW_FILE, "visual-review.json")

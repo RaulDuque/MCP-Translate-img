@@ -294,3 +294,38 @@ def test_preview_in_memory_uses_pending_edits_and_writes_nothing(
     blank = backend.preview(str(out), page["page_id"], {unit["id"]: "  "})["data"]
     assert blank["image"] == data["image"], "caixa vazia não apaga a edição salva"
     assert snapshot(out) == before, "a prévia não grava nada"
+
+
+def test_appearance_is_saved_previewed_and_reset_from_the_window(
+    tmp_path: Path, work_out: tuple[Path, Path, FakeEngine]
+) -> None:
+    """F6-01 (E8/E9): aparência gravada no projeto, com versão esperada e prévia."""
+    work, out, _ = work_out
+    backend, _ = _backend(tmp_path)
+    backend.set_input(str(out), str(work))
+    fonts = backend.fonts()["data"]
+    assert fonts and all(f["license"] for f in fonts)
+    page = backend.units(str(out), backend.pages(str(out))["data"][0]["page_id"])["data"]
+    unit = page[0]
+    pid = unit["page_id"]
+    plain = backend.preview(str(out), pid, {})["data"]
+    look = {"font": fonts[0]["ref"], "font_size": 30, "color": "#aa0000", "stroke": None,
+            "offset": [4, -3], "rotation": None, "lines": None}  # fmt: skip
+    tried = backend.preview(str(out), pid, {}, {unit["id"]: look})["data"]
+    assert tried["image"] != plain["image"] and tried["changed_outside_authorized"] == 0
+    before = snapshot(out)
+    assert backend.preview(str(out), pid, {}, {unit["id"]: look})["ok"]
+    assert snapshot(out) == before, "a prévia da aparência não grava"
+
+    saved = backend.set_visual(str(out), unit["id"], look, 0)
+    assert saved["ok"], saved
+    fields = backend.units(str(out), pid)["data"][0]["visual"]["fields"]
+    assert fields == {"font": fonts[0]["ref"], "font_size": 30, "color": "#aa0000",
+                      "offset": [4, -3]}  # fmt: skip
+    assert backend.set_visual(str(out), unit["id"], {"font_size": 12}, 0)["ok"] is False
+    bad = backend.set_visual(str(out), unit["id"], {"color": "vermelho"}, 1)
+    assert bad["ok"] is False, "valor inválido é recusado"
+    assert backend.set_visual(str(out), unit["id"], {"mark": "approved"}, 1)["ok"] is False
+    reset = backend.set_visual(str(out), unit["id"], dict.fromkeys(look), 1)
+    assert reset["ok"], reset
+    assert backend.units(str(out), pid)["data"][0]["visual"]["fields"] == {}

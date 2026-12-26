@@ -176,3 +176,10 @@ label.inline input { width: auto; }
 .imgwrap.preview { outline: 3px dashed var(--accent); outline-offset: 2px; }
 .previewtag { position: absolute; top: 6px; left: 6px; background: var(--accent); color: #fff;
   font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 4px; pointer-events: none; }
+.look { border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; margin: 6px 0; }
+.look summary { cursor: pointer; font-weight: 600; padding: 2px 0; }
+.lookgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 8px; margin: 6px 0; }
+.lookgrid input[type=color] { width: 44px; height: 26px; padding: 0; }
+.lookgrid label.inline input { width: auto; }
+.bx.on { cursor: move; }
+.bx.dragging { outline: 2px dashed var(--accent); }
