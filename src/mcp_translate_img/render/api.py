@@ -255,7 +255,13 @@ def render_one(
         raster, spec.units, page_id=spec.id, options=options, fonts=fonts,
         overrides=overrides, analysis_regions=regions, previous=previous, patches=patches,
     )  # fmt: skip
-    final_png, layer_bytes, problems = build_outputs(raster, result, options)
+    from mcp_translate_img.render.review import page_cuts
+
+    cuts = [c for c in page_cuts(review, spec.id, raster.sha256) if c[0] < raster.height]
+    cuts = [(y0, min(y1, raster.height)) for y0, y1 in cuts]
+    if sum(y1 - y0 for y0, y1 in cuts) >= raster.height:
+        cuts = []  # nunca uma página vazia
+    final_png, layer_bytes, problems = build_outputs(raster, result, options, cuts)
     failed = final_png is None
     output = None
     layers: dict[str, Any] = {}
@@ -264,6 +270,9 @@ def render_one(
             digest = write_file(root, out_name, final_png)
             output = {"file": out_name, "sha256": digest, "bytes": len(final_png),
                       "format": "PNG", "mode": raster.mode}  # fmt: skip
+            if cuts:
+                output["cuts"] = [[y0, y1] for y0, y1 in cuts]
+                output["height"] = raster.height - sum(y1 - y0 for y0, y1 in cuts)
         for name, data in layer_bytes.items():
             rel = f"layers/{stem}.{name}.png"
             layers[name] = {"file": rel, "sha256": write_file(root, rel, data), "bytes": len(data)}

@@ -849,6 +849,44 @@ def set_page_structure(
                 "pending_refresh": True}  # fmt: skip
 
 
+# ------------------------------------------------- cortes da imagem final (F6)
+
+
+def page_cuts(project: Path, page_id: str) -> list[list[int]]:
+    """Faixas horizontais cortadas da imagem traduzida desta página."""
+    from mcp_translate_img.render import review as vr
+
+    entry = _entry(_manifest(project), page_id)
+    return [[a, b] for a, b in vr.page_cuts(_visual(project), page_id, str(entry["sha256"]))]
+
+
+def set_page_cuts(project: Path, page_id: str, cuts: Sequence[Sequence[int]]) -> dict[str, Any]:
+    """Grava as faixas cortadas (largura inteira) da imagem traduzida. Lista vazia limpa.
+
+    O original nunca muda; a verificação de pixels roda na página inteira, antes do
+    corte. Vale na próxima renderização da página.
+    """
+    from mcp_translate_img.render import review as vr
+    from mcp_translate_img.render.document import write_file
+
+    with OutputLock(project, timeout=pj.LOCK_WAIT_SECONDS):
+        manifest = _manifest(project)
+        entry = _entry(manifest, page_id)
+        size = _translation(project, manifest, page_id).get("page") or {}
+        height = int(size.get("height") or 0)
+        if height <= 0:
+            raise InputValidationError("altura da página desconhecida")
+        review = _visual(project)
+        try:
+            bands = vr.set_cuts(review, page_id, str(entry["sha256"]),
+                                [list(c) for c in cuts], height)  # fmt: skip
+        except vr.VisualReviewError as exc:
+            raise InputValidationError(str(exc)) from exc
+        payload = (json.dumps(review, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        write_file(project, vr.VISUAL_REVIEW_FILE, payload)
+        return {"page_id": page_id, "cuts": [[a, b] for a, b in bands], "height": height}
+
+
 # ----------------------------------------------------- balões criados à mão (F6)
 
 

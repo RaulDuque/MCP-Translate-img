@@ -672,6 +672,20 @@ class GuiBackend:
         return {**done, "source": source}
 
     @_safe
+    def cuts(self, project: str, page_id: str) -> list[list[int]]:
+        """Faixas cortadas da imagem traduzida da página."""
+        from mcp_translate_img import editor
+
+        return editor.page_cuts(Path(project), page_id)
+
+    @_safe
+    def set_cuts(self, project: str, page_id: str, cuts: list[list[int]]) -> dict[str, Any]:
+        """✂ Cortar faixa: grava os cortes (lista vazia desfaz). Original intacto."""
+        from mcp_translate_img import editor
+
+        return editor.set_page_cuts(Path(project), page_id, cuts)
+
+    @_safe
     def remove_unit(self, project: str, unit_id: str) -> dict[str, Any]:
         """Apaga um balão criado à mão (os do OCR usam "excluir")."""
         from mcp_translate_img import editor

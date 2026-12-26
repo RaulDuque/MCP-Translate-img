@@ -82,3 +82,36 @@ def test_added_unit_validation(work_out: tuple[Path, Path, FakeEngine]) -> None:
     for page in bad:
         with pytest.raises(Exception, match="add"):
             _check_page("p", page)
+
+
+def test_page_cuts_remove_bands_only_from_the_output(
+    work_out: tuple[Path, Path, FakeEngine],  # noqa: F811
+) -> None:
+    """✂ Cortar faixa: a imagem traduzida perde a faixa; o original e a checagem não mudam."""
+    from PIL import Image
+
+    work, out, _engine = work_out
+    originals = snapshot(work)
+    pid, _unit = _first(out)
+    rp.render_project(out, options=V9)
+    doc_path = next(
+        p for p in (out / "pages").rglob("*.render.json")
+        if json.loads(p.read_text(encoding="utf-8"))["page"]["id"] == pid
+    )  # fmt: skip
+    height = json.loads(doc_path.read_text(encoding="utf-8"))["page"]["height"]
+    done = editor.set_page_cuts(out, pid, [[10, 30], [25, 40], [height - 5, height]])
+    assert done["cuts"] == [[10, 40], [height - 5, height]], "faixas unidas e ordenadas"
+    assert editor.page_cuts(out, pid) == done["cuts"]
+    rp.render_project(out, options=V9)
+    doc = json.loads(doc_path.read_text(encoding="utf-8"))
+    assert doc["check"]["ok"] and doc["check"]["changed_outside_authorized"] == 0
+    assert doc["output"]["cuts"] == done["cuts"]
+    with Image.open(out / doc["output"]["file"]) as img:
+        assert img.height == height - 35 == doc["output"]["height"]
+    assert rp.render_status(out, verify=True)["pages"], "status continua legível"
+    with pytest.raises(editor.InputValidationError, match="inteira"):
+        editor.set_page_cuts(out, pid, [[0, height]])
+    with pytest.raises(editor.InputValidationError, match="altura"):
+        editor.set_page_cuts(out, pid, [[0, height + 9]])
+    assert editor.set_page_cuts(out, pid, [])["cuts"] == []
+    assert snapshot(work) == originals, "originais intactos"

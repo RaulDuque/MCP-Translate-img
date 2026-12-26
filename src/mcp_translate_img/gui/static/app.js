@@ -301,9 +301,12 @@ async function selectPage(pid) {
   const p = S.pages.find((x) => x.page_id === pid);
   $("e-pagename").textContent = p ? p.path : pid;
   $("e-detail").classList.add("hidden");
-  S.shapes = null; stopDraw(); drawShapes();
-  const [imgs, units] = await Promise.all([call("page_images", S.project, pid), call("units", S.project, pid, false)]);
+  S.shapes = null; S.cuts = []; stopDraw(); drawShapes();
+  const [imgs, units, cuts] = await Promise.all([call("page_images", S.project, pid),
+    call("units", S.project, pid, false), call("cuts", S.project, pid)]);
   S.units = units || [];
+  S.cuts = cuts || [];
+  $("e-uncut").classList.toggle("hidden", !S.cuts.length);
   S.natural = { w: 0, h: 0 };
   $("i-orig").onload = onOrigLoad;
   $("i-orig").src = (imgs && (imgs.original || imgs.rendered)) || "";
@@ -603,6 +606,8 @@ function drawShapes() {
   svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
   const pts = (p) => p.map(([x, y]) => `${x},${y}`).join(" ");
   let html = shapeList().map(([k, p]) => `<polygon class="${k}" points="${pts(p)}"/>`).join("");
+  // Faixas cortadas da imagem traduzida (só para ver; o original não muda).
+  html += (S.cuts || []).map(([y0, y1]) => `<rect class="cut" x="0" y="${y0}" width="${w}" height="${y1 - y0}"/>`).join("");
   if (S.draw && S.draw.pts.length) html += `<polyline class="drawing" points="${pts(S.draw.pts)}"/>`;
   svg.innerHTML = html;
   $("v-shapes").innerHTML = shapeList().map(([k, p, i]) =>
@@ -842,6 +847,7 @@ $("e-create").onclick = () => {
 function stopCreate() {
   S.create = null;
   $("e-create").classList.remove("on");
+  $("e-cut").classList.remove("on");
   if (!S.draw) $("g-draw").classList.remove("active");
   drawShapes();
 }
@@ -849,6 +855,31 @@ function imgPoint(e) {
   const r = $("g-draw").getBoundingClientRect();
   return [Math.max(0, Math.min(S.natural.w, Math.round(((e.clientX - r.left) / r.width) * S.natural.w))),
           Math.max(0, Math.min(S.natural.h, Math.round(((e.clientY - r.top) / r.height) * S.natural.h)))];
+}
+$("e-cut").onclick = () => {
+  if (!S.page) return;
+  if (!S.hasOriginal) { toast("informe a pasta dos originais na tela do projeto para cortar", "bad"); return; }
+  $("e-create").click();
+  S.create.cut = true;
+  $("e-create").classList.remove("on"); $("e-cut").classList.add("on");
+  toast("arraste de cima para baixo sobre a faixa que sai da imagem traduzida (Esc cancela)");
+};
+$("e-uncut").onclick = async () => {
+  if (!(await confirmBox("Desfazer todos os cortes desta página? A imagem traduzida volta ao tamanho original."))) return;
+  const r = await call("set_cuts", S.project, S.page, []);
+  if (r) { S.cuts = []; drawShapes(); toast("cortes desfeitos; aplicando a página", "ok"); $("e-apply").click(); }
+};
+async function finishCut(b) {
+  const y0 = b.y, y1 = b.y + b.height;
+  const ok = await confirmBox(`Cortar a faixa de ${y0} a ${y1} px (${y1 - y0} px de altura, largura inteira) da imagem traduzida?\nO original não muda e dá para desfazer.`);
+  stopCreate();
+  if (!ok) return;
+  const r = await call("set_cuts", S.project, S.page, [...(S.cuts || []), [y0, y1]]);
+  if (!r) return;
+  S.cuts = r.cuts; drawShapes();
+  $("e-uncut").classList.remove("hidden");
+  toast("faixa cortada; aplicando a página", "ok");
+  $("e-apply").click();
 }
 $("g-draw").addEventListener("mousedown", (e) => {
   if (!S.create || e.button !== 0) return;
@@ -861,6 +892,11 @@ $("g-draw").addEventListener("mousemove", (e) => {
   S.create.box = { x: Math.min(x0, x1), y: Math.min(y0, y1), width: Math.abs(x1 - x0), height: Math.abs(y1 - y0) };
   drawShapes();
   const b = S.create.box;
+  if (S.create.cut) {
+    $("g-draw").insertAdjacentHTML("beforeend",
+      `<rect class="cut" x="0" y="${b.y}" width="${S.natural.w}" height="${b.height}"/>`);
+    return;
+  }
   $("g-draw").insertAdjacentHTML("beforeend",
     `<polygon class="area" points="${b.x},${b.y} ${b.x + b.width},${b.y} ${b.x + b.width},${b.y + b.height} ${b.x},${b.y + b.height}"/>`);
 });
@@ -868,6 +904,11 @@ $("g-draw").addEventListener("mouseup", () => {
   if (!S.create || !S.create.start) return;
   const b = S.create.box;
   S.create.start = null;
+  if (S.create.cut) {
+    if (!b || b.height < 2) { toast("faixa pequena demais; arraste de novo", "bad"); return; }
+    finishCut(b);
+    return;
+  }
   if (!b || b.width < 4 || b.height < 4) { toast("área pequena demais; arraste de novo", "bad"); return; }
   $("c-size").textContent = `(${b.width}×${b.height} px)`;
   $("c-text").value = "";
