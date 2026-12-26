@@ -203,3 +203,7 @@ svg.draw .drawing { fill: none; stroke: #fff; stroke-dasharray: 4 3; }
 .ctxmenu button:hover { background: var(--accent, #3b82f6); color: #fff; }
 #cmodal textarea { width: 100%; min-width: 420px; margin: 6px 0 10px; }
 svg.draw .cut { fill: rgba(255, 60, 60, 0.35); stroke: #ff3c3c; stroke-dasharray: 8 4; }
+.unit .pick { margin: 0 6px 0 0; vertical-align: middle; cursor: pointer; }
+.unit.multi { background: rgba(91, 141, 239, .16); }
+.bx.multi { border-color: #ff7a59; background: rgba(255, 122, 89, .18); }
+.multibar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding: 6px 10px; border-bottom: 1px solid var(--line); background: var(--panel2); font-size: 13px; }

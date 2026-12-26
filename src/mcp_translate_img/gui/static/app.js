@@ -301,7 +301,7 @@ async function selectPage(pid) {
   const p = S.pages.find((x) => x.page_id === pid);
   $("e-pagename").textContent = p ? p.path : pid;
   $("e-detail").classList.add("hidden");
-  S.shapes = null; S.cuts = []; stopDraw(); drawShapes();
+  S.shapes = null; S.cuts = []; S.multi.clear(); stopDraw(); drawShapes();
   const [imgs, units, cuts] = await Promise.all([call("page_images", S.project, pid),
     call("units", S.project, pid, false), call("cuts", S.project, pid)]);
   S.units = units || [];
@@ -351,7 +351,7 @@ function drawBoxes() {
   $("b-orig").innerHTML = S.units.map((u, i) => {
     const b = u.bbox;
     if (!b || excluded(u) !== showExcl) return "";
-    return `<div class="bx ${unitKind(u)}${S.unit === u.id ? " on" : ""}" data-uid="${esc(u.id)}">
+    return `<div class="bx ${unitKind(u)}${S.unit === u.id ? " on" : ""}${S.multi.has(u.id) ? " multi" : ""}" data-uid="${esc(u.id)}">
       <span>${i + 1}</span></div>`;
   }).join("");
   // A CSP (style-src 'self') bloqueia atributos style vindos de innerHTML; pelo CSSOM vale.
@@ -364,7 +364,7 @@ function drawBoxes() {
       el.style.width = `${(100 * b.width) / w}%`;
       el.style.height = `${(100 * b.height) / h}%`;
     }
-    el.onclick = () => selectUnit(el.dataset.uid, true);
+    el.onclick = (ev) => { if (!pickClick(ev, el.dataset.uid)) selectUnit(el.dataset.uid, true); };
   });
 }
 document.querySelectorAll("#e-show button").forEach((b) => {
@@ -423,15 +423,79 @@ function renderUnits() {
     if (u.visual && u.visual.mark === "approved") tags.push('<span class="tag ok">visual ✔</span>');
     if (u.visual && u.visual.render_state) tags.push(`<span class="tag">${esc(u.visual.render_state)}</span>`);
     return `<div class="unit${S.unit === u.id ? " on" : ""}" data-uid="${esc(u.id)}">
-      <div class="src">${i}. ${esc(u.layers.ocr_corrected || u.layers.ocr_raw)}</div>
+      <div class="src"><input type="checkbox" class="pick" title="marcar para ação em vários balões"${S.multi.has(u.id) ? " checked" : ""}>${i}. ${esc(u.layers.ocr_corrected || u.layers.ocr_raw)}</div>
       <div class="tr">${esc(unitText(u)) || "<i>sem tradução</i>"}</div>
       <div class="tags">${tags.join("")}</div></div>`;
   }).join("");
-  document.querySelectorAll(".unit").forEach((el) => { el.onclick = () => selectUnit(el.dataset.uid, false); });
+  document.querySelectorAll(".unit").forEach((el) => {
+    el.classList.toggle("multi", S.multi.has(el.dataset.uid));
+    el.onclick = (ev) => {
+      if (ev.target.classList.contains("pick")) { togglePick(el.dataset.uid); return; }
+      if (!pickClick(ev, el.dataset.uid)) selectUnit(el.dataset.uid, false);
+    };
+  });
+  updateMulti();
 }
+/* Seleção múltipla: caixinha na lista, Ctrl+clique (alternar) ou Shift+clique (intervalo),
+   na lista ou na imagem. Ações em lote: excluir, não traduzir, restaurar. */
+S.multi = new Set();
+function togglePick(uid) {
+  if (S.multi.has(uid)) S.multi.delete(uid); else S.multi.add(uid);
+  S.lastPick = uid;
+  renderUnits(); drawBoxes();
+}
+function pickClick(ev, uid) {
+  if (ev.shiftKey && (S.lastPick || S.unit)) {
+    const ids = [...document.querySelectorAll(".unit[data-uid]")].map((e) => e.dataset.uid);
+    const a = ids.indexOf(S.lastPick || S.unit), b = ids.indexOf(uid);
+    if (a >= 0 && b >= 0) {
+      for (const id of ids.slice(Math.min(a, b), Math.max(a, b) + 1)) S.multi.add(id);
+      S.lastPick = uid; renderUnits(); drawBoxes(); return true;
+    }
+  }
+  if (ev.ctrlKey || ev.metaKey) {
+    if (!S.multi.size && S.unit && S.unit !== uid) S.multi.add(S.unit);
+    togglePick(uid); return true;
+  }
+  return false;
+}
+function updateMulti() {
+  const n = S.multi.size;
+  $("e-multi").classList.toggle("hidden", !n);
+  $("m-count").textContent = `${n} marcado${n === 1 ? "" : "s"}:`;
+  const showExcl = $("e-uexcl").checked;
+  $("m-exclude").classList.toggle("hidden", showExcl);
+  $("m-preserve").classList.toggle("hidden", showExcl);
+  $("m-include").classList.toggle("hidden", !showExcl);
+}
+function clearMulti() { S.multi.clear(); S.lastPick = null; renderUnits(); drawBoxes(); }
+async function bulk(kind) {
+  const units = S.units.filter((u) => S.multi.has(u.id));
+  if (!units.length) return;
+  const manual = units.filter(isManualUnit).length;
+  const what = { exclude: "Excluir", preserve: "Deixar sem traduzir", include: "Restaurar" }[kind];
+  const extra = kind === "exclude" && manual ? `\n${manual} criado(s) à mão será(ão) apagado(s).` : "";
+  if (!(await confirmBox(`${what} ${units.length} balão(ões)? A imagem original não muda.${extra}`))) return;
+  let ok = 0, fail = 0;
+  for (const u of units) {
+    let r;
+    if (kind === "exclude" && isManualUnit(u)) r = await call("remove_unit", S.project, u.id);
+    else if (kind === "exclude") r = await call("exclude", S.project, u.id, true, u.revision);
+    else if (kind === "include") r = await call("exclude", S.project, u.id, false, u.revision);
+    else r = await call("set_preserve", S.project, u.id, true, u.revision);
+    if (r) ok++; else fail++;
+  }
+  S.multi.clear(); S.unit = null;
+  toast(`${ok} balão(ões) alterado(s)${fail ? `, ${fail} com erro` : ""}; aplicando a página`, fail ? "bad" : "ok");
+  $("e-apply").click();
+}
+$("m-exclude").onclick = () => bulk("exclude");
+$("m-preserve").onclick = () => bulk("preserve");
+$("m-include").onclick = () => bulk("include");
+$("m-clear").onclick = clearMulti;
 $("e-upending").onchange = renderUnits;
 $("e-uvisual").onchange = renderUnits;
-$("e-uexcl").onchange = () => { renderUnits(); drawBoxes(); };
+$("e-uexcl").onchange = () => { S.multi.clear(); renderUnits(); drawBoxes(); };
 // "Excluir balão": detecção errada marcada pelo usuário (não é texto; fica o original).
 function excluded(u) { return u.text_class === "ocr_false_positive" && u.preserve === true; }
 // E6: desenhada e ainda sem aprovação visual (a linguística é independente).
@@ -827,6 +891,12 @@ document.addEventListener("contextmenu", (ev) => {
   }
   if (!el) return;
   ev.preventDefault();
+  if (S.multi.size > 1 && S.multi.has(el.dataset.uid)) {
+    openCtx(ev.clientX, ev.clientY, [["m-exclude", `🗑 Excluir ${S.multi.size} marcados`],
+      ["m-preserve", `🚫 Não traduzir ${S.multi.size} marcados`],
+      ["m-include", `↺ Restaurar ${S.multi.size} marcados`], ["m-clear", "Limpar seleção"]]);
+    return;
+  }
   selectUnit(el.dataset.uid, el.classList.contains("bx"));
   openCtx(ev.clientX, ev.clientY);
 });
