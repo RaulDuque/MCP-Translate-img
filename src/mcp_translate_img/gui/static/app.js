@@ -454,6 +454,14 @@ $("e-done").onclick = async () => {
   toast(r.done ? "página marcada como concluída" : "marcação de concluída retirada", "ok");
 };
 $("e-apply").onclick = async () => {
+  // Tradução digitada e não salva: salva antes de aplicar (senão a imagem sai com a antiga).
+  const u = currentUnit();
+  const typed = $("d-tr").value.trim();
+  if (u && !$("e-detail").classList.contains("hidden") && typed && typed !== unitText(u).trim()) {
+    const saved = await call("edit_translation", S.project, u.id, typed, u.revision);
+    if (!saved) return;
+    toast("tradução digitada salva antes de aplicar", "ok");
+  }
   const j = await call("apply_page", S.project, S.page);
   if (j) watchJob(j, async () => { await loadPages(); selectPage(S.page); });
 };
