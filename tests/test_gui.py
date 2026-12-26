@@ -272,6 +272,28 @@ def test_restore_visual_approval_and_replace_from_the_window(
     assert snapshot(work) == originals
 
 
+def test_do_not_translate_button_keeps_the_original_and_is_reversible(
+    tmp_path: Path, work_out: tuple[Path, Path, FakeEngine]
+) -> None:
+    """ "Não traduzir": preservação decidida pelo usuário, reversível, sem apagar nada."""
+    work, out, _ = work_out
+    originals = snapshot(work)
+    backend, _ = _backend(tmp_path)
+    page = backend.pages(str(out))["data"][0]
+    unit = backend.units(str(out), page["page_id"])["data"][0]
+    assert unit["preserve"] is None
+    stale = backend.set_preserve(str(out), unit["id"], True, unit["revision"] + 3)
+    assert stale["ok"] is False, "revisão esperada antiga é recusada"
+    done = backend.set_preserve(str(out), unit["id"], True, unit["revision"])
+    assert done["ok"], done
+    view = backend.units(str(out), page["page_id"])["data"][0]
+    assert view["preserve"] is True and view["pending_refresh"]
+    undone = backend.set_preserve(str(out), unit["id"], None, view["revision"])
+    assert undone["ok"], undone
+    assert backend.units(str(out), page["page_id"])["data"][0]["preserve"] is None
+    assert snapshot(work) == originals
+
+
 def test_preview_in_memory_uses_pending_edits_and_writes_nothing(
     tmp_path: Path, work_out: tuple[Path, Path, FakeEngine]
 ) -> None:

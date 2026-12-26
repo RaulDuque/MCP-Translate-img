@@ -411,6 +411,7 @@ function renderUnits() {
     if (approved(u)) tags.push('<span class="tag ok">aprovada</span>');
     else if (u.needs_review) tags.push('<span class="tag warn">revisar</span>');
     if (u.status === "skipped") tags.push('<span class="tag">mantida</span>');
+    if (u.preserve === true) tags.push('<span class="tag">não traduzir</span>');
     if (u.source_suspect) tags.push('<span class="tag bad">OCR suspeito</span>');
     if (u.pending_refresh) tags.push('<span class="tag">aplicar</span>');
     if (u.visual && u.visual.mark === "approved") tags.push('<span class="tag ok">visual ✔</span>');
@@ -462,6 +463,8 @@ function selectUnit(uid, scroll) {
   const vMarked = !!(u.visual && u.visual.mark === "approved");
   $("d-vapprove").disabled = vMarked;
   $("d-vunapprove").disabled = !vMarked;
+  $("d-preserve").classList.toggle("hidden", u.preserve === true);
+  $("d-unpreserve").classList.toggle("hidden", u.preserve !== true);
   $("d-alts").innerHTML = "";
   $("d-histlist").innerHTML = "";
   if (u.layers.machine_styled && u.layers.reviewed && u.layers.reviewed !== u.layers.machine_styled) {
@@ -711,6 +714,65 @@ $("d-vunapprove").onclick = async () => {
   const r = await call("unapprove_visual", S.project, u.id, visualVersion(u));
   if (r) { toast("aprovação visual retirada"); refreshPage(); }
 };
+
+// "Não traduzir": o balão fica com o original (decisão do usuário, reversível).
+async function setPreserve(value, msg) {
+  const u = currentUnit(); if (!u) return;
+  const r = await call("set_preserve", S.project, u.id, value, u.revision);
+  if (r) { toast(msg, "ok"); await refreshPage(); }
+}
+$("d-preserve").onclick = () => setPreserve(true, "o balão vai ficar com o original; clique em Aplicar e renderizar");
+$("d-unpreserve").onclick = () => setPreserve(null, "o balão volta a ser traduzido; clique em Aplicar e renderizar");
+
+/* Menu do botão direito nos balões (imagem e lista): atalhos para as ações do painel.
+   Cada item só "clica" no botão correspondente, com as mesmas confirmações. */
+const CTX_ITEMS = [
+  ["d-preview", "👁 Prévia"],
+  ["d-tr", "✎ Editar tradução", "focus"],
+  ["d-approve", "✔ Aprovar tradução"],
+  ["d-unapprove", "Retirar aprovação"],
+  ["d-vapprove", "✔ Aprovar visual"],
+  ["d-vunapprove", "Retirar aprovação visual"],
+  ["d-preserve", "🚫 Não traduzir este balão"],
+  ["d-unpreserve", "↺ Voltar a traduzir"],
+  ["d-retr", "↻ Pedir nova tradução"],
+  ["d-look", "🎨 Aparência (fonte, cor, posição)", "open"],
+  ["d-hist", "🕘 Histórico"],
+];
+function closeCtx() { const m = $("ctxmenu"); if (m) m.remove(); }
+function openCtx(x, y) {
+  closeCtx();
+  const menu = document.createElement("div");
+  menu.id = "ctxmenu";
+  menu.className = "ctxmenu";
+  for (const [id, label, how] of CTX_ITEMS) {
+    const target = $(id);
+    if (!target || target.classList.contains("hidden") || target.disabled) continue;
+    const item = document.createElement("button");
+    item.textContent = label;
+    item.onclick = () => {
+      closeCtx();
+      if (how === "focus") { target.focus(); target.select(); }
+      else if (how === "open") { target.open = true; target.scrollIntoView({ block: "nearest" }); }
+      else target.click();
+    };
+    menu.appendChild(item);
+  }
+  document.body.appendChild(menu);
+  const r = menu.getBoundingClientRect();
+  menu.style.left = `${Math.min(x, window.innerWidth - r.width - 4)}px`;
+  menu.style.top = `${Math.min(y, window.innerHeight - r.height - 4)}px`;
+}
+document.addEventListener("contextmenu", (ev) => {
+  const el = ev.target.closest && ev.target.closest(".bx[data-uid], .unit[data-uid]");
+  if (!el) return;
+  ev.preventDefault();
+  selectUnit(el.dataset.uid, el.classList.contains("bx"));
+  openCtx(ev.clientX, ev.clientY);
+});
+document.addEventListener("click", (ev) => { if (!ev.target.closest(".ctxmenu")) closeCtx(); });
+document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closeCtx(); });
+window.addEventListener("blur", closeCtx);
 
 /* E13: buscar e substituir no projeto inteiro, com prévia e confirmação. */
 $("e-find").onclick = () => { $("e-findbox").classList.toggle("hidden"); $("f-needle").focus(); };

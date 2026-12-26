@@ -173,6 +173,9 @@ def _unit_view(
         "translation_state": translation_state(raw, unit),
         "approval_state": approval_state(raw, unit),
         "retranslate_requested": bool(raw.get("retranslate")),
+        # Decisão manual "não traduzir" (preservação intencional aprovada pelo usuário).
+        "preserve": raw.get("preserve"),
+        "text_class": raw.get("text_class"),
         "engine_requested": raw.get("engine"),
         "visual": {
             "version": vis.get("version"),

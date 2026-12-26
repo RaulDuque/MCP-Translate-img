@@ -565,6 +565,22 @@ class GuiBackend:
                               expected_revision=int(expected_revision))  # fmt: skip
 
     @_safe
+    def set_preserve(self, project: str, unit_id: str, preserve: bool | None,
+                     expected_revision: int) -> dict[str, Any]:  # fmt: skip
+        """ "Não traduzir": o balão fica com o original (preservação decidida pelo usuário).
+
+        ``None`` desfaz a decisão. Vale ao aplicar a página; nada é apagado.
+        """
+        from mcp_translate_img import editor
+
+        unit = editor.get_unit(Path(project), unit_id)
+        return editor.set_classification(
+            Path(project), unit_id, expected_revision=int(expected_revision),
+            text_class=unit.get("text_class"),  # mantém a classe manual, se houver
+            preserve=None if preserve is None else bool(preserve),
+        )  # fmt: skip
+
+    @_safe
     def approve_visual(self, project: str, unit_id: str, expected_version: int) -> dict[str, Any]:
         """E6: aprovação visual, separada da linguística."""
         from mcp_translate_img import editor
