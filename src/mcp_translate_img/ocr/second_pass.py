@@ -46,7 +46,8 @@ from mcp_translate_img.models import BoundingBox, TextRegion
 
 logger = logging.getLogger(__name__)
 
-SECOND_PASS_VERSION = "1"
+#: 2 (F4-01): faixa que cobre região já lida não vira texto ausente.
+SECOND_PASS_VERSION = "2"
 STRATEGIES = ("upscale", "contrast", "invert", "binarize", "rotate_cw", "rotate_ccw")
 _VOWELS = set("aeiouyáéíóúâêôãõàüïöäëAEIOUYÁÉÍÓÚÂÊÔÃÕÀÜÏÖÄË")
 _LATIN_LANGS = {"en", "pt", "es", "fr", "it", "de", "nl", "ca", "ro", "pl", "sv", "id", "vi"}
@@ -531,11 +532,20 @@ def run_second_pass(
             gray = cv2.cvtColor(
                 rgb[box.y : box.y + box.height, box.x : box.x + box.width], cv2.COLOR_RGB2GRAY
             )
-            lines = split_lines(gray)
             item: dict[str, Any] = {"bbox": box.to_dict(), "lines": [], "accepted": False}
-            accepted: list[tuple[BoundingBox, str, float]] = []
-            for ly0, ly1 in lines:
+            # F4-01: o candidato pode ser uma área clara grande (o fundo do quadro) que
+            # contém texto já lido. Uma faixa que cobre uma região existente não é texto
+            # ausente: relê-la criava uma cópia com a largura do quadro inteiro.
+            lines = []
+            for ly0, ly1 in split_lines(gray):
                 line_box = BoundingBox(box.x, box.y + ly0, box.width, ly1 - ly0)
+                if any(_overlap(line_box, r.bbox) > 0.5 for r in regions):
+                    item["lines"].append({"bbox": line_box.to_dict(),
+                                          "skipped": "já lida na primeira passagem"})  # fmt: skip
+                    continue
+                lines.append(line_box)
+            accepted: list[tuple[BoundingBox, str, float]] = []
+            for line_box in lines:
                 crop = _crop_box(line_box, w, h)
                 reading: tuple[str, float] | None = None
                 tried: list[dict[str, Any]] = []

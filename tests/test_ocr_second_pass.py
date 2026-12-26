@@ -259,6 +259,28 @@ def test_missing_text_becomes_region_or_only_suggestion(tracked: list[str]) -> N
     assert final == [] and "sugestão" in record.missing[0]["reason"]
 
 
+def test_band_over_text_already_read_is_not_duplicated(
+    tracked: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """F4-01: uma área clara grande (fundo do quadro) com texto já lido virava
+    candidato; a faixa da linha, com a largura do quadro, era relida e duplicada."""
+    page = _balloon_page("text")
+    wide = BoundingBox(20, 200, 560, 100)
+    monkeypatch.setattr(sp, "find_missing_candidates", lambda *_a, **_k: [wide])
+    read = [_region("r001", 188, 207, 230, 34, "THE STORM IS"),
+            _region("r002", 196, 252, 220, 34, "COMING SOON")]  # fmt: skip
+
+    class Reader(FakeReader):
+        def read_line(self, bgr: np.ndarray) -> tuple[str, float]:
+            return ("THESTORMIS", 0.99)
+
+    final, record, _ = run_second_pass(Reader(), page, read, "en", SecondPassSettings())
+    assert [r.id for r in final] == ["r001", "r002"]
+    lines = record.missing[0]["lines"]
+    assert lines and all(line.get("skipped") for line in lines)
+    assert record.missing[0]["accepted"] is False
+
+
 def test_unreadable_candidate_is_not_invented(tracked: list[str]) -> None:
     final, record, _ = run_second_pass(FakeReader(default=("x1", 0.4)), _balloon_page("text"),
                                        [], "en", SecondPassSettings())  # fmt: skip

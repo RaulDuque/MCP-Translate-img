@@ -37,62 +37,41 @@ não dá para afirmar que funciona com imagens diferentes.
   página saía inteira.
 - **Correção:** toda chamada informa as três etapas. A versão do adaptador entrou
   na chave da análise, então as análises antigas são refeitas.
-- **Consequência:** o defeito existia desde a segunda passagem do 004-C, então os
-  números de cobertura do 004-C e do 004-D foram medidos com ele.
+- **Alcance:** o defeito existia desde a segunda passagem do 004-C e atingia
+  **projetos novos**. As medições da obra privada não foram afetadas, porque
+  reaproveitaram a primeira passagem feita antes do defeito: as 8 primeiras
+  páginas refeitas do zero deram exatamente as mesmas unidades.
+
+**Segundo defeito encontrado e corrigido** (`ocr/second_pass.py`, versão 2):
+- **Causa:** a busca de "texto ausente" aceitava como candidato uma área clara
+  grande, como o fundo de um quadro, que continha texto já lido.
+- **Efeito:** a faixa da linha, com a largura do quadro inteiro, era relida e
+  virava uma cópia, por exemplo "WHOLEFTTHE" sobre "WHO LEFT THE". A cópia
+  poluía o texto de origem do balão.
+- **Correção:** uma faixa que cobre uma região já lida é pulada e registrada.
+- **Obra privada (004-D):** nenhuma região desse tipo, então as medições
+  continuam válidas.
 
 **Resultado no Conjunto D** (34 páginas, 158 itens, 6 idiomas; CPU, sem modelo de
 linguagem):
 
-| Medida | Antes da correção | Depois |
-|---|---|---|
-| Itens detectados | 78,5% | **98,1%** |
-| CER médio | 0,045 | **0,026** |
-| Itens desenhados | 76,6% | **95,6%** |
-| Itens padrão desenhados (meta ≥ 90%) | 91,1% | **96,7%** |
-| Pixels fora das máscaras | 0 | **0** |
-| Originais alterados | 0 | **0** |
+| Medida | Antes das correções | Só a do adaptador | As duas |
+|---|---|---|---|
+| Itens detectados | 78,5% | 98,1% | **99,4%** |
+| CER médio | 0,045 | 0,026 | **0,019** |
+| Itens desenhados | 76,6% | 95,6% | **97,5%** |
+| Itens padrão desenhados (meta ≥ 90%) | 91,1% | 96,7% | **98,9%** |
+| Pixels fora das máscaras | 0 | 0 | **0** |
+| Originais alterados | 0 | 0 | **0** |
 
-**Pontos fracos que restam** (alvos de F4-03 a F4-06):
-- texto direto sobre a arte: 62% desenhados (fundo texturizado, overflow);
-- texto girado: 67%;
-- ruído forte: 75%;
-- 3 itens não detectados, em caixas de narração coloridas e retangulares.
+Por idioma (as duas correções): en 96%, es, pt-BR, ja, ko e zh 100% desenhados.
 
-**O que é:** um gerador determinístico (`scripts/make_diverse_set.py`). Ele cria
-páginas com texto inventado e gabarito: texto, posição, idioma e classe de cada
-balão. A cobertura de cada eixo:
-
-| Eixo | Variações |
-|---|---|
-| **Formato** | página de mangá P&B com leitura da direita para a esquerda; tira longa de webtoon colorido; HQ ocidental colorida com quadros; tirinha horizontal |
-| **Balão** | oval, retangular, nuvem (pensamento), explosão (grito), caixa de narração colorida, texto solto sobre a arte, balões encostados |
-| **Fundo do balão** | branco, colorido liso, degradê, retícula, textura com ruído, balão escuro com texto claro |
-| **Fundo fora do balão** | liso, hachura, retícula, degradê, arte com ruído |
-| **Texto** | preto sobre branco, branco sobre preto, colorido, com contorno, caixa alta e mista, várias fontes OFL, de 14 a 48 px, girado, várias linhas |
-| **Idioma de origem** | inglês, espanhol e português (fontes latinas embutidas); japonês, coreano e chinês quando houver fonte CJK local (fonte do sistema usada só para gerar, nunca distribuída) |
-| **Degradações** | JPEG com qualidade de 60 a 95, escala de 0,6× a 1,5×, ruído leve |
-| **Tamanho** | de 800×1100 a 2000×2800; webtoon com 800×6000 |
-
-**Métricas, por categoria e no total:**
-- detecção: unidades encontradas sobre unidades do gabarito;
-- CER do OCR;
-- unidades traduzidas;
-- cobertura visual (desenhadas sobre traduzíveis) e motivos de não desenho;
-- overflow;
-- pixels alterados fora das máscaras (deve ser 0);
-- originais intactos;
-- tempo por página.
-
-**O que precisa:**
-- Pillow e numpy, já instaladas;
-- fontes OFL embutidas;
-- OCR e pacotes de tradução já preparados.
-
-**Pronto quando:**
-- o gerador e a avaliação (`scripts/eval_diverse.py`) rodam com um comando;
-- o resultado sai num JSON e num resumo em Markdown por categoria;
-- há teste automatizado do gerador (rápido, sem OCR);
-- os números entram no relatório.
+**O que falta** (4 itens, alvos de F4-03 a F4-06):
+- 2 textos girados direto sobre a arte, não desenhados por fundo texturizado.
+  Esse é o comportamento conservador correto até a limpeza segura da F4-05.
+- 1 texto contornado sobre arte com ruído, com overflow (F4-06).
+- 1 texto em fonte itálica e condensada (Bangers) num balão retangular com
+  degradê, que o detector não encontra (F4-03 e F4-04).
 
 ### F4-02 — Conjunto real de licença livre
 
