@@ -54,6 +54,15 @@ inpaint = [
     "fonttools>=4.40",
     "onnxruntime>=1.20",
 ]
+# Interface em janela (Fase 6). pywebview 6.2.1 (BSD-3) usa o WebView2 do Windows.
+gui = [
+    "pywebview>=5,<7",
+]
+# Geração do .exe (scripts/build_exe.py). PyInstaller: GPL com exceção de distribuição.
+exe = [
+    "pywebview>=5,<7",
+    "pyinstaller>=6.10",
+]
 dev = [
     "build>=1.2",
     "psutil>=5.9",
@@ -65,6 +74,9 @@ dev = [
 
 [project.scripts]
 translate-img = "mcp_translate_img.cli:main"
+
+[project.gui-scripts]
+translate-img-gui = "mcp_translate_img.gui.app:main"
 
 [project.urls]
 Repository = "https://github.com/RaulDuque/MCP-Translate-img"
@@ -108,5 +120,5 @@ strict = true
 files = ["src"]
 
 [[tool.mypy.overrides]]
-module = ["py3langid.*", "rapidocr.*", "ctranslate2.*", "sentencepiece.*", "fontTools.*", "onnxruntime.*"]
+module = ["py3langid.*", "rapidocr.*", "ctranslate2.*", "sentencepiece.*", "fontTools.*", "onnxruntime.*", "webview.*"]
 ignore_missing_imports = true

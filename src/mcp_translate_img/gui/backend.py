@@ -1,0 +1,552 @@
+"""Núcleo da interface em janela (Fase 6): tudo o que o painel chama.
+
+Testável sem janela. Regras:
+
+- operações longas (processar, renderizar, exportar, preparar modelos) rodam
+  pela linha de comando (:mod:`mcp_translate_img.gui.jobs`), com as mesmas
+  validações e consentimentos;
+- edições de texto passam pelo contrato do editor (:mod:`mcp_translate_img.editor`),
+  com revisão esperada (concorrência otimista); a interface nunca grava os JSON
+  internos;
+- nada é baixado sem um clique explícito no painel de modelos, e nenhum dado sai
+  da máquina;
+- as imagens originais só são lidas.
+
+Cada método devolve dados simples (JSON). Erros previstos voltam como
+``{"ok": False, "error": "..."}`` para o painel mostrar.
+"""
+
+from __future__ import annotations
+
+import base64
+import functools
+import json
+import logging
+import os
+import sys
+import zipfile
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import Any, TypeVar
+
+from mcp_translate_img import __version__
+from mcp_translate_img.errors import TranslateImgError
+from mcp_translate_img.gui.jobs import JobBusyError, JobRunner
+
+logger = logging.getLogger(__name__)
+
+STATE_ENV = "MCP_TRANSLATE_IMG_GUI_STATE"
+MAX_RECENT = 20
+#: Teto de uma imagem enviada ao painel (originais e renderizadas).
+MAX_IMAGE_BYTES = 64 * 2**20
+IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+               ".webp": "image/webp"}  # fmt: skip
+ENGINE_PROFILES = ("economico", "equilibrado", "qualidade")
+MODES = ("automatic", "assisted", "professional")
+ENGINE_KEYS = ("llm_server", "llm_model", "cascade_model", "gpu", "fallback_fast")
+
+T = TypeVar("T")
+
+
+def default_state_file() -> Path:
+    env = os.environ.get(STATE_ENV)
+    if env:
+        return Path(env)
+    if sys.platform == "win32":
+        base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+        return base / "AndvarionForge" / "mcp-translate-img" / "gui.json"
+    return Path.home() / ".config" / "mcp-translate-img" / "gui.json"
+
+
+def _safe(func: Callable[..., T]) -> Callable[..., dict[str, Any]]:
+    """Erros previstos viram resposta para o painel; os demais também, com log."""
+
+    @functools.wraps(func)
+    def wrapper(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        try:
+            result = func(*args, **kwargs)
+        except (TranslateImgError, JobBusyError, OSError, ValueError, KeyError) as exc:
+            return {"ok": False, "error": str(exc) or type(exc).__name__}
+        except Exception as exc:
+            logger.exception("falha inesperada em %s", func.__name__)
+            return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+        if isinstance(result, dict) and "ok" in result:
+            return result
+        return {"ok": True, "data": result}
+
+    return wrapper
+
+
+class GuiBackend:
+    """Métodos expostos ao painel (pywebview ``js_api``)."""
+
+    def __init__(self, state_file: Path | None = None, runner: JobRunner | None = None) -> None:
+        self._state_file = state_file or default_state_file()
+        self._jobs = runner or JobRunner()
+
+    # ------------------------------------------------------------------ estado local
+
+    def _load_state(self) -> dict[str, Any]:
+        try:
+            data = json.loads(self._state_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {"recent": []}
+        if not isinstance(data, dict) or not isinstance(data.get("recent"), list):
+            return {"recent": []}
+        return data
+
+    def _save_state(self, data: Mapping[str, Any]) -> None:
+        self._state_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self._state_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(self._state_file)
+
+    def _remember(
+        self, project: Path, source: Path | None, engine: Mapping[str, Any] | None = None
+    ) -> None:
+        data = self._load_state()
+        key = str(project.resolve())
+        old: dict[str, Any] = next((r for r in data["recent"] if r.get("project") == key), {})
+        entry = {**old, "project": key}
+        if source is not None:
+            entry["input"] = str(source.resolve())
+        if engine is not None:
+            entry["engine"] = {k: engine.get(k) for k in ENGINE_KEYS if engine.get(k)}
+        data["recent"] = [entry] + [r for r in data["recent"] if r.get("project") != key]
+        data["recent"] = data["recent"][:MAX_RECENT]
+        self._save_state(data)
+
+    def _entry_of(self, project: Path) -> dict[str, Any]:
+        key = str(project.resolve())
+        return next((r for r in self._load_state()["recent"] if r.get("project") == key), {})
+
+    def _engine_args(self, project: Path) -> list[str]:
+        """Motor local do projeto (caminhos ficam só nesta máquina, fora do manifesto)."""
+        engine = self._entry_of(project).get("engine") or {}
+        args: list[str] = []
+        for flag, key in (("--llm-server", "llm_server"), ("--llm-model", "llm_model"),
+                          ("--cascade-model", "cascade_model")):  # fmt: skip
+            if engine.get(key):
+                args += [flag, str(engine[key])]
+        if engine.get("gpu"):
+            args += ["--llm-gpu-layers", "99"]
+            if engine.get("cascade_model"):
+                args += ["--cascade-gpu-layers", "99"]
+        if engine.get("fallback_fast"):
+            # Fallback explícito (regra 23): o motor efetivo fica registrado no manifesto.
+            args += ["--contextual-fallback", "fast"]
+        return args
+
+    def _input_of(self, project: Path) -> Path | None:
+        key = str(project.resolve())
+        for row in self._load_state()["recent"]:
+            if row.get("project") == key and row.get("input"):
+                return Path(row["input"])
+        return None
+
+    # ------------------------------------------------------------------ painel inicial
+
+    @_safe
+    def status(self) -> dict[str, Any]:
+        from mcp_translate_img.agent_info import readiness
+        from mcp_translate_img.config import list_styles
+
+        info = readiness()
+        # "neutral" é embutido (sem arquivo); as regras v9 valem só para pt-BR (regra 12).
+        info["styles"] = ["neutral", *sorted(set(list_styles()) - {"neutral"})]
+        info["engine_profiles"] = list(ENGINE_PROFILES)
+        info["modes"] = list(MODES)
+        info["gui_version"] = __version__
+        return info
+
+    @_safe
+    def recent_projects(self) -> list[dict[str, Any]]:
+        rows = []
+        for row in self._load_state()["recent"]:
+            project = Path(str(row.get("project")))
+            manifest = project / "project.json"
+            rows.append({**row, "name": project.name, "exists": manifest.is_file()})
+        return rows
+
+    @_safe
+    def forget_project(self, project: str) -> list[dict[str, Any]]:
+        """Tira da lista de recentes. Não apaga nenhum arquivo."""
+        data = self._load_state()
+        key = str(Path(project).resolve())
+        data["recent"] = [r for r in data["recent"] if r.get("project") != key]
+        self._save_state(data)
+        return list(data["recent"])
+
+    @_safe
+    def inspect_input(self, path: str) -> dict[str, Any]:
+        """Quantas imagens há na entrada (sem abrir as imagens)."""
+        source = Path(path)
+        if source.is_file() and source.suffix.lower() == ".zip":
+            with zipfile.ZipFile(source) as zf:
+                names = [n for n in zf.namelist() if Path(n).suffix.lower() in IMAGE_TYPES]
+            return {"kind": "zip", "images": len(names), "name": source.name}
+        if source.is_file():
+            return {"kind": "image", "images": int(source.suffix.lower() in IMAGE_TYPES),
+                    "name": source.name}  # fmt: skip
+        if source.is_dir():
+            count = sum(1 for p in source.rglob("*")
+                        if p.is_file() and p.suffix.lower() in IMAGE_TYPES)  # fmt: skip
+            return {"kind": "directory", "images": count, "name": source.name}
+        raise ValueError(f"entrada inexistente: {path}")
+
+    # ------------------------------------------------------------------ tarefas
+
+    def _start(self, title: str, argv: list[str], **kw: Any) -> dict[str, Any]:
+        job = self._jobs.start(title, argv, **kw)
+        return job.view()
+
+    @_safe
+    def start_run(self, params: Mapping[str, Any]) -> dict[str, Any]:
+        """Processar uma obra (OCR + tradução). ``params`` vem do formulário."""
+        source = Path(str(params["input"]))
+        output = Path(str(params["output"]))
+        if not source.exists():
+            raise ValueError(f"entrada inexistente: {source}")
+        argv = ["project", "run", str(source), "--output", str(output),
+                "--to", str(params.get("target") or "pt-BR")]  # fmt: skip
+        if params.get("source_language"):
+            argv += ["--from", str(params["source_language"])]
+        if params.get("style"):
+            argv += ["--style", str(params["style"])]
+        if params.get("reading_order") in ("ltr", "rtl"):
+            argv += ["--reading-order", str(params["reading_order"])]
+        if params.get("ocr_profile") in ("auto", "multi", "korean"):
+            argv += ["--ocr-profile", str(params["ocr_profile"])]
+        profile = params.get("engine_profile")
+        if profile and profile != "economico":
+            if profile not in ENGINE_PROFILES:
+                raise ValueError(f"perfil desconhecido: {profile}")
+            argv += ["--engine-profile", str(profile)]
+            for flag, key in (("--llm-server", "llm_server"), ("--llm-model", "llm_model")):
+                if params.get(key):
+                    argv += [flag, str(params[key])]
+            if params.get("llm_gpu"):
+                argv += ["--llm-gpu-layers", "99"]
+        engine = {"llm_server": params.get("llm_server"), "llm_model": params.get("llm_model"),
+                  "gpu": bool(params.get("llm_gpu"))}  # fmt: skip
+        self._remember(output, source, engine if profile and profile != "economico" else None)
+        then = []
+        if params.get("render_after"):
+            then.append(["project", "render", str(output), "--input", str(source)])
+        return self._start(f"Processar {source.name}", argv, then=then)
+
+    @_safe
+    def start_resume(self, project: str) -> dict[str, Any]:
+        path = Path(project)
+        argv = ["project", "resume", str(path), *self._engine_args(path)]
+        if (src := self._input_of(path)) is not None:
+            argv += ["--input", str(src)]
+        return self._start(f"Retomar {path.name}", argv)
+
+    @_safe
+    def set_engine(self, project: str, engine: Mapping[str, Any]) -> dict[str, Any]:
+        """Grava o motor local do projeto (só no estado desta interface)."""
+        for key in ("llm_server", "llm_model", "cascade_model"):
+            value = engine.get(key)
+            if value and not Path(str(value)).is_file():
+                raise ValueError(f"arquivo inexistente: {value}")
+        self._remember(Path(project), None, engine)
+        return dict(self._entry_of(Path(project)).get("engine") or {})
+
+    @_safe
+    def start_render(self, project: str, include_unreviewed: bool = False) -> dict[str, Any]:
+        path = Path(project)
+        argv = ["project", "render", str(path)]
+        if (src := self._input_of(path)) is not None:
+            argv += ["--input", str(src)]
+        if include_unreviewed:
+            argv.append("--include-unreviewed")
+        return self._start(f"Renderizar {path.name}", argv)
+
+    @_safe
+    def start_side_by_side(self, project: str) -> dict[str, Any]:
+        path = Path(project)
+        argv = ["project", "side-by-side", str(path)]
+        if (src := self._input_of(path)) is not None:
+            argv += ["--input", str(src)]
+        return self._start(f"Lado a lado {path.name}", argv)
+
+    @_safe
+    def start_export(
+        self,
+        project: str,
+        fmt: str,
+        dest: str,
+        confirm_unreviewed: bool = False,
+        overwrite: bool = False,
+    ) -> dict[str, Any]:
+        if fmt not in ("images", "zip", "cbz"):
+            raise ValueError(f"formato desconhecido: {fmt}")
+        argv = ["project", "export", project, "--format", fmt, "--to", dest]
+        if confirm_unreviewed:
+            argv.append("--confirm-unreviewed")
+        if overwrite:
+            argv.append("--overwrite")
+        return self._start(f"Exportar {Path(project).name} ({fmt})", argv)
+
+    @_safe
+    def start_prepare_ocr(self, profile: str = "multi") -> dict[str, Any]:
+        """Preparar modelos de OCR (clique explícito; ``korean`` baixa 13,5 MB)."""
+        if profile not in ("multi", "korean"):
+            raise ValueError(f"perfil desconhecido: {profile}")
+        return self._start(f"Preparar OCR ({profile})",
+                           ["models", "prepare", "--profile", profile])  # fmt: skip
+
+    @_safe
+    def start_prepare_translation(self, package: str) -> dict[str, Any]:
+        """Baixar um pacote de tradução (clique explícito; SHA-256 conferido)."""
+        if not package.replace("_", "").isalnum():
+            raise ValueError(f"pacote inválido: {package}")
+        argv = ["mt-models", "prepare", "--package", package]
+        return self._start(f"Baixar pacote {package}", argv)
+
+    @_safe
+    def job(self, job_id: int, since: int = 0) -> dict[str, Any]:
+        job = self._jobs.get(int(job_id))
+        if job is None:
+            raise ValueError(f"tarefa {job_id} inexistente")
+        return job.view(int(since))
+
+    @_safe
+    def current_job(self) -> dict[str, Any] | None:
+        job = self._jobs.current
+        return job.view() if job is not None else None
+
+    @_safe
+    def cancel_job(self) -> bool:
+        return self._jobs.cancel()
+
+    # ------------------------------------------------------------------ modelos
+
+    @_safe
+    def models(self) -> dict[str, Any]:
+        from mcp_translate_img.config import AppConfig
+        from mcp_translate_img.ocr.models import models_status
+        from mcp_translate_img.translation.packages import packages_status
+
+        config = AppConfig.from_env()
+        ocr = models_status(config.models_dir)
+        packages = [{k: row.get(k) for k in ("key", "source", "target", "size", "license",
+                                              "license_verified", "supported", "quality_note",
+                                              "installed")}
+                    for row in packages_status(config.models_dir)["packages"]]  # fmt: skip
+        return {
+            "models_dir": str(ocr.get("models_dir") or config.models_dir),
+            "ocr": {
+                name: {"ready": p["ready"], "description": p.get("description")}
+                for name, p in ocr["profiles"].items()
+            },
+            "translation": packages,
+        }
+
+    # ------------------------------------------------------------------ projeto
+
+    @_safe
+    def overview(self, project: str) -> dict[str, Any]:
+        from mcp_translate_img import coverage
+        from mcp_translate_img.translation.project import project_status
+        from mcp_translate_img.workflow import project_mode
+
+        path = Path(project)
+        status = project_status(path)
+        manifest = json.loads((path / "project.json").read_text(encoding="utf-8"))
+        try:
+            metrics = coverage.compute(path)["total"]
+        except Exception as exc:  # projeto sem renderização ainda
+            metrics = {"error": str(exc)}
+        source = self._input_of(path)
+        self._remember(path, source)
+        side = path / "exports" / "lado-a-lado" / "index.html"
+        return {
+            "project": str(path.resolve()),
+            "name": path.name,
+            "input": str(source) if source else None,
+            "engine": self._entry_of(path).get("engine") or {},
+            "contextual": (manifest.get("settings") or {}).get("contextual", "off"),
+            "mode": project_mode(manifest),
+            "status": status,
+            "metrics": metrics,
+            "side_by_side": str(side) if side.is_file() else None,
+            "render_summary": manifest.get("render_summary"),
+        }
+
+    @_safe
+    def set_mode(self, project: str, mode: str) -> dict[str, Any]:
+        from mcp_translate_img.workflow import set_project_mode
+
+        if mode not in MODES:
+            raise ValueError(f"modo desconhecido: {mode}")
+        return set_project_mode(Path(project), mode)
+
+    @_safe
+    def set_input(self, project: str, source: str) -> str:
+        """Informa onde estão os originais (quando a obra mudou de lugar)."""
+        path = Path(source)
+        if not path.exists():
+            raise ValueError(f"entrada inexistente: {source}")
+        self._remember(Path(project), path)
+        return str(path.resolve())
+
+    @_safe
+    def pages(self, project: str) -> list[dict[str, Any]]:
+        from mcp_translate_img import editor
+
+        return editor.list_pages(Path(project))
+
+    @_safe
+    def units(self, project: str, page_id: str, pending_only: bool = False) -> list[Any]:
+        from mcp_translate_img import editor
+
+        return editor.list_units(Path(project), page_id, pending_only=pending_only)
+
+    @_safe
+    def page_images(self, project: str, page_id: str) -> dict[str, Any]:
+        """Original e renderizada da página, como data URLs (só leitura)."""
+        path = Path(project)
+        manifest = json.loads((path / "project.json").read_text(encoding="utf-8"))
+        entry = (manifest.get("pages") or {}).get(page_id)
+        if entry is None:
+            raise ValueError("página virtual: abra as imagens reais do par")
+        rel = str(entry.get("path") or "")
+        original = self._read_original(path, rel)
+        rendered = None
+        output = (entry.get("render") or {}).get("output")
+        if output:
+            target = _inside(path, path / str(output))
+            if target is not None and target.is_file():
+                rendered = _data_url(target.suffix, _read_limited(target))
+        return {"path": rel, "original": original, "rendered": rendered,
+                "input_known": self._input_of(path) is not None}  # fmt: skip
+
+    def _read_original(self, project: Path, rel: str) -> str | None:
+        source = self._input_of(project)
+        if source is None or not rel:
+            return None
+        suffix = Path(rel).suffix.lower()
+        if source.is_file() and source.suffix.lower() == ".zip":
+            with zipfile.ZipFile(source) as zf:
+                try:
+                    info = zf.getinfo(rel)
+                except KeyError:
+                    return None
+                if info.file_size > MAX_IMAGE_BYTES:
+                    raise ValueError("imagem grande demais para o painel")
+                return _data_url(suffix, zf.read(info))
+        if source.is_file():
+            return _data_url(source.suffix, _read_limited(source)) if source.name == rel else None
+        target = _inside(source, source / rel)
+        if target is None or not target.is_file():
+            return None
+        return _data_url(suffix, _read_limited(target))
+
+    # ------------------------------------------------------------------ edição
+
+    @_safe
+    def edit_translation(self, project: str, unit_id: str, text: str,
+                         expected_revision: int) -> dict[str, Any]:  # fmt: skip
+        from mcp_translate_img import editor
+
+        return editor.edit_translation(Path(project), unit_id, text,
+                                       expected_revision=int(expected_revision))  # fmt: skip
+
+    @_safe
+    def edit_source(self, project: str, unit_id: str, text: str,
+                    expected_revision: int) -> dict[str, Any]:  # fmt: skip
+        from mcp_translate_img import editor
+
+        return editor.edit_source(Path(project), unit_id, text,
+                                  expected_revision=int(expected_revision))  # fmt: skip
+
+    @_safe
+    def approve(self, project: str, unit_id: str, expected_revision: int) -> dict[str, Any]:
+        from mcp_translate_img import editor
+
+        return editor.approve(Path(project), unit_id, expected_revision=int(expected_revision))
+
+    @_safe
+    def unapprove(self, project: str, unit_id: str, expected_revision: int) -> dict[str, Any]:
+        from mcp_translate_img import editor
+
+        return editor.unapprove(Path(project), unit_id, expected_revision=int(expected_revision))
+
+    @_safe
+    def approve_page(self, project: str, page_id: str) -> dict[str, Any]:
+        from mcp_translate_img import editor
+
+        return editor.approve_page(Path(project), page_id)
+
+    @_safe
+    def retranslate(self, project: str, unit_id: str, expected_revision: int,
+                    engine: str | None = None) -> dict[str, Any]:  # fmt: skip
+        from mcp_translate_img import editor
+
+        kwargs: dict[str, Any] = {"expected_revision": int(expected_revision)}
+        if engine in ("fast", "contextual"):
+            kwargs["engine"] = engine
+        return editor.request_retranslation(Path(project), unit_id, **kwargs)
+
+    @_safe
+    def history(self, project: str, unit_id: str) -> list[dict[str, Any]]:
+        from mcp_translate_img import editor
+
+        return editor.history(Path(project), unit_id)
+
+    @_safe
+    def apply_page(self, project: str, page_id: str) -> dict[str, Any]:
+        """Aplica as edições da página (retomada só dela) e a renderiza de novo."""
+        path = Path(project)
+        manifest = json.loads((path / "project.json").read_text(encoding="utf-8"))
+        entry = (manifest.get("pages") or {}).get(page_id)
+        if entry is None:
+            raise ValueError("página virtual: aplique pelas imagens reais do par")
+        rel = str(entry["path"])
+        src = self._input_of(path)
+        resume = ["project", "resume", str(path), "--pages", rel, *self._engine_args(path)]
+        render = ["project", "render", str(path), "--pages", rel]
+        if src is not None:
+            resume += ["--input", str(src)]
+            render += ["--input", str(src)]
+        return self._start(f"Aplicar {rel}", resume, then=[render])
+
+    # ------------------------------------------------------------------ sistema
+
+    @_safe
+    def open_path(self, path: str) -> bool:
+        """Abre uma pasta ou arquivo do projeto no programa padrão do sistema."""
+        target = Path(path)
+        if not target.exists():
+            raise ValueError(f"não encontrado: {path}")
+        if sys.platform == "win32":
+            os.startfile(target)
+        else:  # pragma: no cover - fora do Windows
+            import subprocess
+
+            opener = "open" if sys.platform == "darwin" else "xdg-open"
+            subprocess.Popen([opener, str(target)])
+        return True
+
+
+def _inside(root: Path, target: Path) -> Path | None:
+    """O alvo resolvido, só se continuar dentro de ``root`` (sem escapar por ``..``)."""
+    try:
+        resolved = target.resolve()
+        resolved.relative_to(root.resolve())
+    except (OSError, ValueError):
+        return None
+    return resolved
+
+
+def _read_limited(path: Path) -> bytes:
+    if path.stat().st_size > MAX_IMAGE_BYTES:
+        raise ValueError("imagem grande demais para o painel")
+    return path.read_bytes()
+
+
+def _data_url(suffix: str, data: bytes) -> str:
+    mime = IMAGE_TYPES.get(suffix.lower(), "application/octet-stream")
+    return f"data:{mime};base64," + base64.b64encode(data).decode("ascii")

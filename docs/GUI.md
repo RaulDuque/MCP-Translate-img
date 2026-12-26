@@ -1,0 +1,121 @@
+# Interface em janela (.exe) — Fase 6, primeira entrega
+
+Programa de janela para usar o MCP Translate IMG sem a linha de comando: criar e
+processar projetos, revisar balão por balão, renderizar e exportar.
+
+- **Tecnologia:** pywebview (BSD-3), que usa o WebView2 do Windows, e um painel
+  em HTML, CSS e JavaScript locais. Não há servidor HTTP nem recurso da internet,
+  e uma política de segurança de conteúdo bloqueia conexões.
+- **Decisão do proprietário (2026-12-25):**
+  - começar a interface antes da Fase 5 (servidor MCP/API);
+  - aproveitar o editor e o lado a lado já aprovados;
+  - gerar o `.exe` com o PyInstaller.
+
+## Como abrir
+
+| Jeito | Comando |
+|---|---|
+| Ambiente de desenvolvimento | `python -m pip install -e ".[ocr,translate,render,gui]"` e depois `translate-img gui` |
+| Atalho instalado | `translate-img-gui` (sem console) |
+| Executável | `dist\MCP-Translate-IMG\MCP-Translate-IMG.exe`, gerado por `python scripts/build_exe.py` (extra `[exe]`) |
+
+O `.exe` usa o modo pasta: a pasta `MCP-Translate-IMG` inteira é o programa,
+com cerca de 360 MB.
+
+- **Modelos:** ficam fora do pacote, na pasta de modelos do usuário
+  (`%LOCALAPPDATA%\AndvarionForge\mcp-translate-img\models`), e são preparados
+  no painel **Modelos**.
+- **Arquivos de licença:** o pacote leva `LICENSE` e `THIRD_PARTY_LICENSES.md`.
+
+## Telas
+
+| Tela | O que faz |
+|---|---|
+| **Início** | Mostra o que já está pronto (OCR, tradução, imagens) e os próximos passos. Lista os projetos recentes; "✕" tira um projeto da lista sem apagar nenhum arquivo. |
+| **Novo projeto** | Pede a obra (pasta, ZIP ou imagem), a pasta de saída, os idiomas, o estilo, a ordem de leitura, o OCR e o motor (rápido, equilibrado ou qualidade). Pode renderizar ao final. Os estilos v9 só são sugeridos para pt-BR (regra 12). |
+| **Projeto** | Mostra as métricas de cobertura e o modo de trabalho. Botões para retomar, renderizar, gerar ou abrir o lado a lado, exportar (CBZ, ZIP ou pasta) e abrir a pasta. Num projeto com modelo local, guarda os caminhos dos modelos e oferece o fallback explícito para o motor rápido. |
+| **Editor** | Lista de páginas por capítulo, com filtro de pendentes. Imagem original, traduzida ou as duas lado a lado, com zoom. Caixas clicáveis sobre os balões. Painel do balão: corrigir OCR, editar e salvar tradução, aprovar ou retirar aprovação, pedir nova tradução (motor do projeto, rápido ou modelo local), histórico. "Aprovar página" e "Aplicar e renderizar" refazem só a página atual. |
+| **Modelos** | Perfis de OCR e pacotes de tradução, com tamanho, licença e qualidade. Cada download pede confirmação e é conferido por SHA-256. |
+| **Ajuda** | Passo a passo, atalhos e garantias. |
+
+**Atalhos do editor:**
+- `PgUp` / `PgDn`: página anterior ou seguinte;
+- `Alt+↑` / `Alt+↓`: balão anterior ou seguinte;
+- `Ctrl+S`: salvar a tradução;
+- `Ctrl+Enter`: aprovar.
+
+## Como funciona por dentro
+
+```
+gui/static (painel)  ──ponte pywebview──>  gui/app.GuiApi (diálogos)
+                                                 │
+                                       gui/backend.GuiBackend
+                     ┌───────────────────────────┼─────────────────────────────┐
+           editor (contrato)        gui/jobs.JobRunner → cli.main(argv)    coverage / workflow
+  (revisão esperada, histórico)   (mesmas validações e consentimentos)    (métricas, modo)
+```
+
+- **Tarefas longas** (processar, retomar, renderizar, exportar, lado a lado,
+  preparar modelos):
+  - rodam a **própria linha de comando** numa thread, com os mesmos argumentos que
+    uma pessoa digitaria;
+  - valem as mesmas proteções: pixels fora das máscaras, origem suspeita, licenças,
+    nada de download automático e fallback só explícito;
+  - roda uma tarefa por vez;
+  - a saída vira a barra de progresso e o log.
+- **Cancelar:**
+  - a próxima linha de progresso levanta `JobCancelled`, que segue o caminho do
+    Ctrl+C;
+  - o manifesto fica gravado, o `llama-server` é encerrado e a retomada continua
+    de onde parou;
+  - entre duas linhas de progresso o cancelamento espera um ponto seguro; não há
+    corte no meio de uma página.
+- **Edição:**
+  - só pelo contrato de `mcp_translate_img.editor`, com revisão esperada;
+  - um conflito (`EditConflictError`) aparece como aviso e nada é gravado;
+  - a interface nunca grava os JSON internos.
+- **Imagens:** o painel recebe as imagens como `data:` URL.
+  - A original vem da pasta ou do ZIP informado, e a renderizada vem da pasta do
+    projeto.
+  - Caminhos que escapariam dessas pastas, como `..`, são recusados.
+  - O limite é de 64 MB por imagem.
+- **Estado da interface:**
+  - fica num `gui.json`, em `%APPDATA%\AndvarionForge\mcp-translate-img` ou
+    `~/.config/mcp-translate-img`, ou no caminho de `MCP_TRANSLATE_IMG_GUI_STATE`;
+  - guarda os projetos recentes, o local dos originais e os caminhos dos modelos
+    locais de cada projeto;
+  - esses caminhos não vão para o `project.json`.
+
+## Autoteste do executável
+
+```
+MCP-Translate-IMG.exe --self-test=C:\temp\autoteste.json [--self-test-pipeline]
+```
+
+O autoteste abre a janela e confere três coisas: o painel carregado, a ponte e
+uma tarefa da linha de comando embutida. Com `--self-test-pipeline`, ele também:
+- cria uma imagem sintética com texto inventado;
+- processa com OCR e tradução;
+- renderiza e grava o resultado.
+
+A janela fecha sozinha no fim. Resultado medido na geração deste checkpoint: OCR
+e tradução corretos (en → pt-BR) e a imagem renderizada sem falhas.
+
+## Limitações desta entrega
+
+- **Áreas ainda não cobertas:** edição de máscara, fonte, posição e cor do balão
+  (só pela CLI `visual set`), prévia em memória, busca e substituição, união e
+  separação de unidades.
+- **Lado a lado:** o editor do lado a lado no navegador continua separado e salva
+  no navegador (L69).
+- **Páginas virtuais** (união de imagens): não aparecem no editor da janela;
+  edite pelas imagens reais.
+- **Imagem original:** só aparece quando o local dos originais é conhecido. Isso
+  vale para projetos criados pela janela ou informados em "Originais em outro
+  lugar…".
+- **Sistema:** o `.exe` foi gerado e testado só no Windows 11. Precisa do
+  WebView2, que já vem no Windows 11.
+- **Assinatura:** o `.exe` não tem assinatura digital, e o Windows pode avisar na
+  primeira execução.
+
+Ver L80–L84 em [LIMITATIONS.md](LIMITATIONS.md).

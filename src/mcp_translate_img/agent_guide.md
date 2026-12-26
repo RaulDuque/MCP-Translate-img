@@ -51,6 +51,12 @@ Códigos de saída: 0 ok; 2 entrada inválida; 3 não implementado; 4 parcial
 (algumas páginas falharam: leia o JSON); 5 OCR indisponível (rode
 `translate-img models prepare`); 1 erro inesperado.
 
+## Programa em janela
+
+Para uma pessoa que prefere janela: `translate-img gui` (extra `[gui]`) ou o `.exe`
+gerado por `scripts/build_exe.py`. A janela usa a mesma CLI por baixo; o agente
+continua usando a CLI. Ver `docs/GUI.md`.
+
 ## Página lado a lado (editor no navegador)
 
 `project side-by-side` copia as imagens originais byte a byte e gera HTML local

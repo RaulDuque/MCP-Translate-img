@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MCP Translate IMG</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<aside class="side">
+  <div class="brand"><span class="logo">文A</span><div><b>Translate IMG</b><small id="ver"></small></div></div>
+  <nav>
+    <button data-view="home" class="on">⌂ Início</button>
+    <button data-view="new">＋ Novo projeto</button>
+    <button data-view="project" disabled>▤ Projeto</button>
+    <button data-view="editor" disabled>✎ Editor</button>
+    <button data-view="models">⚙ Modelos</button>
+    <button data-view="help">? Ajuda</button>
+  </nav>
+  <div class="cur" id="curproj">nenhum projeto aberto</div>
+  <label class="theme"><input type="checkbox" id="theme"> tema claro</label>
+</aside>
+
+<main>
+  <!-- Início -->
+  <section id="v-home" class="view on">
+    <h1>Início</h1>
+    <div class="cards" id="ready"></div>
+    <div class="steps" id="steps"></div>
+    <div class="row">
+      <button class="primary" data-go="new">＋ Novo projeto</button>
+      <button id="openproj">Abrir projeto existente…</button>
+    </div>
+    <h2>Projetos recentes</h2>
+    <div id="recent" class="list"></div>
+  </section>
+
+  <!-- Novo projeto -->
+  <section id="v-new" class="view">
+    <h1>Novo projeto</h1>
+    <p class="hint">Os originais nunca são alterados. O resultado vai para a pasta de saída.</p>
+    <div class="form">
+      <label>Obra (pasta, ZIP ou imagem)
+        <div class="pick"><input id="n-input" placeholder="escolha a pasta ou o arquivo">
+          <button id="n-input-dir">Pasta…</button><button id="n-input-file">Arquivo…</button></div>
+        <small id="n-input-info"></small>
+      </label>
+      <label>Pasta de saída
+        <div class="pick"><input id="n-output" placeholder="onde gravar o projeto">
+          <button id="n-output-dir">Escolher…</button></div>
+      </label>
+      <div class="grid3">
+        <label>Idioma de origem
+          <select id="n-from">
+            <option value="">detectar</option><option value="en">inglês</option>
+            <option value="ko">coreano</option><option value="ja">japonês</option>
+            <option value="zh">chinês</option><option value="es">espanhol</option>
+            <option value="pt-BR">português (Brasil)</option>
+          </select></label>
+        <label>Traduzir para
+          <select id="n-to">
+            <option value="pt-BR">português (Brasil)</option><option value="en">inglês</option>
+            <option value="es">espanhol</option><option value="ja">japonês</option>
+            <option value="ko">coreano</option><option value="zh">chinês</option>
+          </select></label>
+        <label>Estilo <select id="n-style"></select></label>
+        <label>Ordem de leitura
+          <select id="n-order"><option value="">padrão</option>
+            <option value="ltr">ocidental (esq.→dir.)</option><option value="rtl">mangá (dir.→esq.)</option></select></label>
+        <label>Reconhecimento (OCR)
+          <select id="n-ocr"><option value="auto">automático</option>
+            <option value="multi">multilíngue</option><option value="korean">coreano</option></select></label>
+        <label>Motor de tradução
+          <select id="n-engine">
+            <option value="economico">rápido (padrão)</option>
+            <option value="equilibrado">equilibrado (modelo local revisa os alertas)</option>
+            <option value="qualidade">qualidade (modelo local traduz tudo)</option>
+          </select></label>
+      </div>
+      <div id="n-llm" class="llm hidden">
+        <p class="hint">O modelo local roda só nesta máquina (llama.cpp). Nada é baixado automaticamente.</p>
+        <label>llama-server.exe <div class="pick"><input id="n-llm-server"><button id="n-llm-server-b">…</button></div></label>
+        <label>Modelo (.gguf) <div class="pick"><input id="n-llm-model"><button id="n-llm-model-b">…</button></div></label>
+        <label class="inline"><input type="checkbox" id="n-llm-gpu"> usar a GPU</label>
+      </div>
+      <label class="inline"><input type="checkbox" id="n-render" checked> gerar as imagens traduzidas ao final</label>
+      <div class="row"><button class="primary" id="n-start">▶ Processar</button></div>
+    </div>
+  </section>
+
+  <!-- Projeto -->
+  <section id="v-project" class="view">
+    <h1 id="p-title">Projeto</h1>
+    <div class="sub" id="p-sub"></div>
+    <div class="cards" id="p-cards"></div>
+    <div class="actions">
+      <div class="box">
+        <h3>Trabalho</h3>
+        <button id="p-editor" class="primary">✎ Abrir editor</button>
+        <button id="p-resume">⟳ Retomar processamento</button>
+        <button id="p-render">🖼 Renderizar imagens</button>
+        <label class="inline"><input type="checkbox" id="p-unrev"> desenhar também traduções pendentes</label>
+      </div>
+      <div class="box">
+        <h3>Ver e exportar</h3>
+        <button id="p-sbs">◫ Lado a lado (navegador)</button>
+        <button id="p-folder">📂 Abrir pasta do projeto</button>
+        <div class="row">
+          <select id="p-fmt"><option value="cbz">CBZ</option><option value="zip">ZIP</option><option value="images">pasta de imagens</option></select>
+          <button id="p-export">⤓ Exportar…</button>
+        </div>
+        <label class="inline"><input type="checkbox" id="p-confirm"> confirmo exportar traduções não revisadas</label>
+      </div>
+      <div class="box">
+        <h3>Modo de trabalho</h3>
+        <select id="p-mode">
+          <option value="automatic">automático</option>
+          <option value="assisted">assistido (padrão)</option>
+          <option value="professional">profissional</option>
+        </select>
+        <p class="hint">O modo muda só as regras de exportação; nada é apagado.</p>
+        <button id="p-input">Originais em outro lugar…</button>
+        <small id="p-inputpath"></small>
+      </div>
+    </div>
+    <div class="box wide hidden" id="p-engine">
+      <h3>Motor local deste projeto (<span id="p-ctx"></span>)</h3>
+      <p class="hint">Para retomar ou aplicar edições, o projeto precisa dos mesmos modelos locais. Os caminhos ficam só nesta máquina.</p>
+      <label class="fld">llama-server.exe <div class="pick"><input id="p-llm-server"><button data-pickto="p-llm-server">…</button></div></label>
+      <label class="fld">Modelo (.gguf) <div class="pick"><input id="p-llm-model"><button data-pickto="p-llm-model">…</button></div></label>
+      <label class="fld" id="p-cascade-row">Segundo modelo da cascata (.gguf) <div class="pick"><input id="p-cascade-model"><button data-pickto="p-cascade-model">…</button></div></label>
+      <label class="inline"><input type="checkbox" id="p-gpu"> usar a GPU</label>
+      <label class="inline"><input type="checkbox" id="p-fallback"> sem o modelo, usar o motor rápido (fica registrado; não é tradução contextual)</label>
+      <button id="p-engine-save">Salvar motor</button>
+    </div>
+    <h2>Capítulos</h2>
+    <div id="p-chapters" class="list"></div>
+  </section>
+
+  <!-- Editor -->
+  <section id="v-editor" class="view editor">
+    <div class="e-pages">
+      <div class="e-head">
+        <select id="e-chapter"></select>
+        <label class="inline"><input type="checkbox" id="e-pending"> só pendentes</label>
+      </div>
+      <div id="e-pagelist" class="pagelist"></div>
+    </div>
+    <div class="e-canvas">
+      <div class="e-tools">
+        <button id="e-prev" title="Página anterior (PgUp)">◀</button>
+        <span id="e-pagename"></span>
+        <button id="e-next" title="Próxima página (PgDn)">▶</button>
+        <span class="sep"></span>
+        <div class="seg" id="e-show">
+          <button data-show="orig" class="on">Original</button>
+          <button data-show="tr">Traduzida</button>
+          <button data-show="both">Lado a lado</button>
+        </div>
+        <span class="sep"></span>
+        <button id="e-zoomout">−</button><button id="e-zoom" title="Ajustar à largura">100%</button><button id="e-zoomin">＋</button>
+        <span class="sep"></span>
+        <button id="e-approvepage">✔ Aprovar página</button>
+        <button id="e-apply" class="primary" title="Reprocessa e renderiza só esta página">⟳ Aplicar e renderizar</button>
+      </div>
+      <div class="e-stage" id="e-stage">
+        <div class="imgwrap" id="w-orig"><img id="i-orig" alt=""><div class="boxes" id="b-orig"></div></div>
+        <div class="imgwrap" id="w-tr"><img id="i-tr" alt=""></div>
+        <div class="noimg" id="e-noimg"></div>
+      </div>
+    </div>
+    <div class="e-units">
+      <div class="e-head"><b id="e-ucount"></b>
+        <label class="inline"><input type="checkbox" id="e-upending"> só pendentes</label></div>
+      <div id="e-unitlist" class="unitlist"></div>
+      <div id="e-detail" class="detail hidden">
+        <div class="badges" id="d-badges"></div>
+        <label>Texto original (OCR)<textarea id="d-src" rows="3"></textarea></label>
+        <button id="d-srcsave" class="small">Corrigir OCR</button>
+        <label>Tradução<textarea id="d-tr" rows="4"></textarea></label>
+        <div class="row wrap">
+          <button id="d-save" class="primary" title="Ctrl+S">Salvar tradução</button>
+          <button id="d-approve" title="Ctrl+Enter">✔ Aprovar</button>
+          <button id="d-unapprove">Retirar aprovação</button>
+        </div>
+        <div class="row wrap">
+          <select id="d-engine"><option value="">motor do projeto</option><option value="fast">rápido</option><option value="contextual">modelo local</option></select>
+          <button id="d-retr">Pedir nova tradução</button>
+          <button id="d-hist">Histórico</button>
+        </div>
+        <div id="d-alts" class="alts"></div>
+        <div id="d-reasons" class="reasons"></div>
+        <div id="d-histlist" class="hist"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Modelos -->
+  <section id="v-models" class="view">
+    <h1>Modelos</h1>
+    <p class="hint">Nada é baixado sem o seu clique. Os arquivos são conferidos por SHA-256 e ficam em <code id="m-dir"></code>.</p>
+    <h2>Reconhecimento de texto (OCR)</h2>
+    <div id="m-ocr" class="list"></div>
+    <h2>Pacotes de tradução</h2>
+    <table class="tbl" id="m-tr"><thead><tr><th>Pacote</th><th>Idiomas</th><th>Tamanho</th><th>Licença</th><th>Qualidade</th><th></th></tr></thead><tbody></tbody></table>
+  </section>
+
+  <!-- Ajuda -->
+  <section id="v-help" class="view">
+    <h1>Ajuda</h1>
+    <ol class="help">
+      <li><b>Modelos:</b> na primeira vez, prepare o OCR e baixe o pacote de tradução do idioma (ex.: <code>en_pb</code>, inglês → português).</li>
+      <li><b>Novo projeto:</b> escolha a obra (pasta, ZIP ou imagem) e uma pasta de saída vazia. Clique em Processar.</li>
+      <li><b>Editor:</b> clique num balão sobre a imagem, corrija a tradução, salve e aprove. Depois, “Aplicar e renderizar” atualiza só aquela página.</li>
+      <li><b>Exportar:</b> no projeto, escolha CBZ, ZIP ou pasta. No modo assistido, traduções não revisadas pedem confirmação.</li>
+    </ol>
+    <h2>Atalhos do editor</h2>
+    <table class="tbl"><tbody>
+      <tr><td><kbd>PgUp</kbd> / <kbd>PgDn</kbd></td><td>página anterior / próxima</td></tr>
+      <tr><td><kbd>Alt</kbd>+<kbd>↑</kbd> / <kbd>↓</kbd></td><td>balão anterior / próximo</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>S</kbd></td><td>salvar tradução</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>Enter</kbd></td><td>aprovar o balão</td></tr>
+    </tbody></table>
+    <h2>Garantias</h2>
+    <ul class="help">
+      <li>Tudo roda nesta máquina; nenhuma imagem ou texto é enviado a serviços externos.</li>
+      <li>As imagens originais nunca são alteradas; a renderização só mexe dentro dos balões e volta ao original se a verificação de pixels falhar.</li>
+      <li>Tradução automática fica pendente de revisão até você aprovar.</li>
+    </ul>
+    <p class="hint">Aviso: o programa é oferecido sem garantia. Você é responsável pelo uso que fizer das obras e traduções.</p>
+  </section>
+</main>
+
+<!-- Barra de tarefa -->
+<div class="job hidden" id="job">
+  <div class="job-head">
+    <b id="job-title"></b><span id="job-state"></span>
+    <div class="bar"><div id="job-bar"></div></div>
+    <button id="job-toggle">log</button><button id="job-cancel">Cancelar</button><button id="job-close">✕</button>
+  </div>
+  <pre id="job-log" class="hidden"></pre>
+</div>
+<div class="toast" id="toast"></div>
+<div class="modal hidden" id="modal"><div class="modal-box"><p id="modal-text"></p>
+  <div class="row"><button id="modal-no">Cancelar</button><button class="primary" id="modal-yes">Confirmar</button></div></div></div>
+<script src="app.js"></script>
+</body>
+</html>

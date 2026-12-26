@@ -41,7 +41,7 @@
 > is provided "AS IS", without warranty; the authors accept no liability for
 > any use. Third-party models have their own licenses.*
 
-**Estado: Fase 4 (v0.4.0), checkpoint 004-D em andamento. OCR, tradução offline e reconstrução visual (imagens traduzidas) funcionam, com preservação verificada da arte original. O servidor MCP e a API REST são da Fase 5; a interface gráfica, da Fase 6; a implantação web multiusuário, da Fase 7 ([ROADMAP](docs/ROADMAP.md)). O projeto não está pronto para exposição pública na internet.**
+**Estado: Fase 4 (v0.4.0) concluída até o checkpoint 004-D; Fase 6 iniciada (interface em janela e `.exe`, primeira entrega). OCR, tradução offline e reconstrução visual (imagens traduzidas) funcionam, com preservação verificada da arte original. O servidor MCP e a API REST são da Fase 5; a implantação web multiusuário, da Fase 7 ([ROADMAP](docs/ROADMAP.md)). O projeto não está pronto para exposição pública na internet.**
 
 O programa lê imagens, pastas e ZIPs com segurança, inclusive obras inteiras com capítulos em pastas aninhadas. Ele:
 - reconhece o texto em CPU (RapidOCR + ONNX Runtime), com seleção automática do reconhecedor coreano;
@@ -126,6 +126,7 @@ Documentação:
 | **Texto lado a lado** (`project side-by-side`): imagem original intacta à esquerda; original e tradução à direita; filtros "só falas" e "só não traduzidos" | ✅ testado (`docs/SIDE_BY_SIDE.md`) |
 | Editor de balões no navegador: mover, girar, cor automática pelo fundo, conta-gotas, apagar/criar, exportar imagem ou capítulo (.zip) | ✅ testado no navegador; edições ficam só no navegador (L69) |
 | Guia para agentes de IA (`translate-img agent guide / commands / check`, `llms.txt`, skill do Claude Code) | ✅ testado (`docs/AGENTS_CONNECT.md`) |
+| **Programa em janela** (`translate-img gui` ou `.exe`): novo projeto, progresso com cancelamento, editor com caixas sobre os balões, aprovação, renderização da página, exportação e modelos | ✅ primeira entrega da Fase 6, testada (`docs/GUI.md`) |
 | Servidor MCP completo e API REST | ❌ Fase 5 (contratos em `docs/WEB_INTEGRATION.md`) |
 | Uso multiusuário | ❌ Fase 7 (requisitos em `docs/MULTIUSER_REQUIREMENTS.md`) |
 
@@ -353,6 +354,27 @@ Abra `D:\saidas\minha-obra\exports\lado-a-lado\index.html` no navegador.
 - O resultado sai como imagem ou como capítulo em `.zip`.
 
 Tudo local e gratuito. Detalhes em `docs/SIDE_BY_SIDE.md`.
+
+## Programa em janela (.exe)
+
+Para quem não quer usar a linha de comando:
+
+```powershell
+python -m pip install -e ".[ocr,translate,render,gui]"
+translate-img gui
+```
+
+Ou gere o executável (Windows) e abra `dist\MCP-Translate-IMG\MCP-Translate-IMG.exe`:
+
+```powershell
+python -m pip install -e ".[ocr,translate,render,exe]"
+python scripts/build_exe.py
+```
+
+Na janela: **Modelos** (preparar OCR e baixar o pacote de tradução, sempre com
+confirmação), **Novo projeto** (escolher a obra e a pasta de saída), **Editor**
+(clicar no balão, corrigir, aprovar, "Aplicar e renderizar") e **Projeto**
+(exportar CBZ/ZIP/pasta). Tudo roda nesta máquina. Detalhes em `docs/GUI.md`.
 
 ## Usar com agentes de IA (Claude, Codex, Cursor, Gemini…)
 

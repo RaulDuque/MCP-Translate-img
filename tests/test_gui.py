@@ -1,0 +1,229 @@
+"""Fase 6: núcleo da interface em janela (sem abrir janela).
+
+As tarefas longas usam uma linha de comando falsa: o teste confere os argumentos
+que a interface montaria. A edição usa o contrato real do editor sobre páginas
+sintéticas (nenhuma imagem de obra).
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import threading
+import zipfile
+from collections.abc import Sequence
+from pathlib import Path
+
+import pytest
+
+from mcp_translate_img.gui.backend import GuiBackend
+from mcp_translate_img.gui.jobs import JobBusyError, JobRunner
+from tests.test_analysis import FakeEngine
+from tests.test_render_io import make_work, run_translation
+from tests.test_safe_output import snapshot
+
+
+class FakeCli:
+    def __init__(self, code: int = 0, block: threading.Event | None = None) -> None:
+        self.calls: list[list[str]] = []
+        self.code = code
+        self.block = block
+
+    def __call__(self, argv: Sequence[str]) -> int:
+        self.calls.append(list(argv))
+        print("[1/2] pagina 1")
+        if self.block is not None:
+            for _ in range(200):
+                if self.block.wait(0.01):
+                    break
+                print("trabalhando")
+        print("[2/2] pagina 2")
+        return self.code
+
+
+def _backend(tmp_path: Path, cli: FakeCli | None = None) -> tuple[GuiBackend, FakeCli]:
+    cli = cli or FakeCli()
+    return GuiBackend(state_file=tmp_path / "gui.json", runner=JobRunner(cli)), cli
+
+
+def _wait(backend: GuiBackend) -> None:
+    backend._jobs.wait(10)
+
+
+# ----------------------------------------------------------------- tarefas
+
+
+def test_job_runner_captures_output_chains_steps_and_stops_on_error() -> None:
+    cli = FakeCli()
+    runner = JobRunner(cli)
+    job = runner.start("teste", ["project", "run", "x"], then=[["project", "render", "x"]])
+    runner.wait(10)
+    assert job.exit_code == 0 and job.done
+    assert cli.calls == [["project", "run", "x"], ["project", "render", "x"]]
+    assert "[2/2] pagina 2" in job.lines
+    assert job.view(since=len(job.lines))["lines"] == []
+
+    failing = FakeCli(code=3)
+    runner = JobRunner(failing)
+    job = runner.start("falha", ["a"], then=[["b"]])
+    runner.wait(10)
+    assert job.exit_code == 3 and failing.calls == [["a"]], "o passo seguinte não roda"
+
+
+def test_only_one_job_and_cancel_follows_ctrl_c_path() -> None:
+    gate = threading.Event()
+    cli = FakeCli(block=gate)
+    runner = JobRunner(cli)
+    job = runner.start("longa", ["x"])
+    with pytest.raises(JobBusyError):
+        runner.start("outra", ["y"])
+    assert runner.cancel()
+    runner.wait(10)
+    assert job.cancelled and job.exit_code == 130
+    assert any("cancelada" in line for line in job.lines)
+
+
+# ----------------------------------------------------------------- argumentos
+
+
+def test_start_run_builds_cli_arguments_and_remembers_project(tmp_path: Path) -> None:
+    backend, cli = _backend(tmp_path)
+    work = tmp_path / "obra"
+    work.mkdir()
+    (work / "1.png").write_bytes(b"x")
+    out = tmp_path / "saida"
+    res = backend.start_run({"input": str(work), "output": str(out), "target": "pt-BR",
+                             "source_language": "en", "style": "pt-BR-v9",
+                             "engine_profile": "economico", "render_after": True})  # fmt: skip
+    assert res["ok"], res
+    _wait(backend)
+    run, render = cli.calls
+    assert run[:4] == ["project", "run", str(work), "--output"]
+    assert "--engine-profile" not in run and "--llm-model" not in run
+    assert run[5:7] == ["--to", "pt-BR"] and "--style" in run
+    assert render == ["project", "render", str(out), "--input", str(work)]
+    recent = backend.recent_projects()["data"]
+    assert recent[0]["input"] == str(work.resolve())
+    assert "engine" not in recent[0], "motor rápido não grava modelo local"
+
+
+def test_local_engine_is_remembered_and_passed_on_resume(tmp_path: Path) -> None:
+    backend, cli = _backend(tmp_path)
+    server, model, second = (tmp_path / n for n in ("srv.exe", "a.gguf", "b.gguf"))
+    for f in (server, model, second):
+        f.write_bytes(b"x")
+    project = tmp_path / "proj"
+    project.mkdir()
+    assert (
+        backend.set_engine(str(project), {"llm_server": str(tmp_path / "nao-existe")})["ok"]
+        is False
+    )
+    saved = backend.set_engine(str(project), {"llm_server": str(server), "llm_model": str(model),
+                                              "cascade_model": str(second), "gpu": True,
+                                              "fallback_fast": True})  # fmt: skip
+    assert saved["ok"]
+    backend.start_resume(str(project))
+    _wait(backend)
+    (argv,) = cli.calls
+    assert argv[:3] == ["project", "resume", str(project)]
+    for flag, value in (("--llm-server", server), ("--llm-model", model),
+                        ("--cascade-model", second)):  # fmt: skip
+        assert argv[argv.index(flag) + 1] == str(value)
+    assert argv[argv.index("--contextual-fallback") :][:2] == ["--contextual-fallback", "fast"]
+
+
+def test_invalid_choices_are_refused_without_starting(tmp_path: Path) -> None:
+    backend, cli = _backend(tmp_path)
+    assert backend.start_export("p", "exe", "d")["ok"] is False
+    assert backend.start_prepare_translation("en_pb; rm")["ok"] is False
+    assert backend.start_prepare_ocr("outro")["ok"] is False
+    assert backend.set_mode(str(tmp_path), "turbo")["ok"] is False
+    assert backend.start_run({"input": str(tmp_path / "nada"), "output": "x"})["ok"] is False
+    assert cli.calls == []
+
+
+# ----------------------------------------------------------------- imagens
+
+
+def _fake_project(tmp_path: Path, rel: str, output: str | None = None) -> Path:
+    project = tmp_path / "proj"
+    project.mkdir()
+    entry: dict[str, object] = {"path": rel}
+    if output:
+        entry["render"] = {"output": output}
+    (project / "project.json").write_text(json.dumps({"pages": {"p1": entry}}), "utf-8")
+    return project
+
+
+def test_page_images_never_leave_the_input_or_project(tmp_path: Path) -> None:
+    backend, _ = _backend(tmp_path)
+    secret = tmp_path / "segredo.png"
+    secret.write_bytes(b"\x89PNG segredo")
+    work = tmp_path / "obra"
+    work.mkdir()
+    project = _fake_project(tmp_path, "../segredo.png", output="../segredo.png")
+    backend.set_input(str(project), str(work))
+    data = backend.page_images(str(project), "p1")["data"]
+    assert data["original"] is None and data["rendered"] is None
+
+
+def test_page_images_read_from_folder_and_zip(tmp_path: Path) -> None:
+    backend, _ = _backend(tmp_path)
+    work = tmp_path / "obra"
+    (work / "cap").mkdir(parents=True)
+    (work / "cap" / "1.png").write_bytes(b"\x89PNG pasta")
+    project = _fake_project(tmp_path, "cap/1.png")
+    backend.set_input(str(project), str(work))
+    url = backend.page_images(str(project), "p1")["data"]["original"]
+    assert url.startswith("data:image/png;base64,")
+    assert base64.b64decode(url.split(",", 1)[1]) == b"\x89PNG pasta"
+
+    archive = tmp_path / "obra.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("cap/1.png", b"\x89PNG zip")
+    backend.set_input(str(project), str(archive))
+    url = backend.page_images(str(project), "p1")["data"]["original"]
+    assert base64.b64decode(url.split(",", 1)[1]) == b"\x89PNG zip"
+
+
+# ----------------------------------------------------------------- edição real
+
+
+@pytest.fixture
+def work_out(tmp_path: Path) -> tuple[Path, Path, FakeEngine]:
+    work, out = tmp_path / "Obra", tmp_path / "Obra-PTBR"
+    engine = make_work(work, 2, 1)
+    run_translation(work, out, engine)
+    return work, out, engine
+
+
+def test_edit_and_approve_through_the_editor_contract(
+    tmp_path: Path, work_out: tuple[Path, Path, FakeEngine]
+) -> None:
+    work, out, _ = work_out
+    originals = snapshot(work)
+    backend, cli = _backend(tmp_path)
+    backend.set_input(str(out), str(work))
+    overview = backend.overview(str(out))["data"]
+    assert overview["mode"] == "assisted" and overview["input"] == str(work.resolve())
+    page = backend.pages(str(out))["data"][0]
+    unit = backend.units(str(out), page["page_id"])["data"][0]
+    assert unit["bbox"] and {"x", "y", "width", "height"} <= set(unit["bbox"])
+
+    stale = backend.edit_translation(str(out), unit["id"], "texto", unit["revision"] + 5)
+    assert stale["ok"] is False, "revisão esperada errada é recusada"
+    saved = backend.edit_translation(str(out), unit["id"], "página um revisada", unit["revision"])
+    assert saved["ok"], saved
+    approved = backend.approve(str(out), unit["id"], saved["data"]["revision"])
+    assert approved["ok"], approved
+    view = backend.units(str(out), page["page_id"])["data"][0]
+    assert view["layers"]["reviewed"] == "página um revisada"
+    assert view["approval_state"] == "valid" and view["pending_refresh"]
+
+    backend.apply_page(str(out), page["page_id"])
+    _wait(backend)
+    resume, render = cli.calls
+    assert resume[:3] == ["project", "resume", str(out)] and "--pages" in resume
+    assert render[:3] == ["project", "render", str(out)]
+    assert resume[resume.index("--input") + 1] == str(work.resolve())
+    assert snapshot(work) == originals, "originais intactos"
