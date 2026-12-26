@@ -14,6 +14,9 @@ Comece rodando `translate-img agent guide`. Ele mostra como instalar, as tarefas
 ## Documentação
 
 - [README](README.md): visão geral, instalação e uso
+- [Todas as funções](docs/FUNCOES.md): janela, linha de comando e biblioteca
+- [Janela e editor](docs/GUI.md)
+- [Integração com sites (MCP/REST, planejado)](docs/WEB_INTEGRATION.md)
 - [Lado a lado](docs/SIDE_BY_SIDE.md): extrair o texto e editar os balões no navegador
 - [Projetos](docs/PROJECTS.md): obras inteiras, retomada, manifesto
 - [Renderização](docs/RENDERING.md): imagens traduzidas e garantias de preservação

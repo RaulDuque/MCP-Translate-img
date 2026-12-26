@@ -3,6 +3,58 @@
 > **Estado:** só documentação. O servidor MCP completo e a API REST são da
 > **Fase 5**, que não foi iniciada. Nada aqui está implementado como serviço.
 
+## Resumo: o que dá para usar hoje e o que falta
+
+| Forma de uso | Hoje | Como |
+|---|---|---|
+| No próprio computador, com janela | ✅ | `translate-img gui` ou o `.exe` ([GUI.md](GUI.md)) |
+| No próprio computador, por comando ou por agente de IA | ✅ | CLI `translate-img` ([AGENTS_CONNECT.md](AGENTS_CONNECT.md)) |
+| Dentro de outro programa Python | ✅ | biblioteca `mcp_translate_img` ([FUNCOES.md](FUNCOES.md)) |
+| Como servidor MCP (Claude Desktop, outros clientes MCP) | ❌ Fase 5 | contrato abaixo |
+| Num site (API REST) | ❌ Fase 5; multiusuário na Fase 7 | contrato abaixo e [MULTIUSER_REQUIREMENTS.md](MULTIUSER_REQUIREMENTS.md) |
+
+A lista completa das funções que esses adaptadores vão expor está em
+[FUNCOES.md](FUNCOES.md).
+
+## Como vai funcionar num site (passo a passo previsto)
+
+Nada desta seção está implementado. É o caminho combinado para as Fases 5 e 7.
+
+1. **Servidor MCP local (Fase 5).** Um comando `translate-img mcp` abre o
+   servidor no próprio computador, por stdio, para clientes como o Claude
+   Desktop. As ferramentas chamam o mesmo núcleo da janela. Um exemplo de
+   configuração **futura** no cliente:
+   ```json
+   { "mcpServers": { "translate-img": { "command": "translate-img", "args": ["mcp"] } } }
+   ```
+   Hoje esse comando não existe, e registrar o servidor não funciona.
+2. **API REST local (Fase 5).** Um servidor HTTP preso a `127.0.0.1`, com
+   tarefas assíncronas (`jobs`) e os contratos abaixo. Um site no mesmo
+   computador pode chamar a API. Ela não é exposta à internet.
+3. **Site multiusuário (Fase 7).** Antes de abrir para a internet, são
+   obrigatórios: autenticação, isolamento por usuário e por projeto, filas e
+   workers com limites, armazenamento com cota e apagamento, e modelos
+   gerenciados pelo administrador. Detalhes em
+   [MULTIUSER_REQUIREMENTS.md](MULTIUSER_REQUIREMENTS.md). Até lá, **o projeto
+   não está pronto para exposição pública**.
+
+## Ferramentas previstas (MCP) e funções que elas chamam
+
+| Ferramenta prevista | Função atual do núcleo |
+|---|---|
+| `translate_image`, `translate_batch` | `api.translate_image`, `api.translate_batch` |
+| `project_run`, `project_resume`, `project_status` | `api.translate_project`, `api.resume_project`, `translation.project.project_status` |
+| `project_render`, `project_export`, `project_metrics` | `render.project.render_project`, `export_rendered_project`, `coverage` |
+| `pages_list`, `units_list`, `unit_get`, `unit_history` | `editor.list_pages`, `list_units`, `get_unit`, `history` |
+| `unit_edit_source`, `unit_edit_translation`, `unit_retranslate`, `unit_restore` | `editor.edit_source`, `edit_translation`, `request_retranslation`, `restore` |
+| `unit_approve`, `page_approve`, `chapter_approve` | `editor.approve`, `approve_page`, `approve_chapter` |
+| `unit_set_visual`, `unit_approve_visual` (inclui `force` e `area`) | `editor.set_visual`, `approve_visual` |
+| `unit_classify` (não traduzir, excluir) | `editor.set_classification` |
+| `unit_add`, `unit_remove_added` | `editor.add_unit`, `remove_added_unit` |
+| `page_cuts`, `page_done` | `editor.set_page_cuts`, `set_page_done` |
+| `page_preview` | `editor.preview_page` (em memória, sem gravar) |
+| `search`, `replace` | `editor.search`, `replace_text` |
+
 ## Princípio: um só núcleo
 
 A biblioteca Python, a CLI, o MCP, a futura API REST e a futura interface usam
@@ -26,7 +78,7 @@ revisões aprovadas) nunca é reimplementada ou desligada por um adaptador.
 | renderizar | `render.project.render_project` |
 | estado e progresso | `translation.project.project_status`, `render.project.render_status` |
 | métricas de cobertura | `coverage.compute` |
-| edição, aprovação, histórico, restauração, retradução seletiva | `mcp_translate_img.editor` (revisão esperada para concorrência) |
+| edição, aprovação, histórico, restauração, retradução seletiva, aparência, balões criados à mão, cortes, página concluída, prévia | `mcp_translate_img.editor` (revisão esperada para concorrência) |
 | exportação | `render.project.plan_export`, `export_rendered_project` |
 
 ## Contratos da API REST (futura)
