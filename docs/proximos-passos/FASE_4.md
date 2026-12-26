@@ -310,7 +310,8 @@ CSV, para o proprietário avaliar:
 - **Conjunto real livre:** 5 páginas;
 - **Obra privada:** 10 páginas.
 
-Cada página recebe nota de 1 a 5 em legibilidade, fidelidade, aparência da
+Cada página recebe nota de 1 a 5 em fidelidade, português (gramática e
+naturalidade), legibilidade, aparência da
 limpeza e preservação da arte.
 
 **O que precisa:** cerca de 1 hora do proprietário.

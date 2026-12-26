@@ -31,8 +31,13 @@ def _project(tmp: Path, pages: int) -> tuple[Path, Path]:
             Image.new("RGB", (40, 60), color).save(base / rel)
         doc = project / "pages" / f"{rel}.render.json"
         doc.parent.mkdir(parents=True, exist_ok=True)
-        doc.write_text(json.dumps({"page": {"path": rel},
-                                   "output": {"file": f"chapters/{rel}"}}), "utf-8")  # fmt: skip
+        doc.write_text(json.dumps({"page": {"path": rel}, "output": {"file": f"chapters/{rel}"},
+                                   "units": [{"unit_id": "u1", "state": "preserved"}]}),
+                       "utf-8")  # fmt: skip
+        units = [{"id": "u1", "source_text": "HELLO | THERE", "final_translation": "OLÁ"}]
+        doc.with_name(doc.name.replace(".render.json", ".translation.json")).write_text(
+            json.dumps({"units": units}), "utf-8"
+        )
     return project, source
 
 
@@ -46,6 +51,8 @@ def test_make_samples_pages_side_by_side(tmp_path: Path) -> None:
     sheet = Image.open(out / f"{rows[0]['id']}.png")
     assert sheet.size == (40 * 2 + 16, 60)
     assert (out / "ROTEIRO.md").is_file()
+    texts = (out / "TEXTOS.md").read_text(encoding="utf-8")
+    assert "| 1 | HELLO \\| THERE | OLÁ | não |" in texts  # não desenhada também aparece
     assert he.make(out, [f"D={project}:{source}:4"], seed=1) == 2  # não sobrescreve
 
 

@@ -10,6 +10,8 @@ Montar a avaliação (sorteio com semente fixa, tudo local)::
 Cada ``--set`` é ``nome=pasta_do_projeto:pasta_das_originais:quantidade``. Para
 cada página sorteada é gravada uma imagem com a original à esquerda e a
 traduzida à direita, e uma linha em ``avaliacao.csv`` para as notas.
+``TEXTOS.md`` lista, por página, o texto lido e a tradução de cada unidade,
+inclusive as que não foram desenhadas: é ali que se avalia a tradução.
 
 Agregar (só médias e contagens; os comentários não saem do arquivo)::
 
@@ -31,21 +33,25 @@ from statistics import mean
 
 from PIL import Image
 
-CRITERIA = ("legibilidade", "fidelidade", "limpeza", "preservacao_arte")
+CRITERIA = ("fidelidade", "portugues", "legibilidade", "limpeza", "preservacao_arte")
 FIELDS = ("id", "conjunto", "pagina", *CRITERIA, "observacoes")
 MAX_HEIGHT = 2400
 GUIDE = """# Avaliação humana da Fase 4 (F4-12)
 
 Abra cada imagem `NN_<conjunto>.png`: à esquerda está a original, à direita a
-traduzida. Dê uma nota de 1 a 5 em cada coluna de `avaliacao.csv`:
+traduzida. Em `TEXTOS.md` está o texto lido e a tradução de cada balão da página,
+inclusive dos que não foram desenhados. Dê uma nota de 1 a 5 em cada coluna de `avaliacao.csv`:
 
 | Coluna | 1 | 5 |
 |---|---|---|
-| legibilidade | não dá para ler | lê-se como um quadrinho publicado |
 | fidelidade | sentido errado | sentido e tom corretos |
+| portugues | gramática ou frase errada, soa traduzido | português correto e natural |
+| legibilidade | não dá para ler | lê-se como um quadrinho publicado |
 | limpeza | restos do texto original ou manchas | sem vestígio do original |
 | preservacao_arte | a arte foi danificada | a arte está intacta |
 
+- **O principal são `fidelidade` e `portugues`** (a tradução). As outras três
+  avaliam o desenho automático, que o editor permite corrigir depois.
 - Deixe em branco o que não se aplica (por exemplo, uma página sem texto).
 - Em `observacoes`, anote o problema principal com poucas palavras. Esse texto
   fica só neste arquivo.
@@ -53,16 +59,40 @@ traduzida. Dê uma nota de 1 a 5 em cada coluna de `avaliacao.csv`:
 """
 
 
-def _pages(project: Path) -> list[tuple[str, Path]]:
-    """(caminho relativo da página, imagem renderizada) das páginas desenhadas."""
+def _pages(project: Path) -> list[tuple[str, Path, Path]]:
+    """(página, imagem renderizada, ``render.json``) das páginas desenhadas."""
     out = []
     for doc in sorted((project / "pages").rglob("*.render.json")):
         data = json.loads(doc.read_text(encoding="utf-8"))
         output = (data.get("output") or {}).get("file")
         page = (data.get("page") or {}).get("path")
         if output and page and (project / output).is_file():
-            out.append((str(page), project / output))
+            out.append((str(page), project / output, doc))
     return out
+
+
+def _cell(text: object) -> str:
+    return " ".join(str(text or "").split()).replace("|", "\\|") or "—"
+
+
+def _texts(key: str, page: str, render_doc: Path) -> str:
+    """Tabela texto lido → tradução das unidades da página."""
+    lines = [f"## {key} — {page}", "", "| # | Lido (origem) | Tradução | Desenhado |",
+             "|---|---|---|---|"]  # fmt: skip
+    doc = render_doc.with_name(render_doc.name.replace(".render.json", ".translation.json"))
+    if not doc.is_file():
+        return "\n".join([*lines, "", "(sem arquivo de tradução)", ""])
+    render = json.loads(render_doc.read_text(encoding="utf-8"))
+    states = {str(o.get("unit_id")): str(o.get("state")) for o in render.get("units") or []}
+    units = json.loads(doc.read_text(encoding="utf-8")).get("units") or []
+    for n, unit in enumerate(units, 1):
+        source = unit.get("source_text_corrected") or unit.get("source_text")
+        target = unit.get("final_translation") or unit.get("styled_translation")
+        drawn = "sim" if states.get(str(unit.get("id"))) in ("rendered", "review") else "não"
+        lines.append(f"| {n} | {_cell(source)} | {_cell(target)} | {drawn} |")
+    if not units:
+        lines.append("| — | (nenhum texto encontrado) | — | — |")
+    return "\n".join([*lines, ""])
 
 
 def _pair(original: Path, rendered: Path) -> Image.Image:
@@ -87,6 +117,13 @@ def make(out: Path, sets: list[str], seed: int) -> int:
     out.mkdir(parents=True, exist_ok=True)
     rng = random.Random(seed)
     rows = []
+    texts = [
+        "# Textos das páginas sorteadas",
+        "",
+        "Avalie aqui `fidelidade` e `portugues`: o texto lido e a tradução de cada",
+        "unidade, inclusive as que não foram desenhadas na imagem.",
+        "",
+    ]
     number = 0
     for spec in sets:
         name, _, rest = spec.partition("=")
@@ -95,10 +132,11 @@ def make(out: Path, sets: list[str], seed: int) -> int:
         project, source = _split_paths(joined)
         pages = _pages(Path(project))
         chosen = sorted(rng.sample(pages, min(int(count), len(pages))))
-        for page, rendered in chosen:
+        for page, rendered, render_doc in chosen:
             number += 1
             key = f"{number:02d}_{name}"
             _pair(Path(source) / page, rendered).save(out / f"{key}.png")
+            texts.append(_texts(key, page, render_doc))
             rows.append({"id": key, "conjunto": name, "pagina": page})
         print(f"{name}: {len(chosen)} de {len(pages)} páginas")
     with (out / "avaliacao.csv").open("w", encoding="utf-8", newline="") as handle:
@@ -106,6 +144,7 @@ def make(out: Path, sets: list[str], seed: int) -> int:
         writer.writeheader()
         writer.writerows(rows)
     (out / "ROTEIRO.md").write_text(GUIDE, encoding="utf-8")
+    (out / "TEXTOS.md").write_text("\n".join(texts), encoding="utf-8")
     print(f"{number} páginas em {out}")
     return 0
 
