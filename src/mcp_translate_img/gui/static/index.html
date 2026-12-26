@@ -166,7 +166,7 @@
         <button id="e-apply" class="primary" title="Reprocessa e renderiza só esta página">⟳ Aplicar e renderizar</button>
       </div>
       <div class="e-stage" id="e-stage">
-        <div class="imgwrap" id="w-orig"><img id="i-orig" alt=""><div class="boxes" id="b-orig"></div></div>
+        <div class="imgwrap" id="w-orig"><img id="i-orig" alt=""><div class="boxes" id="b-orig"></div><svg id="g-draw" class="draw" preserveAspectRatio="none"></svg></div>
         <div class="imgwrap" id="w-tr"><img id="i-tr" alt=""><div class="previewtag hidden" id="e-previewtag">PRÉVIA — não gravada</div></div>
         <div class="noimg" id="e-noimg"></div>
       </div>
@@ -218,6 +218,17 @@
           </div>
           <label>Quebras de linha (só as quebras; as palavras não mudam)<textarea id="v-lines" rows="3" placeholder="automáticas"></textarea></label>
           <small class="muted">Dica: arraste a caixa selecionada na imagem original para deslocar o texto.</small>
+          <div class="drawbar">
+            <b>Desenhar na imagem original</b> <small class="muted">(clique os pontos; duplo clique ou Enter fecha; Esc cancela)</small>
+            <div class="row wrap">
+              <button class="small" data-draw="area" title="Onde o texto traduzido pode ser escrito">Área do texto</button>
+              <button class="small" data-draw="bubble" title="Contorno do balão, quando a detecção errou">Balão</button>
+              <button class="small" data-draw="removal_add" title="Texto original que também deve ser apagado">Apagar também</button>
+              <button class="small" data-draw="removal_subtract" title="Arte que não pode ser apagada">Preservar</button>
+              <button class="small" id="v-clearshapes">Limpar desenhos</button>
+            </div>
+            <div id="v-shapes" class="hist"></div>
+          </div>
           <div class="row wrap">
             <button id="v-preview">👁 Prévia da aparência</button>
             <button id="v-save" class="primary">Salvar aparência</button>

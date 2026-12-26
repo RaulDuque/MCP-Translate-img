@@ -301,6 +301,7 @@ async function selectPage(pid) {
   const p = S.pages.find((x) => x.page_id === pid);
   $("e-pagename").textContent = p ? p.path : pid;
   $("e-detail").classList.add("hidden");
+  S.shapes = null; stopDraw(); drawShapes();
   const [imgs, units] = await Promise.all([call("page_images", S.project, pid), call("units", S.project, pid, false)]);
   S.units = units || [];
   S.natural = { w: 0, h: 0 };
@@ -317,6 +318,7 @@ async function selectPage(pid) {
 }
 function onOrigLoad() {
   S.natural = { w: $("i-orig").naturalWidth, h: $("i-orig").naturalHeight };
+  drawShapes();
   if (S.fit) fitZoom();
   layout();
 }
@@ -345,11 +347,21 @@ function drawBoxes() {
   $("b-orig").innerHTML = S.units.map((u, i) => {
     const b = u.bbox;
     if (!b) return "";
-    return `<div class="bx ${unitKind(u)}${S.unit === u.id ? " on" : ""}" data-uid="${esc(u.id)}"
-      style="left:${(100 * b.x) / w}%;top:${(100 * b.y) / h}%;width:${(100 * b.width) / w}%;height:${(100 * b.height) / h}%">
+    return `<div class="bx ${unitKind(u)}${S.unit === u.id ? " on" : ""}" data-uid="${esc(u.id)}">
       <span>${i + 1}</span></div>`;
   }).join("");
-  document.querySelectorAll(".bx").forEach((el) => { el.onclick = () => selectUnit(el.dataset.uid, true); });
+  // A CSP (style-src 'self') bloqueia atributos style vindos de innerHTML; pelo CSSOM vale.
+  document.querySelectorAll(".bx").forEach((el) => {
+    const u = S.units.find((x) => x.id === el.dataset.uid);
+    const b = u && u.bbox;
+    if (b) {
+      el.style.left = `${(100 * b.x) / w}%`;
+      el.style.top = `${(100 * b.y) / h}%`;
+      el.style.width = `${(100 * b.width) / w}%`;
+      el.style.height = `${(100 * b.height) / h}%`;
+    }
+    el.onclick = () => selectUnit(el.dataset.uid, true);
+  });
 }
 document.querySelectorAll("#e-show button").forEach((b) => {
   b.onclick = () => {
@@ -515,6 +527,12 @@ function fillLook(u) {
   $("v-dx").value = f.offset ? f.offset[0] : "";
   $("v-dy").value = f.offset ? f.offset[1] : "";
   $("v-lines").value = f.lines || "";
+  S.shapes = {
+    area: f.area || null, bubble: f.bubble || null,
+    removal_add: (f.removal_add || []).slice(), removal_subtract: (f.removal_subtract || []).slice(),
+  };
+  stopDraw();
+  drawShapes();
 }
 function lookChanges() {
   const out = { font: $("v-font").value || null };
@@ -524,8 +542,89 @@ function lookChanges() {
   const dx = Number($("v-dx").value || 0), dy = Number($("v-dy").value || 0);
   out.offset = dx || dy ? [Math.round(dx), Math.round(dy)] : null;
   out.lines = $("v-lines").value.trim() ? $("v-lines").value : null;
+  const sh = S.shapes || {};
+  out.area = sh.area || null;
+  out.bubble = sh.bubble || null;
+  out.removal_add = sh.removal_add && sh.removal_add.length ? sh.removal_add : null;
+  out.removal_subtract = sh.removal_subtract && sh.removal_subtract.length ? sh.removal_subtract : null;
   return out;
 }
+
+/* E9: polígonos em pixels da imagem original (área, balão, apagar, preservar). */
+const SHAPE_NAMES = { area: "área do texto", bubble: "balão", removal_add: "apagar também", removal_subtract: "preservar" };
+function shapeList() {
+  const sh = S.shapes || {};
+  const out = [];
+  if (sh.area) out.push(["area", sh.area, -1]);
+  if (sh.bubble) out.push(["bubble", sh.bubble, -1]);
+  (sh.removal_add || []).forEach((p, i) => out.push(["removal_add", p, i]));
+  (sh.removal_subtract || []).forEach((p, i) => out.push(["removal_subtract", p, i]));
+  return out;
+}
+function drawShapes() {
+  const svg = $("g-draw");
+  const w = S.natural.w || 1, h = S.natural.h || 1;
+  svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+  const pts = (p) => p.map(([x, y]) => `${x},${y}`).join(" ");
+  let html = shapeList().map(([k, p]) => `<polygon class="${k}" points="${pts(p)}"/>`).join("");
+  if (S.draw && S.draw.pts.length) html += `<polyline class="drawing" points="${pts(S.draw.pts)}"/>`;
+  svg.innerHTML = html;
+  $("v-shapes").innerHTML = shapeList().map(([k, p, i]) =>
+    `<div>${esc(SHAPE_NAMES[k])}: ${p.length} pontos <button class="small" data-del="${k}:${i}">remover</button></div>`).join("");
+  document.querySelectorAll("#v-shapes [data-del]").forEach((b) => {
+    b.onclick = () => {
+      const [k, i] = b.dataset.del.split(":");
+      if (k === "area" || k === "bubble") S.shapes[k] = null; else S.shapes[k].splice(Number(i), 1);
+      drawShapes();
+    };
+  });
+}
+function stopDraw() {
+  S.draw = null;
+  $("g-draw").classList.remove("active");
+  document.querySelectorAll("[data-draw]").forEach((b) => b.classList.remove("on"));
+}
+function finishDraw() {
+  const d = S.draw;
+  if (!d) return;
+  if (d.pts.length >= 3) {
+    if (d.mode === "area" || d.mode === "bubble") S.shapes[d.mode] = d.pts;
+    else S.shapes[d.mode].push(d.pts);
+    toast(`${SHAPE_NAMES[d.mode]} desenhada; veja a prévia e salve a aparência`, "ok");
+  } else toast("um polígono precisa de pelo menos 3 pontos", "bad");
+  stopDraw(); drawShapes();
+}
+document.querySelectorAll("[data-draw]").forEach((b) => {
+  b.onclick = () => {
+    if (!currentUnit()) return;
+    const again = S.draw && S.draw.mode === b.dataset.draw;
+    stopDraw();
+    if (again) { drawShapes(); return; }
+    if (S.show === "tr") document.querySelector('#e-show button[data-show="orig"]').click();
+    S.draw = { mode: b.dataset.draw, pts: [] };
+    b.classList.add("on");
+    $("g-draw").classList.add("active");
+  };
+});
+$("g-draw").addEventListener("click", (e) => {
+  if (!S.draw) return;
+  const r = $("g-draw").getBoundingClientRect();
+  const x = Math.round(((e.clientX - r.left) / r.width) * S.natural.w);
+  const y = Math.round(((e.clientY - r.top) / r.height) * S.natural.h);
+  const last = S.draw.pts[S.draw.pts.length - 1];
+  if (!last || last[0] !== x || last[1] !== y) S.draw.pts.push([x, y]);
+  drawShapes();
+});
+$("g-draw").addEventListener("dblclick", (e) => { e.preventDefault(); finishDraw(); });
+document.addEventListener("keydown", (e) => {
+  if (!S.draw) return;
+  if (e.key === "Enter") { e.preventDefault(); finishDraw(); }
+  else if (e.key === "Escape") { e.preventDefault(); stopDraw(); drawShapes(); }
+});
+$("v-clearshapes").onclick = () => {
+  S.shapes = { area: null, bubble: null, removal_add: [], removal_subtract: [] };
+  stopDraw(); drawShapes();
+};
 $("v-color").oninput = () => { $("v-colorauto").checked = false; };
 $("v-preview").onclick = () => { $("d-look").open = true; $("d-preview").click(); };
 $("v-save").onclick = async () => {
@@ -535,7 +634,9 @@ $("v-save").onclick = async () => {
 };
 $("v-reset").onclick = async () => {
   const u = currentUnit(); if (!u) return;
-  const clear = {}; ["font", "color", "stroke", "offset", "lines", ...LOOK_NUM].forEach((k) => { clear[k] = null; });
+  const clear = {};
+  ["font", "color", "stroke", "offset", "lines", "area", "bubble", "removal_add", "removal_subtract", ...LOOK_NUM]
+    .forEach((k) => { clear[k] = null; });
   const r = await call("set_visual", S.project, u.id, clear, visualVersion(u));
   if (r) { toast("aparência automática restaurada"); refreshPage(); }
 };

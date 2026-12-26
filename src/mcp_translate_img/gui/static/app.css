@@ -183,3 +183,13 @@ label.inline input { width: auto; }
 .lookgrid label.inline input { width: auto; }
 .bx.on { cursor: move; }
 .bx.dragging { outline: 2px dashed var(--accent); }
+svg.draw { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+svg.draw.active { pointer-events: auto; cursor: crosshair; }
+svg.draw polygon, svg.draw polyline { vector-effect: non-scaling-stroke; stroke-width: 2; }
+svg.draw .area { fill: rgba(80, 140, 255, 0.15); stroke: #508cff; stroke-dasharray: 6 4; }
+svg.draw .bubble { fill: none; stroke: #2fbf71; }
+svg.draw .removal_add { fill: rgba(255, 70, 70, 0.3); stroke: #ff4646; }
+svg.draw .removal_subtract { fill: rgba(255, 200, 0, 0.3); stroke: #e0b000; }
+svg.draw .drawing { fill: none; stroke: #fff; stroke-dasharray: 4 3; }
+.drawbar { margin: 6px 0; }
+.drawbar button.on { outline: 2px solid var(--accent); }

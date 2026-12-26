@@ -329,3 +329,28 @@ def test_appearance_is_saved_previewed_and_reset_from_the_window(
     reset = backend.set_visual(str(out), unit["id"], dict.fromkeys(look), 1)
     assert reset["ok"], reset
     assert backend.units(str(out), pid)["data"][0]["visual"]["fields"] == {}
+
+
+def test_drawn_masks_and_area_are_saved_and_validated(
+    tmp_path: Path, work_out: tuple[Path, Path, FakeEngine]
+) -> None:
+    """F6-01 (E9): polígonos desenhados na janela chegam ao projeto validados."""
+    work, out, _ = work_out
+    backend, _ = _backend(tmp_path)
+    backend.set_input(str(out), str(work))
+    unit = backend.units(str(out), backend.pages(str(out))["data"][0]["page_id"])["data"][0]
+    box = unit["bbox"]
+    x, y, w, h = box["x"], box["y"], box["width"], box["height"]
+    area = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]
+    keep = [[x, y], [x + 2, y], [x + 2, y + 2]]
+    shapes = {"area": area, "removal_subtract": [keep], "removal_add": None, "bubble": None}
+    tried = backend.preview(str(out), unit["page_id"], {}, {unit["id"]: shapes})["data"]
+    assert tried["changed_outside_authorized"] == 0
+    saved = backend.set_visual(str(out), unit["id"], shapes, 0)
+    assert saved["ok"], saved
+    fields = backend.units(str(out), unit["page_id"])["data"][0]["visual"]["fields"]
+    assert fields == {"area": area, "removal_subtract": [keep]}
+    two_points = backend.set_visual(str(out), unit["id"], {"area": area[:2]}, 1)
+    assert two_points["ok"] is False, "polígono com menos de 3 pontos é recusado"
+    negative = backend.set_visual(str(out), unit["id"], {"bubble": [[-1, 0], [5, 0], [5, 5]]}, 1)
+    assert negative["ok"] is False
