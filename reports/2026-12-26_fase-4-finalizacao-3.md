@@ -5,6 +5,11 @@ Branch `fase-4-conclusao`. A segunda entrega da Fase 6 está na PR #13
 
 ## Resumo executivo
 
+> **Atualização (2026-12-26, decisão do proprietário):** a meta da Fase 4
+> desconsidera efeitos sonoros e onomatopeias. Com a nova métrica
+> `translatable_visual_coverage_without_sfx`, a obra privada fica em **77,4%**
+> (776 de 1 003). Faltam 127 unidades para 90%. Detalhes em "Cobertura sem SFX".
+
 - **Obra privada medida de novo (critério 3):**
   - cobertura visual traduzível de **72,0%** (788 de 1 095), contra 70,4% (777
     de 1 104) na 004-D;
@@ -117,6 +122,39 @@ não muda o que é desenhado, só o estado de revisão.
     commits: 0 ocorrências.
 - **Regras 17 e 22:** o alerta só manda para revisão; não aumenta a área
   apagada. Nenhuma proteção foi afrouxada.
+
+### Cobertura sem SFX (decisão do proprietário)
+
+Recalculada com o código novo de `coverage.py`, só lendo os JSON da mesma saída,
+sem traduzir nem renderizar de novo.
+
+| Métrica | Valor |
+|---|---:|
+| SFX e onomatopeias traduzíveis (saem da conta) | 92 (12 desenhados) |
+| **Cobertura visual sem SFX** | **77,4%** (776 de 1 003) |
+| Cobertura com SFX (mantida) | 72,0% (788 de 1 095) |
+| Unidades que faltam para 90% | 127 |
+
+- **Por que o ganho é pequeno:** dos 154 casos de origem suspeita, só 79 o
+  classificador marca como `stylized_sfx`. Outros 65 são `illegible`, e 38
+  deles têm sinal de letra desenhada.
+- **Esses 38 ficam na conta.** Provavelmente são SFX lidos errado, mas trocar a
+  classe deles só para subir a métrica seria afrouxar a regra 22. Se saíssem, o
+  teto seria 80,4% (776 de 965), ainda abaixo da meta.
+- **O que sobra:** 227 balões que não são SFX e não foram desenhados. A tabela
+  cobre 226; falta 1 unidade sem classe gravada.
+
+  | Motivo | Unidades |
+  |---|---:|
+  | Fundo inseguro ou texturizado | 95 |
+  | Origem suspeita (ilegível ou incerta) | 85 |
+  | Idêntica à origem | 25 |
+  | Overflow | 16 |
+  | Máscara excessiva | 4 |
+  | Área vazia | 1 |
+
+  Todos são proteções da arte ou da tradução. Nenhum muda sem inpainting
+  revisado ou sem aceitar leitura suspeita.
 
 ## GitHub
 

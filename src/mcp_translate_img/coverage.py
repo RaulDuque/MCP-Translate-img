@@ -16,6 +16,9 @@ Definições (numerador / denominador) em ``docs/COVERAGE_METRICS.md``:
   estilizado, ilegível e incerto **ficam** em T.
 - **desenhada**: unidade com a tradução composta na imagem (estado ``rendered``
   ou ``review``).
+- **sem SFX** (decisão do proprietário, Fase 4): a meta da fase desconsidera
+  efeitos sonoros e onomatopeias (classes ``SFX_CLASSES``). T_sem_sfx = T - SFX
+  traduzíveis; desenhadas idem. A métrica com SFX continua publicada ao lado.
 """
 
 from __future__ import annotations
@@ -31,6 +34,7 @@ from mcp_translate_img.translation.classify import (
     PreservationPolicy,
     classify,
 )
+from mcp_translate_img.translation.sfx import SFX_CLASSES
 
 COVERAGE_VERSION = "1"
 _DRAWN = ("rendered", "review")
@@ -152,6 +156,8 @@ def _count(c: Counter[str], unit: dict[str, Any], outcome: dict[str, Any] | None
         c[f"intentional:{kind}"] += 1
         return
     c["translatable"] += 1
+    sfx = cls in SFX_CLASSES
+    c["sfx_translatable"] += 1 if sfx else 0
     translated = str(unit.get("final_translation") or unit.get("styled_translation") or "").strip()
     source = str(unit.get("source_text_corrected") or unit.get("source_text") or "").strip()
     if translated and unit.get("status") != "failed" and translated.casefold() != source.casefold():
@@ -164,6 +170,7 @@ def _count(c: Counter[str], unit: dict[str, Any], outcome: dict[str, Any] | None
         return
     if state in _DRAWN:
         c["drawn"] += 1
+        c["sfx_drawn"] += 1 if sfx else 0
         status = unit.get("status")
         if status in _MANUAL or unit.get("origin") == "manual":
             c["drawn:approved"] += 1
@@ -192,6 +199,11 @@ def _summary(c: Counter[str]) -> dict[str, Any]:
         "historical_total_coverage": _pct(drawn, n),
         "legacy_translatable_coverage_004b": _pct(drawn, legacy_den),
         "translatable_visual_coverage": _pct(drawn, t),
+        "sfx_translatable": c["sfx_translatable"],
+        "sfx_drawn": c["sfx_drawn"],
+        "translatable_visual_coverage_without_sfx": _pct(
+            drawn - c["sfx_drawn"], t - c["sfx_translatable"]
+        ),
         "linguistic_coverage": _pct(c["linguistic_done"], t),
         "completion_rate": _pct(drawn + c["intentional"], n - c["not_text"] - c["not_rendered"]),
         "failure_rate": _pct(t - drawn, t),

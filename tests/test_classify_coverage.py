@@ -189,6 +189,13 @@ def test_preserved_onomatopoeia_counts_as_failure_not_exclusion(sample: Path) ->
     assert t["failures_by_class"].get("onomatopoeia") == 1
 
 
+def test_coverage_without_sfx_keeps_the_full_metric(sample: Path) -> None:
+    t = compute(sample)["total"]
+    assert (t["sfx_translatable"], t["sfx_drawn"]) == (1, 0)  # GRRRR! falhou
+    assert t["translatable_visual_coverage"] == 60.0  # continua publicada: 3 / 5
+    assert t["translatable_visual_coverage_without_sfx"] == 75.0  # 3 / 4
+
+
 def test_metrics_cli(sample: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["project", "metrics", str(sample), "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
