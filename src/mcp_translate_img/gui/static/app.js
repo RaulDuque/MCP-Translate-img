@@ -418,7 +418,7 @@ function renderUnits() {
     else if (u.needs_review) tags.push('<span class="tag warn">revisar</span>');
     if (u.status === "skipped") tags.push('<span class="tag">mantida</span>');
     if (u.preserve === true) tags.push('<span class="tag">não traduzir</span>');
-    if (u.source_suspect) tags.push('<span class="tag bad">OCR suspeito</span>');
+    if (u.source_suspect && !approved(u) && u.status !== "reviewed") tags.push('<span class="tag bad" title="leitura do OCR duvidosa: confira e aprove; ao aprovar a marca sai">OCR suspeito</span>');
     if (u.pending_refresh) tags.push('<span class="tag">aplicar</span>');
     if (u.visual && u.visual.mark === "approved") tags.push('<span class="tag ok">visual ✔</span>');
     if (u.visual && u.visual.render_state) tags.push(`<span class="tag">${esc(u.visual.render_state)}</span>`);
