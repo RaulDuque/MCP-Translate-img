@@ -189,10 +189,26 @@ def _build_local(
     else:
         # Fundo texturizado/arte: tinta = cores presentes no texto e ausentes no anel.
         ink, bg_dist, method = _ink_by_palette(rgb, text_area, authorized, tolerance)
+        # F4-05: só a tinta que toca o texto da unidade. Uma linha vizinha que o OCR
+        # não leu (ou a ponta de outro texto) fica como está: apagá-la em parte
+        # estragaria o original sem pôr tradução no lugar.
+        ink = own_strokes(ink, text_area)
     # Antialiasing e contornos finos: amplia por tolerância menor, sem tocar o fundo.
     soft = (bg_dist > tolerance / 3) & dilate(ink, 2) & authorized
     removal = dilate(ink | soft, 1) & authorized & (bg_dist > tolerance / 4)
     removal |= ink
+    near_flat = not flat and bubble.background_share >= NEAR_FLAT_SHARE
+    if near_flat:
+        # F4-05: texto fora de balão sobre área lisa (balão sem contorno, margem).
+        # O halo claro das letras ficava na amostra do fundo e a limpeza recusava um
+        # fundo branco como "complexo". Só a vizinhança da tinta da unidade.
+        # Só pixels cuja cor fica ENTRE o fundo e a tinta (mistura do antialiasing):
+        # a arte vizinha, de outra cor, nunca entra.
+        bg = np.array(bubble.background[:3], dtype=np.float64)
+        blend = _between(rgb, bg, np.median(rgb[ink], axis=0) if ink.any() else bg)
+        halo = dilate(ink, HALO_WIDE) & authorized & (bg_dist > HALO_TOLERANCE) & blend
+        removal |= halo
+        method = "palette_near_flat"
     if flat:
         # Fundo liso: o halo do antialiasing e o "ringing" da compressão JPEG formam um
         # anel claro de 1 a 3 px em volta de cada letra. Visto na avaliação real
@@ -252,12 +268,67 @@ def _kmeans(samples: NDArray[np.float64], k: int) -> NDArray[np.float64]:
     return np.asarray(centers, dtype=np.float64)
 
 
+#: F4-05: anel com esta fração na cor do fundo = área praticamente lisa.
+NEAR_FLAT_SHARE = 0.95
+#: F4-05: fração mínima de um traço de tinta dentro do texto da unidade.
+OWN_STROKE_SHARE = 0.3
+
+
+#: F4-05: distância RGB máxima ao segmento entre fundo e tinta para ser mistura das duas.
+BLEND_TOLERANCE = 18.0
+
+
+def _between(rgb: Pixels, bg: NDArray[np.float64], ink: NDArray[np.float64]) -> Mask:
+    """Pixels cuja cor está perto do segmento entre o fundo e a tinta."""
+    d = ink - bg
+    length = float(d @ d)
+    px = rgb[..., :3].astype(np.float64) - bg
+    t = np.clip((px @ d) / length, 0.0, 1.0) if length > 0 else np.zeros(rgb.shape[:2])
+    off = px - t[..., None] * d
+    return np.asarray(np.sqrt((off**2).sum(axis=-1)) <= BLEND_TOLERANCE)
+
+
+def own_strokes(ink: Mask, text_area: Mask) -> Mask:
+    """Traços de tinta (componentes) com parte relevante dentro do texto da unidade."""
+    if not ink.any():
+        return ink
+    count, raw = cv2.connectedComponents(ink.astype(np.uint8), connectivity=8)
+    labels = np.asarray(raw, dtype=np.int64)
+    inside = dilate(text_area, 2)
+    total = np.bincount(labels.ravel(), minlength=count)
+    hits = np.bincount(labels[inside & ink].ravel(), minlength=count)
+    keep = hits >= OWN_STROKE_SHARE * np.maximum(total, 1)
+    keep[0] = False
+    return np.asarray(keep[labels])
+
+
+#: F4-05: cor do anel abaixo desta fração não é "fundo". Num anel branco, 8 a 45
+#: pixels de tinta (descendentes que passam da caixa do OCR, ponta de outra linha)
+#: viravam um agrupamento próprio, e a cor das letras passava por cor de fundo:
+#: máscara vazia num balão branco sem contorno (avaliação em quadrinhos reais).
+RING_MIN_SHARE = 0.02
+
+
+def _significant(samples: NDArray[np.float64], centers: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Só os agrupamentos com pelo menos ``RING_MIN_SHARE`` das amostras (e sempre o maior)."""
+    if len(samples) == 0 or len(centers) <= 1:
+        return centers
+    if len(samples) > 20_000:
+        samples = samples[:: len(samples) // 20_000 + 1]
+    nearest = np.argmin(np.linalg.norm(samples[:, None, :] - centers[None], axis=2), axis=1)
+    shares = np.bincount(nearest, minlength=len(centers)) / len(samples)
+    keep = shares >= RING_MIN_SHARE
+    keep[int(np.argmax(shares))] = True
+    return centers[keep]
+
+
 def _ink_by_palette(
     rgb: Pixels, text_area: Mask, authorized: Mask, tolerance: float
 ) -> tuple[Mask, NDArray[np.float64], str]:
     """Cores de tinta = agrupamentos do texto distantes de todos os do anel em volta."""
     ring = dilate(text_area, 10) & ~dilate(text_area, 3)
-    ring_colors = _kmeans(rgb[ring].astype(np.float64), 4)
+    ring_samples = rgb[ring].astype(np.float64)
+    ring_colors = _significant(ring_samples, _kmeans(ring_samples, 4))
     core = rgb[text_area].astype(np.float64)
     core_colors = _kmeans(core, 3)
     ink_colors = []

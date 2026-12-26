@@ -1,0 +1,341 @@
+{
+ "title": "Pepper&Carrot (avaliação local da F4-02)",
+ "license": "CC-BY-4.0",
+ "license_url": "https://www.peppercarrot.com/en/license/index.html",
+ "attribution": "Pepper&Carrot, de David Revoy (www.peppercarrot.com), licença Creative Commons Attribution 4.0 (CC-BY 4.0). Traduções da comunidade Pepper&Carrot. Usado só para avaliação local do MCP Translate IMG; arquivos não redistribuídos.",
+ "base_url": "https://www.peppercarrot.com/0_sources",
+ "variants": {
+  "en": [
+   "low-res/",
+   "en"
+  ],
+  "pt": [
+   "low-res/",
+   "pt"
+  ],
+  "gfx": [
+   "low-res/gfx-only/",
+   "gfx"
+  ]
+ },
+ "episodes": [
+  {
+   "slug": "ep01_Potion-of-Flight",
+   "number": 1,
+   "pages": [
+    0,
+    1,
+    2,
+    3,
+    4
+   ]
+  },
+  {
+   "slug": "ep06_The-Potion-Contest",
+   "number": 6,
+   "pages": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+   ]
+  }
+ ],
+ "files": [
+  {
+   "path": "ep01_Potion-of-Flight/en/P00.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep01_Potion-of-Flight/low-res/en_Pepper-and-Carrot_by-David-Revoy_E01P00.jpg",
+   "size": 41636,
+   "sha256": "66d166beeafd1833dbfb26529bec5160b06836b3dfa3a27ece8dc30a4413de60"
+  },
+  {
+   "path": "ep01_Potion-of-Flight/pt/P00.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep01_Potion-of-Flight/low-res/pt_Pepper-and-Carrot_by-David-Revoy_E01P00.jpg",
+   "size": 41541,
+   "sha256": "1eaec6477ae60a5a20199736a561df715c75c907e1d75f8b5cfd012cc94c8c3a"
+  },
+  {
+   "path": "ep01_Potion-of-Flight/gfx/P00.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep01_Potion-of-Flight/low-res/gfx-only/gfx_Pepper-and-Carrot_by-David-Revoy_E01P00.jpg",
+   "size": 1698,
+   "sha256": "1bf8d3bbe6158f8278192b13fc7aca2ff6751c3776666551f6589264921d3b09"
+  },
+  {
+   "path": "ep01_Potion-of-Flight/en/P01.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep01_Potion-of-Flight/low-res/en_Pepper-and-Carrot_by-David-Revoy_E01P01.jpg",
+   "size": 443436,
+   "sha256": "f1de30872ce216b4ea57f6d99110867ba44396211119ffd20bce6277332f64d3"
+  },
+  {
+   "path": "ep01_Potion-of-Flight/pt/P01.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep01_Potion-of-Flight/low-res/pt_Pepper-and-Carrot_by-David-Revoy_E01P01.jpg",
+   "size": 440324,
+   "sha256": "2815b2647f04500edb270f7d374bda94b764c20d80942ce443627f9bfea63795"
+  },
+  {
+   "path": "ep01_Potion-of-Flight/gfx/P01.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep01_Potion-of-Flight/low-res/gfx-only/gfx_Pepper-and-Carrot_by-David-Revoy_E01P01.jpg",
+   "size": 437026,
+   "sha256": "4bfcb61113c67a150afabd89cdd118903a2a3301937fef348d9d115be8f885aa"
+  },
+  {
+   "path": "ep01_Potion-of-Flight/en/P02.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep01_Potion-of-Flight/low-res/en_Pepper-and-Carrot_by-David-Revoy_E01P02.jpg",
+   "size": 447834,
+   "sha256": "7696832a48b3cd75a2c8faef7827e0abe69cce987b28aea6a60865955f0ed803"
+  },
+  {
+   "path": "ep01_Potion-of-Flight/pt/P02.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep01_Potion-of-Flight/low-res/pt_Pepper-and-Carrot_by-David-Revoy_E01P02.jpg",
+   "size": 446669,
+   "sha256": "b1a74ed6363e6acd5476693d3f643676acff43ee1045fb8122d115760d0e0879"
+  },
+  {
+   "path": "ep01_Potion-of-Flight/gfx/P02.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep01_Potion-of-Flight/low-res/gfx-only/gfx_Pepper-and-Carrot_by-David-Revoy_E01P02.jpg",
+   "size": 441728,
+   "sha256": "6d231aec15056f1f03a01645631a22ee01887af69cc5ac2696a39d923427097a"
+  },
+  {
+   "path": "ep01_Potion-of-Flight/en/P03.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep01_Potion-of-Flight/low-res/en_Pepper-and-Carrot_by-David-Revoy_E01P03.jpg",
+   "size": 303549,
+   "sha256": "2555dff43af17bf07e2c01758c5f3ef0c03d5588c7a9d1e0f08d2d63d5c4b278"
+  },
+  {
+   "path": "ep01_Potion-of-Flight/pt/P03.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep01_Potion-of-Flight/low-res/pt_Pepper-and-Carrot_by-David-Revoy_E01P03.jpg",
+   "size": 302337,
+   "sha256": "33c48842738bf509a116d8b389a01cafddcb6158dd3a76df1880f79d919ddbe4"
+  },
+  {
+   "path": "ep01_Potion-of-Flight/gfx/P03.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep01_Potion-of-Flight/low-res/gfx-only/gfx_Pepper-and-Carrot_by-David-Revoy_E01P03.jpg",
+   "size": 297961,
+   "sha256": "0e851301e9a57040fd67d96380fe4fd6579013c1312cf4c999261a5aaec7ec71"
+  },
+  {
+   "path": "ep01_Potion-of-Flight/en/P04.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep01_Potion-of-Flight/low-res/en_Pepper-and-Carrot_by-David-Revoy_E01P04.jpg",
+   "size": 1260,
+   "sha256": "17e7ddc53c2b456e25762f3063c43bd4d31f45d8e7de13fcb381a6710102469a"
+  },
+  {
+   "path": "ep01_Potion-of-Flight/pt/P04.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep01_Potion-of-Flight/low-res/pt_Pepper-and-Carrot_by-David-Revoy_E01P04.jpg",
+   "size": 1258,
+   "sha256": "d58f4d23964283a2a47cd463dd577a8b191c2cd48e4ad8e93f9806bb7f60c441"
+  },
+  {
+   "path": "ep01_Potion-of-Flight/gfx/P04.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep01_Potion-of-Flight/low-res/gfx-only/gfx_Pepper-and-Carrot_by-David-Revoy_E01P04.jpg",
+   "size": 1258,
+   "sha256": "d58f4d23964283a2a47cd463dd577a8b191c2cd48e4ad8e93f9806bb7f60c441"
+  },
+  {
+   "path": "ep06_The-Potion-Contest/en/P00.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/en_Pepper-and-Carrot_by-David-Revoy_E06P00.jpg",
+   "size": 42840,
+   "sha256": "75861fb771866880a9e8345914e71d7384f413587b568ae26964b9cea0849f26"
+  },
+  {
+   "path": "ep06_The-Potion-Contest/pt/P00.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/pt_Pepper-and-Carrot_by-David-Revoy_E06P00.jpg",
+   "size": 43694,
+   "sha256": "4c6c1c989c01bf6cd48aaae5687210795c77b8e65ba00bf1a5787dc1bf2932ed"
+  },
+  {
+   "path": "ep06_The-Potion-Contest/gfx/P00.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/gfx-only/gfx_Pepper-and-Carrot_by-David-Revoy_E06P00.jpg",
+   "size": 1698,
+   "sha256": "1bf8d3bbe6158f8278192b13fc7aca2ff6751c3776666551f6589264921d3b09"
+  },
+  {
+   "path": "ep06_The-Potion-Contest/en/P01.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/en_Pepper-and-Carrot_by-David-Revoy_E06P01.jpg",
+   "size": 505853,
+   "sha256": "893712989801daabc2a3d351e597946b61312aeb54e14e3d28aaf7f63ad64618"
+  },
+  {
+   "path": "ep06_The-Potion-Contest/pt/P01.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/pt_Pepper-and-Carrot_by-David-Revoy_E06P01.jpg",
+   "size": 507335,
+   "sha256": "cc06cfc2a9eef7d43b113d320dde0fe1d226b2b72698abfe7a61bc6674847dd4"
+  },
+  {
+   "path": "ep06_The-Potion-Contest/gfx/P01.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/gfx-only/gfx_Pepper-and-Carrot_by-David-Revoy_E06P01.jpg",
+   "size": 486733,
+   "sha256": "ceff3931bf3fe305d3b6a811c8c2c370477eef7fd970f733391d20f6950c24f9"
+  },
+  {
+   "path": "ep06_The-Potion-Contest/en/P02.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/en_Pepper-and-Carrot_by-David-Revoy_E06P02.jpg",
+   "size": 475265,
+   "sha256": "35ce81ab353eaf542a2a53f673394ba425f4a3539a4b5f05a37172d09189cae8"
+  },
+  {
+   "path": "ep06_The-Potion-Contest/pt/P02.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/pt_Pepper-and-Carrot_by-David-Revoy_E06P02.jpg",
+   "size": 471946,
+   "sha256": "bc1c7ae489fc4172638d7e6272c411661d100f296d8231dfaec6d43c8c751b12"
+  },
+  {
+   "path": "ep06_The-Potion-Contest/gfx/P02.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/gfx-only/gfx_Pepper-and-Carrot_by-David-Revoy_E06P02.jpg",
+   "size": 464275,
+   "sha256": "d1a99a26bf490ab34c491701b8e4d9531e280de0ad1883e112f4392f4b532e87"
+  },
+  {
+   "path": "ep06_The-Potion-Contest/en/P03.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/en_Pepper-and-Carrot_by-David-Revoy_E06P03.jpg",
+   "size": 524584,
+   "sha256": "6ccb36eda0b9fde1ea47865490c68213708d6fedd9b2586565000e725150791f"
+  },
+  {
+   "path": "ep06_The-Potion-Contest/pt/P03.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/pt_Pepper-and-Carrot_by-David-Revoy_E06P03.jpg",
+   "size": 534883,
+   "sha256": "97cecce1df011f12dcf2a7d378bcf45a1a769bf6015962d82a798342b1b4dc47"
+  },
+  {
+   "path": "ep06_The-Potion-Contest/gfx/P03.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/gfx-only/gfx_Pepper-and-Carrot_by-David-Revoy_E06P03.jpg",
+   "size": 509829,
+   "sha256": "6fbfdad3058a7f3f7ef99dc39086590ecedba80a62ea0dc4089dc15cb133784b"
+  },
+  {
+   "path": "ep06_The-Potion-Contest/en/P04.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/en_Pepper-and-Carrot_by-David-Revoy_E06P04.jpg",
+   "size": 696101,
+   "sha256": "ebe4f4af59accc9c00d0926d30c4821c2f9fb2ec874cdcf324fabe7656b3db19"
+  },
+  {
+   "path": "ep06_The-Potion-Contest/pt/P04.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/pt_Pepper-and-Carrot_by-David-Revoy_E06P04.jpg",
+   "size": 695502,
+   "sha256": "865d1f3bfa0ad791b39789c99d70b2a0b371eec5701c4f21732d77d5e8ca5cce"
+  },
+  {
+   "path": "ep06_The-Potion-Contest/gfx/P04.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/gfx-only/gfx_Pepper-and-Carrot_by-David-Revoy_E06P04.jpg",
+   "size": 653579,
+   "sha256": "f2105d4bd43ff9256c6c0aae3465291ce56d0c2dcfcc81b938ee0c1e3cd62d97"
+  },
+  {
+   "path": "ep06_The-Potion-Contest/en/P05.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/en_Pepper-and-Carrot_by-David-Revoy_E06P05.jpg",
+   "size": 705806,
+   "sha256": "9643c06af07285f8e267dffd4abd7bb17936a6d86e948fca54be4fd0f0341ec4"
+  },
+  {
+   "path": "ep06_The-Potion-Contest/pt/P05.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/pt_Pepper-and-Carrot_by-David-Revoy_E06P05.jpg",
+   "size": 710635,
+   "sha256": "20b2bc6add65852b2f332df480a176382ec5c5bfbdd577c167c7826c013c79fc"
+  },
+  {
+   "path": "ep06_The-Potion-Contest/gfx/P05.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/gfx-only/gfx_Pepper-and-Carrot_by-David-Revoy_E06P05.jpg",
+   "size": 640663,
+   "sha256": "28f79ea52e96b20f1a620cb4958a481015fa58840c557e35013afd6cb647270d"
+  },
+  {
+   "path": "ep06_The-Potion-Contest/en/P06.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/en_Pepper-and-Carrot_by-David-Revoy_E06P06.jpg",
+   "size": 684953,
+   "sha256": "252c82d889c6a85c341dd9eeaaf66ff7c55cdf2607ed2cbabdbd3ee14a3337a5"
+  },
+  {
+   "path": "ep06_The-Potion-Contest/pt/P06.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/pt_Pepper-and-Carrot_by-David-Revoy_E06P06.jpg",
+   "size": 678875,
+   "sha256": "a29795ef098623f9ebcf08c76a1c2fb4569b0592fdc6744c87e8f3397c6237d7"
+  },
+  {
+   "path": "ep06_The-Potion-Contest/gfx/P06.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/gfx-only/gfx_Pepper-and-Carrot_by-David-Revoy_E06P06.jpg",
+   "size": 661801,
+   "sha256": "0f25c22d442f40fa1973b250bcc3b4ae874a73450ad04778c5c779b36489eacd"
+  },
+  {
+   "path": "ep06_The-Potion-Contest/en/P07.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/en_Pepper-and-Carrot_by-David-Revoy_E06P07.jpg",
+   "size": 771273,
+   "sha256": "1f027fc060293c4ac6f6e98b104cd8af3fd7d654004ad08c8716327f5ee45504"
+  },
+  {
+   "path": "ep06_The-Potion-Contest/pt/P07.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/pt_Pepper-and-Carrot_by-David-Revoy_E06P07.jpg",
+   "size": 777099,
+   "sha256": "ea3bbeb17b138d4a5f7c02b429ce236d7cdbff9cda84b0feb778e79731592c75"
+  },
+  {
+   "path": "ep06_The-Potion-Contest/gfx/P07.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/gfx-only/gfx_Pepper-and-Carrot_by-David-Revoy_E06P07.jpg",
+   "size": 751003,
+   "sha256": "aba5346b0f961df14204d52e78786db438703b337a103c99e0348fde47ee9ec7"
+  },
+  {
+   "path": "ep06_The-Potion-Contest/en/P08.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/en_Pepper-and-Carrot_by-David-Revoy_E06P08.jpg",
+   "size": 601985,
+   "sha256": "755f640fe54bdd45711084c929c328339d68cccc37cd0ff946b46f57e5e3cc2f"
+  },
+  {
+   "path": "ep06_The-Potion-Contest/pt/P08.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/pt_Pepper-and-Carrot_by-David-Revoy_E06P08.jpg",
+   "size": 602377,
+   "sha256": "7181f21d06cd964c81b77fb1fa51e093b4b10f2338362a8ea78377d4cd467df4"
+  },
+  {
+   "path": "ep06_The-Potion-Contest/gfx/P08.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/gfx-only/gfx_Pepper-and-Carrot_by-David-Revoy_E06P08.jpg",
+   "size": 578713,
+   "sha256": "83a7b841dbeac47b1522daa02bf5103c89942cfdbe2c3888288df4abcb1810cb"
+  },
+  {
+   "path": "ep06_The-Potion-Contest/en/P09.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/en_Pepper-and-Carrot_by-David-Revoy_E06P09.jpg",
+   "size": 611321,
+   "sha256": "8ebdbf3dbfb68d01b7d9a5cf410f246354dacf29f5bcebad9486e49c281c133a"
+  },
+  {
+   "path": "ep06_The-Potion-Contest/pt/P09.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/pt_Pepper-and-Carrot_by-David-Revoy_E06P09.jpg",
+   "size": 621198,
+   "sha256": "e6f78548f78fa4220067bc3c6fdbacdcfb71af2bdb564b648f30f5dfb8a7414e"
+  },
+  {
+   "path": "ep06_The-Potion-Contest/gfx/P09.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/gfx-only/gfx_Pepper-and-Carrot_by-David-Revoy_E06P09.jpg",
+   "size": 598110,
+   "sha256": "98d20851eaf6f9900bc5050f427387009533b831efd44bb19b40f87cd6af0891"
+  },
+  {
+   "path": "ep06_The-Potion-Contest/en/P10.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/en_Pepper-and-Carrot_by-David-Revoy_E06P10.jpg",
+   "size": 535561,
+   "sha256": "0fb5e66702bab35d2eabf2ddc2db832b810ae896a5b7908fcf9dce2726a6bfe2"
+  },
+  {
+   "path": "ep06_The-Potion-Contest/pt/P10.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/pt_Pepper-and-Carrot_by-David-Revoy_E06P10.jpg",
+   "size": 547486,
+   "sha256": "1e620652da71ea9c0de8bd40157ddbad13d97db62de9d1490543489e1a4261d3"
+  },
+  {
+   "path": "ep06_The-Potion-Contest/gfx/P10.jpg",
+   "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/gfx-only/gfx_Pepper-and-Carrot_by-David-Revoy_E06P10.jpg",
+   "size": 62703,
+   "sha256": "0dc1e5ddb20a7de17d2cfc9aa842671c93a7a39fe39c3f508cd4bacb74b090f7"
+  }
+ ]
+}

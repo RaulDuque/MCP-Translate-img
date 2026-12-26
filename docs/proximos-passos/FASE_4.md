@@ -75,6 +75,16 @@ Por idioma (as duas correções): en 96%, es, pt-BR, ja, ko e zh 100% desenhados
 
 ### F4-02 — Conjunto real de licença livre
 
+**Status:** ✅ feita em 2026-12-26 (D-01 autorizada pelo proprietário).
+- `scripts/fetch_free_comics.py` baixa de uma lista fixa (`evaluation/free_comics.json`,
+  48 arquivos com tamanho e SHA-256) para fora do Git, com a atribuição.
+- `scripts/eval_free_comics.py` mede com gabarito independente do nosso OCR (o
+  que muda entre a página em inglês e a em português) e compara a tradução com a
+  humana (chrF).
+- Resultado (motor rápido, CPU): ep06 com 71,1% de cobertura oficial e 74% das
+  linhas desenhadas; ep01 com 33,3% (5 páginas, quase só títulos e efeitos).
+  0 pixels fora das máscaras. Detalhes no relatório da finalização.
+
 **O que é:** avaliar em quadrinhos reais publicados com licença livre, além do
 sintético e da obra privada. Candidato principal: *Pepper&Carrot* (David Revoy,
 CC-BY 4.0), colorido e publicado em vários idiomas. Os idiomas trazem gabarito
@@ -93,6 +103,12 @@ repositório (regra 19).
 
 ### F4-03 — Detectar texto que o OCR não encontrou
 
+**Status:** 🟡 parcial (2026-12-26). Uma leitura sem crédito (confiança baixa e
+texto implausível) não esconde mais um balão da busca de texto ausente, e é
+substituída quando o texto real é encontrado. Conjunto D: 100% dos itens
+detectados. Falta o alerta `possible_missed_text` para linhas soltas (ex.: "I..."
+acima da fala, L90) e a medida de falso positivo.
+
 **O que é:** um segundo detector, só de sinalização. Ele procura regiões com
 traço de texto (contraste alto, traços de largura regular, alinhamento em linha)
 dentro dos balões detectados e fora das unidades do OCR. Ele não desenha nada:
@@ -107,6 +123,11 @@ cria um alerta `possible_missed_text` para revisão.
 
 ### F4-04 — Texto claro sobre fundo escuro e texto colorido
 
+**Status:** ✅ critério atingido no Conjunto D (2026-12-26): texto claro sobre
+escuro e texto colorido com 100% desenhado e CER 0,000 e 0,013, contra 0,002 do
+texto escuro sobre claro. Sem mudança de código: a segunda passagem já tenta a
+imagem invertida.
+
 **O que é:** a segunda passagem do OCR passa a tentar a imagem invertida e o
 melhor canal de cor quando o balão é escuro ou o texto é colorido (L58).
 
@@ -116,6 +137,17 @@ melhor canal de cor quando o balão é escuro ou o texto é colorido (L58).
 ao mesmo CER da categoria de texto escuro sobre claro, com tolerância de 5 pontos.
 
 ### F4-05 — Limpeza segura de degradê, retícula e textura
+
+**Status:** 🟡 parcial (2026-12-26).
+- Conjunto D: degradê, retícula, ruído, colorido e escuro com 100% desenhado.
+- Quadrinho real: balões brancos **sem contorno** eram recusados por erro, com
+  máscara vazia ou "fundo complexo" num fundo branco. Corrigido com três mudanças:
+  - cor rara no anel não é fundo;
+  - só os traços que tocam o texto da unidade são removidos;
+  - halo entre o fundo e a tinta em área quase lisa.
+- Falta: texto sobre arte pintada e balão translúcido (`unsafe_background`
+  continua sendo o maior motivo no *Pepper&Carrot*), e a inspeção humana de
+  amostras.
 
 **O que é:** ampliar os métodos `gradient` e `pattern` para fundos de balão com
 degradê em 2 direções, retícula regular e textura fina. Cada limpeza passa pela
@@ -132,6 +164,13 @@ resíduo for alto, o original é preservado. A regra 17 continua valendo.
   são relatados antes e depois.
 
 ### F4-06 — Overflow sem reescrever a tradução
+
+**Status:** 🟡 parcial (2026-12-26).
+- **Passo 1 feito para texto fora de balão:** a área cresce sobre o fundo liso.
+- **Passo 2 já existia.**
+- **Leitura-lixo:** não divide mais o balão com o texto real.
+- **Overflows restantes:** 1 no Conjunto D e 2 no quadrinho real.
+- **Passo 3:** depende de D-04 (Pyphen).
 
 **O que é:** antes de sinalizar overflow, tentar nesta ordem:
 1. usar a área útil inteira do balão, não só a caixa do texto;
@@ -167,6 +206,12 @@ decisão humana (regra 22).
 a política sobre a leitura confirmada por dois leitores é decidida (D-02).
 
 ### F4-08 — "Idêntico à origem"
+
+**Status:** 🟡 parcial (2026-12-26). Interjeições e onomatopeias comuns do inglês
+entraram no glossário de SFX: HEY → EI, WOW → UAU, OUCH → AI, QUACK → QUÁ; PLOP,
+CLAP e SHH ficam iguais por preservação intencional. Sílaba repetida colada
+(CLAPCLAP) conta como onomatopeia. Faltam os nomes próprios (L88) e o
+encaminhamento ao motor contextual.
 
 **O que é:** separar os casos legítimos dos erros.
 - **Legítimos:** nomes, siglas, números, onomatopeias universais ("OK", "HAHA").
@@ -266,6 +311,17 @@ os problemas apontados viram tarefas ou limitações.
 5. A suíte de testes, Ruff, mypy e a CI estão verdes, e a documentação está
    atualizada.
 6. Nenhum recurso pago foi usado e todas as licenças estão registradas.
+
+### Situação dos critérios em 2026-12-26
+
+| Critério | Situação |
+|---|---|
+| 1. Conjunto D sem pixel fora das máscaras | ✅ 0 pixel; originais intactos |
+| 2. ≥ 90% nas categorias padrão | ✅ 100% (98,1% no total; 62,5% para texto direto sobre a arte, relatado) |
+| 3. Obra privada medida de novo | ⏳ pendente: o OCR é refeito (chave nova), umas 2 a 3 h de CPU no PC do proprietário |
+| 4. Avaliação humana | ⏳ pendente: D-10 |
+| 5. Testes, Ruff, mypy, CI, documentação | ✅ nesta entrega |
+| 6. Sem recurso pago, licenças registradas | ✅ (*Pepper&Carrot* CC-BY 4.0, fora do Git) |
 
 ## Ordem sugerida
 

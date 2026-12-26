@@ -96,6 +96,16 @@
     {"id": "en-splash", "source": "en", "pattern": "^SPLA+SH+$", "target": "SPLASH", "keep_source": true, "alternatives": [], "type": "sound", "sound": "água"},
     {"id": "en-thump", "source": "en", "pattern": "^THU+MP+$", "target": "TUMP", "alternatives": ["TUM"], "type": "sound", "sound": "batida surda"},
     {"id": "en-tap", "source": "en", "pattern": "^(TAP)+$", "target": "TAP", "keep_source": true, "repeat": true, "alternatives": [], "type": "sound", "sound": "toque leve, passos"},
-    {"id": "en-creak", "source": "en", "pattern": "^CRE+A*K+$|^SQUEA+K+$", "target": "NHEC", "alternatives": [], "type": "sound", "sound": "rangido"}
+    {"id": "en-creak", "source": "en", "pattern": "^CRE+A*K+$|^SQUEA+K+$", "target": "NHEC", "alternatives": [], "type": "sound", "sound": "rangido"},
+    {"id": "en-hey", "source": "en", "pattern": "^HE+Y+$", "target": "EI", "alternatives": ["EIII"], "type": "voice", "sound": "chamado"},
+    {"id": "en-wow", "source": "en", "pattern": "^WO+W+$|^WHO+A+$", "target": "UAU", "alternatives": ["NOSSA"], "type": "voice", "sound": "espanto"},
+    {"id": "en-ouch", "source": "en", "pattern": "^OU+CH+$|^OW+$", "target": "AI", "alternatives": ["AU"], "type": "voice", "sound": "dor"},
+    {"id": "en-oops", "source": "en", "pattern": "^OO+PS+$|^WHOO+PS+$", "target": "OPA", "alternatives": ["OPS"], "type": "voice", "sound": "deslize"},
+    {"id": "en-yay", "source": "en", "pattern": "^YA+Y+$", "target": "ÊBA", "alternatives": ["IUPI"], "type": "voice", "sound": "comemoração"},
+    {"id": "en-psst", "source": "en", "pattern": "^PS+T+$", "target": "PSIU", "alternatives": [], "type": "voice", "sound": "chamado discreto"},
+    {"id": "en-shh", "source": "en", "pattern": "^(SH+)+$", "target": "SHHH", "keep_source": true, "alternatives": [], "type": "voice", "sound": "pedido de silêncio"},
+    {"id": "en-plop", "source": "en", "pattern": "^(PLOP)+$", "target": "PLOP", "keep_source": true, "repeat": true, "alternatives": ["PLOFT"], "type": "sound", "sound": "algo caindo, estouro leve"},
+    {"id": "en-clap", "source": "en", "pattern": "^(CLAP)+$", "target": "CLAP", "keep_source": true, "repeat": true, "alternatives": [], "type": "sound", "sound": "palmas"},
+    {"id": "en-quack", "source": "en", "pattern": "^(QUA+CK)+$", "target": "QUÁ", "repeat": true, "alternatives": ["QUÉN"], "type": "voice", "sound": "pato"}
   ]
 }

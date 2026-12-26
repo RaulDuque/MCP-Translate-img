@@ -47,7 +47,7 @@ from mcp_translate_img.models import BoundingBox, TextRegion
 logger = logging.getLogger(__name__)
 
 #: 2 (F4-01): faixa que cobre região já lida não vira texto ausente.
-SECOND_PASS_VERSION = "2"
+SECOND_PASS_VERSION = "3"
 STRATEGIES = ("upscale", "contrast", "invert", "binarize", "rotate_cw", "rotate_ccw")
 _VOWELS = set("aeiouyáéíóúâêôãõàüïöäëAEIOUYÁÉÍÓÚÂÊÔÃÕÀÜÏÖÄË")
 _LATIN_LANGS = {"en", "pt", "es", "fr", "it", "de", "nl", "ca", "ro", "pl", "sv", "id", "vi"}
@@ -164,6 +164,12 @@ def plausibility(text: str, language: str = "en") -> float:
         return 1.0
     ok = sum(1 for c in letters if ranges[0] <= c <= ranges[1] or ranges[2] <= c <= ranges[3])
     return round(ok / len(letters), 3)
+
+
+def is_credible(region: TextRegion, language: str = "en") -> bool:
+    """Leitura que conta como "área já lida" na busca de texto ausente."""
+    confidence = region.confidence if region.confidence is not None else 1.0
+    return confidence >= 0.5 or plausibility(region.text, language) >= 0.5
 
 
 def _letters(text: str) -> int:
@@ -522,7 +528,11 @@ def run_second_pass(
         record.targets.append(entry)
 
     if settings.missing_text and not out_of_time():
-        candidates = find_missing_candidates(rgb, regions, settings.max_missing)
+        # F4-03: uma leitura sem crédito (confiança baixa e texto implausível, como
+        # um traço lido como "一" sobre um quadro inteiro) não prova que a área foi
+        # lida e não pode esconder um balão da busca.
+        credible = [r for r in regions if is_credible(r, language)]
+        candidates = find_missing_candidates(rgb, credible, settings.max_missing)
         if len(candidates) >= settings.max_missing:
             record.limits_hit.append("max_missing")
         serial = 0
@@ -539,7 +549,7 @@ def run_second_pass(
             lines = []
             for ly0, ly1 in split_lines(gray):
                 line_box = BoundingBox(box.x, box.y + ly0, box.width, ly1 - ly0)
-                if any(_overlap(line_box, r.bbox) > 0.5 for r in regions):
+                if any(_overlap(line_box, r.bbox) > 0.5 for r in credible):
                     item["lines"].append({"bbox": line_box.to_dict(),
                                           "skipped": "já lida na primeira passagem"})  # fmt: skip
                     continue
@@ -581,6 +591,23 @@ def run_second_pass(
                         notes[rid] = {"ocr_pass": "missing", "uncertain": True}
                         ids.append(rid)
                     item.update(accepted=True, region_ids=ids)
+                    # F4-03: a leitura sem crédito que cobria este texto era lixo
+                    # (um traço lido como "一" sobre o quadro). Ela sai, registrada,
+                    # para não disputar o balão com o texto real.
+                    replaced = [
+                        rid for rid in order
+                        if rid in final and not rid.startswith("m")
+                        and not is_credible(final[rid], language)
+                        and _overlap(box, final[rid].bbox) >= 0.8
+                    ]  # fmt: skip
+                    for rid in replaced:
+                        order.remove(rid)
+                        notes.pop(rid, None)
+                    if replaced:
+                        item["replaced_regions"] = [
+                            {"id": rid, "text": final[rid].text,
+                             "confidence": final[rid].confidence} for rid in replaced
+                        ]  # fmt: skip
             else:
                 item["reason"] = "nenhuma leitura confiável e plausível"
             record.missing.append(item)
