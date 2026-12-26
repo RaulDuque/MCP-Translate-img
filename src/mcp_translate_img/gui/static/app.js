@@ -350,10 +350,10 @@ function drawBoxes() {
   const w = S.natural.w;
   const h = S.natural.h;
   if (!w || !h) { $("b-orig").innerHTML = ""; return; }
-  const showExcl = $("e-uexcl").checked;
+  const showExcl = S.ufilter === "excluded";
   $("b-orig").innerHTML = S.units.map((u, i) => {
     const b = u.bbox;
-    if (!b || excluded(u) !== showExcl) return "";
+    if (!b || excluded(u) !== showExcl || !UFILTERS[S.ufilter][1](u)) return "";
     return `<div class="bx ${unitKind(u)}${S.unit === u.id ? " on" : ""}${S.multi.has(u.id) ? " multi" : ""}" data-uid="${esc(u.id)}">
       <span>${i + 1}</span></div>`;
   }).join("");
@@ -420,13 +420,10 @@ $("e-apply").onclick = async () => {
 
 function unitText(u) { return u.layers.reviewed || u.layers.effective || ""; }
 function renderUnits() {
-  const only = $("e-upending").checked;
-  const visualOnly = $("e-uvisual").checked;
-  const showExcl = $("e-uexcl").checked;
-  const list = S.units.filter((u) => (showExcl ? excluded(u) : !excluded(u)) && (!only || (u.status !== "skipped" && (u.needs_review || !approved(u))))
-    && (!visualOnly || visualPending(u)));
+  renderFilters();
+  const list = S.units.filter(UFILTERS[S.ufilter][1]);
   const nExcl = S.units.filter(excluded).length;
-  $("e-ucount").textContent = `${S.units.length - nExcl} balões` + (nExcl ? ` (${nExcl} excluídos)` : "");
+  $("e-ucount").textContent = `${S.units.length - nExcl} balões`;
   $("e-unitlist").innerHTML = list.map((u) => {
     const i = S.units.indexOf(u) + 1;
     const tags = [];
@@ -479,8 +476,9 @@ function updateMulti() {
   const n = S.multi.size;
   $("e-multi").classList.toggle("hidden", !n);
   $("m-count").textContent = `${n} marcado${n === 1 ? "" : "s"}:`;
-  const showExcl = $("e-uexcl").checked;
+  const showExcl = S.ufilter === "excluded";
   $("m-exclude").classList.toggle("hidden", showExcl);
+  $("m-approve").classList.toggle("hidden", showExcl);
   $("m-preserve").classList.toggle("hidden", showExcl);
   $("m-include").classList.toggle("hidden", !showExcl);
 }
@@ -489,7 +487,7 @@ async function bulk(kind) {
   const units = S.units.filter((u) => S.multi.has(u.id));
   if (!units.length) return;
   const manual = units.filter(isManualUnit).length;
-  const what = { exclude: "Excluir", preserve: "Deixar sem traduzir", include: "Restaurar" }[kind];
+  const what = { exclude: "Excluir", preserve: "Deixar sem traduzir", include: "Restaurar", approve: "Aprovar a tradução de" }[kind];
   const extra = kind === "exclude" && manual ? `\n${manual} criado(s) à mão será(ão) apagado(s).` : "";
   if (!(await confirmBox(`${what} ${units.length} balão(ões)? A imagem original não muda.${extra}`))) return;
   let ok = 0, fail = 0;
@@ -498,6 +496,7 @@ async function bulk(kind) {
     if (kind === "exclude" && isManualUnit(u)) r = await call("remove_unit", S.project, u.id);
     else if (kind === "exclude") r = await call("exclude", S.project, u.id, true, u.revision);
     else if (kind === "include") r = await call("exclude", S.project, u.id, false, u.revision);
+    else if (kind === "approve") r = await call("approve", S.project, u.id, u.revision);
     else r = await call("set_preserve", S.project, u.id, true, u.revision);
     if (r) ok++; else fail++;
   }
@@ -507,11 +506,38 @@ async function bulk(kind) {
 }
 $("m-exclude").onclick = () => bulk("exclude");
 $("m-preserve").onclick = () => bulk("preserve");
+$("m-approve").onclick = () => bulk("approve");
 $("m-include").onclick = () => bulk("include");
 $("m-clear").onclick = clearMulti;
-$("e-upending").onchange = renderUnits;
-$("e-uvisual").onchange = renderUnits;
-$("e-uexcl").onchange = () => { S.multi.clear(); renderUnits(); drawBoxes(); };
+/* Filtros da lista de balões (cada um com a contagem da página). */
+const notExcl = (u) => !excluded(u);
+const UFILTERS = {
+  all: ["Todos", notExcl, ""],
+  review: ["Revisar", (u) => notExcl(u) && u.status !== "skipped" && !approved(u), "f-warn"],
+  suspect: ["OCR suspeito", (u) => notExcl(u) && u.source_suspect && !approved(u) && u.status !== "reviewed", "f-bad"],
+  approved: ["Aprovados", (u) => notExcl(u) && approved(u), "f-ok"],
+  visual: ["Visual pendente", (u) => notExcl(u) && visualPending(u), ""],
+  preserved: ["Ficou o original", (u) => notExcl(u) && (u.preserve === true || (u.visual && u.visual.render_state === "preserved")), ""],
+  manual: ["Criados à mão", (u) => notExcl(u) && isManualUnit(u), ""],
+  excluded: ["Excluídos", excluded, ""],
+};
+S.ufilter = "all";
+function renderFilters() {
+  $("e-ufilters").innerHTML = Object.entries(UFILTERS).map(([k, [label, fn, cls]]) => {
+    const n = S.units.filter(fn).length;
+    return `<button data-f="${k}" class="${cls}${S.ufilter === k ? " on" : ""}"${!n && k !== "all" && S.ufilter !== k ? " disabled" : ""}>${label}<span class="c">${n}</span></button>`;
+  }).join("");
+  document.querySelectorAll("#e-ufilters button").forEach((b) => {
+    b.onclick = () => { S.ufilter = b.dataset.f; S.multi.clear(); renderUnits(); drawBoxes(); };
+  });
+  const shown = S.units.filter(UFILTERS[S.ufilter][1]);
+  $("e-pickall").checked = shown.length > 0 && shown.every((u) => S.multi.has(u.id));
+}
+$("e-pickall").onchange = () => {
+  const shown = S.units.filter(UFILTERS[S.ufilter][1]);
+  if ($("e-pickall").checked) shown.forEach((u) => S.multi.add(u.id)); else S.multi.clear();
+  renderUnits(); drawBoxes();
+};
 // "Excluir balão": detecção errada marcada pelo usuário (não é texto; fica o original).
 function excluded(u) { return u.text_class === "ocr_false_positive" && u.preserve === true; }
 // E6: desenhada e ainda sem aprovação visual (a linguística é independente).
@@ -908,7 +934,8 @@ document.addEventListener("contextmenu", (ev) => {
   if (!el) return;
   ev.preventDefault();
   if (S.multi.size > 1 && S.multi.has(el.dataset.uid)) {
-    openCtx(ev.clientX, ev.clientY, [["m-exclude", `🗑 Excluir ${S.multi.size} marcados`],
+    openCtx(ev.clientX, ev.clientY, [["m-approve", `✔ Aprovar ${S.multi.size} marcados`],
+      ["m-exclude", `🗑 Excluir ${S.multi.size} marcados`],
       ["m-preserve", `🚫 Não traduzir ${S.multi.size} marcados`],
       ["m-include", `↺ Restaurar ${S.multi.size} marcados`], ["m-clear", "Limpar seleção"]]);
     return;
