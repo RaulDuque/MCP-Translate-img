@@ -182,6 +182,21 @@ classificados, e cada regra nova tem teste.
 
 ### F4-09 — Auditoria de generalidade
 
+**Status:** ✅ primeira rodada feita em 2026-12-25.
+- **Código:** nenhuma regra ligada a uma obra. Os ramos por idioma são
+  verificações linguísticas próprias de cada idioma:
+  - caixa alta e contrações do inglês;
+  - pessoa e gênero no par en→pt;
+  - idioma residual (L50);
+  - plausibilidade do OCR por escrita (latina, kana/kanji, hangul, han).
+  - Os pares fora de en→pt recebem menos verificações linguísticas; isso está
+    registrado nas limitações.
+- **Configurações:** só o perfil `pt-BR-v9` tem vocabulário de gênero (ficção
+  científica, artes marciais e outros), vindo do manual v9 do proprietário. Ele só se
+  aplica a pt-BR (regra 12). O perfil `neutral` não tem vocabulário.
+- **Conjunto D:** roda com origem em en, es, pt-BR, ja, ko e zh, com 100%
+  desenhado em cada idioma diferente do inglês.
+
 **O que é:** procurar no código e nas configurações regras que só servem para uma
 obra ou um idioma, como limites fixos ajustados à obra de teste ou listas de
 palavras. Os perfis de estilo de cada idioma ficam separados: v9 só para pt-BR
