@@ -346,21 +346,48 @@ function unitKind(u) {
   if (approved(u)) return "ok";
   return u.needs_review ? "warn" : "";
 }
+/* Caixa mostrada: a área do texto gravada pela pessoa (se houver), senão a do OCR. */
+function polyBox(poly) {
+  const xs = poly.map((p) => p[0]), ys = poly.map((p) => p[1]);
+  const x = Math.min(...xs), y = Math.min(...ys);
+  return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
+}
+function boxOf(u) {
+  const area = u.visual && u.visual.fields && u.visual.fields.area;
+  return area && area.length >= 3 ? polyBox(area) : u.bbox;
+}
+function rectPoly(b) {
+  const x0 = Math.round(b.x), y0 = Math.round(b.y), x1 = Math.round(b.x + b.width), y1 = Math.round(b.y + b.height);
+  return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+}
+/* Mover/redimensionar a caixa do texto: grava a área (aparência) e mostra a prévia. */
+async function saveTextBox(u, box, keepOffset) {
+  if (!S.shapes) S.shapes = { area: null, bubble: null, removal_add: [], removal_subtract: [] };
+  S.shapes.area = rectPoly(box);
+  const changes = lookChanges();
+  if (!keepOffset) { changes.offset = null; $("v-dx").value = ""; $("v-dy").value = ""; }
+  const r = await call("set_visual", S.project, u.id, changes, visualVersion(u));
+  if (!r) return;
+  toast("caixa do texto salva; veja a prévia e clique em Aplicar e renderizar", "ok");
+  await refreshPage();
+  runPreview(true);
+}
 function drawBoxes() {
   const w = S.natural.w;
   const h = S.natural.h;
   if (!w || !h) { $("b-orig").innerHTML = ""; return; }
   const showExcl = S.ufilter === "excluded";
   $("b-orig").innerHTML = S.units.map((u, i) => {
-    const b = u.bbox;
+    const b = boxOf(u);
     if (!b || excluded(u) !== showExcl || !UFILTERS[S.ufilter][1](u)) return "";
-    return `<div class="bx ${unitKind(u)}${S.unit === u.id ? " on" : ""}${S.multi.has(u.id) ? " multi" : ""}" data-uid="${esc(u.id)}">
-      <span>${i + 1}</span></div>`;
+    const on = S.unit === u.id;
+    return `<div class="bx ${unitKind(u)}${on ? " on" : ""}${S.multi.has(u.id) ? " multi" : ""}" data-uid="${esc(u.id)}">
+      <span>${i + 1}</span>${on ? '<i class="rs" title="arraste para mudar o tamanho da caixa do texto"></i>' : ""}</div>`;
   }).join("");
   // A CSP (style-src 'self') bloqueia atributos style vindos de innerHTML; pelo CSSOM vale.
   document.querySelectorAll(".bx").forEach((el) => {
     const u = S.units.find((x) => x.id === el.dataset.uid);
-    const b = u && u.bbox;
+    const b = u && boxOf(u);
     if (b) {
       el.style.left = `${(100 * b.x) / w}%`;
       el.style.top = `${(100 * b.y) / h}%`;
@@ -565,6 +592,7 @@ function selectUnit(uid, scroll) {
   $("e-detail").classList.remove("hidden");
   $("d-src").value = u.layers.ocr_corrected || u.layers.ocr_raw || "";
   $("d-tr").value = unitText(u);
+  if (S.spellTr) S.spellTr();
   const b = [];
   b.push(`<span class="tag">${esc(u.translation_state)}</span>`);
   b.push(`<span class="tag ${approved(u) ? "ok" : ""}">aprovação: ${esc(u.approval_state)}</span>`);
@@ -798,19 +826,35 @@ $("b-orig").addEventListener("mousedown", (e) => {
   const el = e.target.closest(".bx.on");
   if (!el || e.button !== 0) return;
   e.preventDefault();
+  const u = currentUnit();
+  const resize = e.target.classList.contains("rs");
   const start = { x: e.clientX, y: e.clientY };
+  const startW = el.offsetWidth, startH = el.offsetHeight;
   el.classList.add("dragging");
-  const move = (ev) => { el.style.transform = `translate(${ev.clientX - start.x}px, ${ev.clientY - start.y}px)`; };
+  const move = (ev) => {
+    if (resize) {
+      el.style.width = `${Math.max(12, startW + ev.clientX - start.x)}px`;
+      el.style.height = `${Math.max(12, startH + ev.clientY - start.y)}px`;
+    } else el.style.transform = `translate(${ev.clientX - start.x}px, ${ev.clientY - start.y}px)`;
+  };
   const up = (ev) => {
     window.removeEventListener("mousemove", move);
     window.removeEventListener("mouseup", up);
     el.classList.remove("dragging"); el.style.transform = "";
     const dx = Math.round((ev.clientX - start.x) / S.zoom), dy = Math.round((ev.clientY - start.y) / S.zoom);
-    if (Math.abs(dx) + Math.abs(dy) < 2) return;
+    if (Math.abs(dx) + Math.abs(dy) < 2 || !u) { drawBoxes(); return; }
+    const b = boxOf(u);
+    if (resize) {
+      saveTextBox(u, { x: b.x, y: b.y, width: Math.max(10, b.width + dx), height: Math.max(10, b.height + dy) }, true);
+      return;
+    }
+    const hasArea = u.visual && u.visual.fields && u.visual.fields.area;
+    if (hasArea) { saveTextBox(u, { x: b.x + dx, y: b.y + dy, width: b.width, height: b.height }, true); return; }
     $("d-look").open = true;
     $("v-dx").value = Number($("v-dx").value || 0) + dx;
     $("v-dy").value = Number($("v-dy").value || 0) + dy;
-    $("d-preview").click();
+    $("v-save").click();
+    runPreview(true);
   };
   window.addEventListener("mousemove", move);
   window.addEventListener("mouseup", up);
@@ -1159,3 +1203,67 @@ window.addEventListener("pywebviewready", async () => {
   const cur = await call("current_job");
   if (cur && !cur.done) watchJob(cur);
 });
+
+/* Ortografia: o sublinhado vermelho e as sugestões do botão direito vêm do corretor
+   do próprio Windows (spellcheck pt-BR). Aqui, uma lista local de acentos esquecidos
+   ("ja" → "já") aparece como sugestão embaixo da caixa; só troca se a pessoa clicar. */
+const ACCENTS = {
+  ja: "já", nao: "não", voce: "você", voces: "vocês", entao: "então", tambem: "também",
+  alem: "além", porem: "porém", so: "só", ate: "até", ninguem: "ninguém", alguem: "alguém",
+  ta: "tá", la: "lá", ca: "cá", sera: "será", estao: "estão", sao: "são", tao: "tão",
+  mao: "mão", maos: "mãos", chao: "chão", pao: "pão", cao: "cão", mae: "mãe", maes: "mães",
+  irmao: "irmão", irmaos: "irmãos", tres: "três", agua: "água", ultimo: "último",
+  ultima: "última", unico: "único", unica: "única", rapido: "rápido", rapida: "rápida",
+  possivel: "possível", impossivel: "impossível", facil: "fácil", dificil: "difícil",
+  otimo: "ótimo", otima: "ótima", policia: "polícia", familia: "família", historia: "história",
+  ola: "olá", serio: "sério", proximo: "próximo", proxima: "próxima",
+  numero: "número", alias: "aliás", atras: "atrás", apos: "após", heroi: "herói", herois: "heróis",
+  pe: "pé", pes: "pés", fe: "fé", ve: "vê", le: "lê", ingles: "inglês", portugues: "português", mes: "mês", ruido: "ruído",
+  saida: "saída", inicio: "início", magico: "mágico", magica: "mágica", espirito: "espírito",
+  demonio: "demônio", demonios: "demônios", coracao: "coração", missao: "missão", decisao: "decisão", visao: "visão", vc: "você", vcs: "vocês", pq: "porque", tb: "também", tbm: "também",
+};
+function accentFix(word) {
+  const low = word.toLowerCase();
+  let fix = Object.prototype.hasOwnProperty.call(ACCENTS, low) ? ACCENTS[low] : null;
+  if (!fix && /..cao$/.test(low)) fix = low.replace(/cao$/, "ção");
+  else if (!fix && /..coes$/.test(low)) fix = low.replace(/coes$/, "ções");
+  if (!fix || fix === low) return null;
+  if (word === word.toUpperCase() && word.length > 1) return fix.toUpperCase();
+  if (word[0] === word[0].toUpperCase()) return fix[0].toUpperCase() + fix.slice(1);
+  return fix;
+}
+function spellSuggestions(text) {
+  const seen = new Map();
+  for (const m of text.matchAll(/[A-Za-zÀ-ÿ]+/g)) {
+    const fix = accentFix(m[0]);
+    if (fix && !seen.has(m[0])) seen.set(m[0], fix);
+  }
+  return [...seen.entries()];
+}
+function attachSpell(areaId, boxId) {
+  const area = $(areaId), box = $(boxId);
+  const replaceWord = (from, to) => {
+    const re = new RegExp(`(^|[^A-Za-zÀ-ÿ])${from}(?=[^A-Za-zÀ-ÿ]|$)`, "g");
+    area.value = area.value.replace(re, (_m, pre) => pre + to);
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  const update = () => {
+    const list = spellSuggestions(area.value);
+    box.classList.toggle("hidden", !list.length);
+    if (!list.length) { box.innerHTML = ""; return; }
+    box.innerHTML = "Ortografia: " + list.map(([a, b]) =>
+      `<button data-from="${esc(a)}" data-to="${esc(b)}" title="trocar">${esc(a)} → <b>${esc(b)}</b></button>`).join("")
+      + (list.length > 1 ? '<button data-all="1">corrigir todas</button>' : "");
+    box.querySelectorAll("button").forEach((btn) => {
+      btn.onclick = () => {
+        if (btn.dataset.all) list.forEach(([a, b]) => replaceWord(a, b));
+        else replaceWord(btn.dataset.from, btn.dataset.to);
+        area.focus();
+      };
+    });
+  };
+  area.addEventListener("input", update);
+  return update;
+}
+S.spellTr = attachSpell("d-tr", "d-spell");
+S.spellNew = attachSpell("c-text", "c-spell");

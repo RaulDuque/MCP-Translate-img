@@ -197,7 +197,8 @@
         <div class="badges" id="d-badges"></div>
         <label>Texto original (OCR)<textarea id="d-src" rows="3"></textarea></label>
         <button id="d-srcsave" class="small">Corrigir OCR</button>
-        <label>Tradução<textarea id="d-tr" rows="4"></textarea></label>
+        <label>Tradução<textarea id="d-tr" rows="4" spellcheck="true" lang="pt-BR"></textarea></label>
+        <div id="d-spell" class="spell hidden"></div>
         <div class="row wrap">
           <button id="d-save" class="primary" title="Ctrl+S">Salvar tradução</button>
           <button id="d-preview" title="Renderiza a página em memória com este texto, sem gravar (Ctrl+P)">👁 Prévia</button>
@@ -311,7 +312,8 @@
   <p><b>Novo balão</b> <span class="muted" id="c-size"></span></p>
   <p class="muted">Ler a área: o OCR local lê o texto marcado e ele é traduzido ao aplicar a página.<br>
   Escrever: o texto abaixo vai direto no balão (tradução sua, fica para revisão).</p>
-  <textarea id="c-text" rows="3" placeholder="texto do balão (só para &quot;Escrever o texto&quot;)"></textarea>
+  <textarea id="c-text" rows="3" spellcheck="true" lang="pt-BR" placeholder="texto do balão (só para &quot;Escrever o texto&quot;)"></textarea>
+  <div id="c-spell" class="spell hidden"></div>
   <div class="row"><button id="c-cancel">Cancelar</button><button id="c-ocr">📖 Ler e traduzir a área</button>
     <button class="primary" id="c-manual">✎ Escrever o texto</button></div></div></div>
 <div class="modal hidden" id="modal"><div class="modal-box"><p id="modal-text"></p>
