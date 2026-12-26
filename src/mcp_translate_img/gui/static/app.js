@@ -484,15 +484,38 @@ $("d-save").onclick = async () => {
   const text = $("d-tr").value;
   if (!text.trim()) { toast("tradução vazia", "bad"); return; }
   const r = await call("edit_translation", S.project, u.id, text, u.revision);
-  if (r) { toast("tradução salva; aplique a página para renderizar", "ok"); refreshPage(); }
+  if (r) {
+    toast("tradução salva; a prévia já mostra o texto. Clique em Aplicar e renderizar para gravar na imagem", "ok");
+    await refreshPage();
+    runPreview(true);
+  }
 };
 // E4: prévia em memória; nada é gravado. Some ao trocar de página ou aplicar.
 function setPreview(on) {
   $("w-tr").classList.toggle("preview", on);
   $("e-previewtag").classList.toggle("hidden", !on);
 }
-$("d-preview").onclick = async () => {
-  const u = currentUnit(); if (!u) return;
+// Prévia ao vivo: ao digitar a tradução ou mexer na aparência, a página é redesenhada
+// em memória depois de uma pausa curta (nada é gravado). Uma de cada vez.
+let liveTimer = null, liveBusy = false, liveAgain = false;
+function livePreview() {
+  clearTimeout(liveTimer);
+  liveTimer = setTimeout(async () => {
+    if (liveBusy) { liveAgain = true; return; }
+    liveBusy = true;
+    try { await runPreview(true); } finally {
+      liveBusy = false;
+      if (liveAgain) { liveAgain = false; livePreview(); }
+    }
+  }, 600);
+}
+$("d-tr").addEventListener("input", livePreview);
+$("d-look").addEventListener("input", livePreview);
+$("d-look").addEventListener("change", livePreview);
+$("d-preview").onclick = () => runPreview(false);
+async function runPreview(quiet) {
+  const u = currentUnit(); if (!u || !S.page) return;
+  if (!$("d-tr").value.trim()) return;
   $("d-preview").disabled = true;
   try {
     const r = await call("preview", S.project, S.page, { [u.id]: $("d-tr").value },
@@ -505,9 +528,11 @@ $("d-preview").onclick = async () => {
     else layout();
     const st = r.units[u.id] || {};
     const why = (st.reasons || []).length ? ` (${st.reasons.join(", ")})` : "";
-    toast(`prévia em ${r.seconds}s: ${st.state || "?"}${why}`, st.state === "rendered" ? "ok" : "");
+    if (!quiet || st.state !== "rendered") {
+      toast(`prévia em ${r.seconds}s: ${st.state || "?"}${why}`, st.state === "rendered" ? "ok" : "");
+    }
   } finally { $("d-preview").disabled = false; }
-};
+}
 /* F6-01 (E8/E9): aparência da unidade. Campo vazio = automático. */
 const LOOK_NUM = ["font_size", "outline", "rotation", "line_spacing", "letter_spacing"];
 async function loadFonts() {
