@@ -528,6 +528,14 @@ def test_visual_override_and_stale_basis() -> None:
     assert result.outcomes[0].state == "preserved"
     assert "stale_visual_review" in result.outcomes[0].reasons[0]
     assert np.array_equal(result.final, raster.pixels)
+    # Só a aprovação visual, dada a outro texto: deixa de valer; o balão é desenhado.
+    old = parse_override(units[0]["id"], {"basis": "0" * 16, "mark": "approved"}, "t")
+    _raster, result = render(
+        image, units, overrides=PageOverrides(sha(data), {units[0]["id"]: old}, True)
+    )
+    assert result.outcomes[0].state == "review"
+    assert "visual_approval_outdated" in result.outcomes[0].reasons
+    assert not result.outcomes[0].visual_approved
     mark = parse_override(units[0]["id"], {"basis": basis, "mark": "preserve_original"}, "t")
     _raster, result = render(
         image, units, overrides=PageOverrides(sha(data), {units[0]["id"]: mark}, True)

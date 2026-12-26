@@ -101,6 +101,8 @@ class UnitOutcome:
     visual_approved: bool = False
     #: 004-D §26: tradução complementar (original mantido; não é substituição).
     complement: bool = False
+    #: A aprovação visual foi dada a outro texto: desenhado no automático, para revisar.
+    stale_approval: bool = False
 
     @property
     def needs_review(self) -> bool:
@@ -716,9 +718,15 @@ def _render_unit(
         if overrides is not None and not overrides.image_matches:
             outcome.reasons.append("stale_visual_review: imagem mudou")
             return outcome
-        if ov.basis != unit_basis(raw, text):
+        if ov.basis != unit_basis(raw, text) and ov.only_approval():
+            # Só a aprovação visual ficou velha (o texto mudou depois): ela deixa de
+            # valer e o balão é desenhado no automático, pendente de nova aprovação.
+            outcome.stale_approval = True
+            ov = None
+        elif ov.basis != unit_basis(raw, text):
             outcome.reasons.append("stale_visual_review: geometria ou tradução mudou")
             return outcome
+    if ov is not None:
         if ov.mark in ("do_not_translate", "preserve_original"):
             outcome.reasons.append("manual_mark")
             return outcome
@@ -947,6 +955,8 @@ def _render_unit(
         outcome.reasons.append("experimental_model")
     if complement:
         outcome.reasons.append("complementary_translation")
+    if outcome.stale_approval:
+        outcome.reasons.append("visual_approval_outdated")
     if outcome.reasons:
         outcome.state = "review"
     return outcome

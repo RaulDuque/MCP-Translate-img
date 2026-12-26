@@ -32,7 +32,7 @@ import datetime as _dt
 import json
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
@@ -84,6 +84,15 @@ class UnitVisualOverride:
     shadow: tuple[int, int, str] | None = None
     curve: float = 0.0
     perspective: float = 0.0
+
+    def only_approval(self) -> bool:
+        """Só a marca de aprovação visual (ou nada), sem nenhum ajuste de aparência."""
+        defaults = UnitVisualOverride(self.unit_id, self.basis, self.version)
+        return self.mark in (None, "approved") and all(
+            getattr(self, f.name) == getattr(defaults, f.name)
+            for f in fields(self)
+            if f.name not in ("unit_id", "basis", "version", "mark")
+        )
 
     def effects(self) -> Any:
         from mcp_translate_img.render.typeset import TextEffects

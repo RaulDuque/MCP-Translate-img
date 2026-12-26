@@ -489,7 +489,7 @@ async function refreshPage() {
 }
 $("d-save").onclick = async () => {
   const u = currentUnit(); if (!u) return;
-  const text = $("d-tr").value;
+  const text = $("d-tr").value.trim();  // espaços nas pontas deslocam o texto no balão
   if (!text.trim()) { toast("tradução vazia", "bad"); return; }
   const r = await call("edit_translation", S.project, u.id, text, u.revision);
   if (r) {
