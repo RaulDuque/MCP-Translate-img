@@ -281,6 +281,12 @@ localmente, e o relatório traz só os números.
 
 ### F4-12 — Avaliação humana
 
+**Status:** 🟡 ferramenta pronta (2026-12-26), falta a avaliação.
+- `scripts/human_eval.py make` sorteia as páginas com semente fixa e grava, para
+  cada uma, a original ao lado da traduzida, mais `avaliacao.csv` e `ROTEIRO.md`.
+- `scripts/human_eval.py summarize` mostra só médias e contagens.
+- Tudo fica numa pasta local, fora do Git.
+
 **O que é:** um roteiro curto de avaliação, numa planilha local em Markdown ou
 CSV, para o proprietário avaliar:
 - **Conjunto D:** 10 páginas sorteadas;
