@@ -340,7 +340,10 @@ def test_text_over_art_removes_only_ink() -> None:
     outcome = result.outcomes[0]
     assert outcome.state == "review" and "no_bubble_found" in outcome.reasons
     assert outcome.clean is not None and outcome.clean.method == "gradient"
-    assert outcome.masks is not None and outcome.masks.method == "palette"
+    # F4-05: degradê suave em volta do texto é "quase liso": mesma paleta, mais o halo
+    # que fica entre o fundo e a tinta (a arte de outra cor nunca entra).
+    assert outcome.masks is not None
+    assert outcome.masks.method in ("palette", "palette_near_flat")
     assert_preserved_outside(raster, result)
 
 

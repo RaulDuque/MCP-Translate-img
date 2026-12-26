@@ -244,3 +244,35 @@ def test_parseq_reads_synthetic_words() -> None:
     out = rec.recognize(_line("HELLO WORLD"))
     assert similarity(out.text, "HELLO WORLD") >= 0.8
     assert out.family == "doctr" and " " in out.text
+
+
+def test_rapid_engine_states_every_step_on_each_call() -> None:
+    """F4-01: o RapidOCR guarda os parâmetros da chamada anterior (``update_params``).
+    Cada chamada precisa dizer se detecta, classifica e reconhece."""
+    import threading
+    from types import SimpleNamespace
+
+    from mcp_translate_img.ocr.rapid import RapidOcrEngine
+
+    class Sticky:
+        """Imita o RapidOCR: parâmetro omitido mantém o valor da chamada anterior."""
+
+        def __init__(self) -> None:
+            self.state = {"use_det": True, "use_cls": True, "use_rec": True}
+            self.seen: list[dict[str, bool]] = []
+
+        def __call__(self, _img: Any, **params: Any) -> Any:
+            self.state.update({k: v for k, v in params.items() if v is not None})
+            self.seen.append(dict(self.state))
+            boxes = [[(0, 0), (10, 0), (10, 5), (0, 5)]] if self.state["use_det"] else None
+            return SimpleNamespace(boxes=boxes, txts=("abc",), scores=(0.9,))
+
+    engine = object.__new__(RapidOcrEngine)
+    sticky = Sticky()
+    engine._engine = sticky  # type: ignore[attr-defined]
+    engine._lock = threading.Lock()  # type: ignore[attr-defined]
+    image = np.zeros((20, 20, 3), dtype=np.uint8)
+    assert len(engine._run(image)) == 1
+    engine.read_line(image)
+    assert len(engine._run(image)) == 1, "a detecção continua ligada depois de read_line"
+    assert sticky.seen[1]["use_det"] is False and sticky.seen[2]["use_det"] is True

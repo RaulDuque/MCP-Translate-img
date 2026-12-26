@@ -34,7 +34,7 @@ from typing import Any
 
 from mcp_translate_img.ocr.second_pass import plausibility
 
-CLASSIFICATION_VERSION = "2"
+CLASSIFICATION_VERSION = "3"
 TEXT_CLASSES = (
     "dialogue",
     "narration",
@@ -107,6 +107,11 @@ _INTERJECTIONS = frozenset(
         "yikes",
         "ow",
         "ouch",
+        "oops",
+        "yay",
+        "plop",
+        "clap",
+        "quack",
         "",
     )
 )
@@ -199,7 +204,8 @@ def classify(
         return TextClass("illegible", 0.6, (f"plausibilidade {plaus:.2f}",))
     if alerts & {"possible_drawn_sfx", "large_lettering"} and len(words) <= 3:
         return TextClass("stylized_sfx", 0.7, ("letras desenhadas, poucas palavras",))
-    repeated = all(re.search(r"(\w)\1\1", w) for w in words)
+    # F4-08: letra repetida (AAAH) ou sílaba repetida colada (CLAPCLAP, SHHSHH).
+    repeated = all(re.search(r"(\w)\1\1", w) or re.fullmatch(r"(\w{2,4})\1+", w) for w in words)
     if words and len(words) <= 3 and (repeated or all(w in _INTERJECTIONS for w in words)):
         return TextClass("onomatopoeia", 0.7, ("repetição de letras ou interjeição",))
     if alerts & {"ocr_very_low_confidence", "ocr_uncertain"}:

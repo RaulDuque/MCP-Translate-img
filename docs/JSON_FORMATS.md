@@ -309,6 +309,18 @@ para eles.
 `RENDER_ENGINE_VERSION` passou para `phase4-d1`: renderizações anteriores ficam
 obsoletas e são refeitas.
 
+**F4 (finalização):** `RENDER_ENGINE_VERSION` passou para `phase4-f1`, e as
+renderizações anteriores são refeitas. Mudanças visíveis no `render.json`:
+- `masks.method` pode valer `palette_near_flat` (texto fora de balão sobre área
+  praticamente lisa);
+- o balão `no_bubble` pode trazer o alerta `flat_room` (área de composição
+  ampliada sobre o fundo liso).
+
+Na análise, `ocr_second_pass.version` passou para `3`. A busca de texto ausente
+pode registrar `replaced_regions`: uma leitura sem crédito substituída pelo texto
+encontrado. A classificação de texto está na versão `3` (sílaba repetida colada,
+como em CLAPCLAP, conta como onomatopeia).
+
 **Métricas (`project metrics`, `coverage.py`):** o resumo ganha
 `complementary_translations`, e o complemento entra em `failures` como
 `complementary_translation`. Saídas sem o campo `complement` são contadas como antes.

@@ -376,6 +376,11 @@ confirmação), **Novo projeto** (escolher a obra e a pasta de saída), **Editor
 (clicar no balão, corrigir, aprovar, "Aplicar e renderizar") e **Projeto**
 (exportar CBZ/ZIP/pasta). Tudo roda nesta máquina. Detalhes em `docs/GUI.md`.
 
+## Próximos passos
+
+O plano até a conclusão do projeto, com todas as tarefas, recursos (todos
+gratuitos) e decisões pendentes, está em [`docs/proximos-passos/`](docs/proximos-passos/README.md).
+
 ## Usar com agentes de IA (Claude, Codex, Cursor, Gemini…)
 
 O agente usa o programa pelo terminal. Para ele aprender a usá-lo:

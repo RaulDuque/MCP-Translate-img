@@ -259,6 +259,54 @@ def test_missing_text_becomes_region_or_only_suggestion(tracked: list[str]) -> N
     assert final == [] and "sugestão" in record.missing[0]["reason"]
 
 
+def test_band_over_text_already_read_is_not_duplicated(
+    tracked: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """F4-01: uma área clara grande (fundo do quadro) com texto já lido virava
+    candidato; a faixa da linha, com a largura do quadro, era relida e duplicada."""
+    page = _balloon_page("text")
+    wide = BoundingBox(20, 200, 560, 100)
+    monkeypatch.setattr(sp, "find_missing_candidates", lambda *_a, **_k: [wide])
+    read = [_region("r001", 188, 207, 230, 34, "THE STORM IS"),
+            _region("r002", 196, 252, 220, 34, "COMING SOON")]  # fmt: skip
+
+    class Reader(FakeReader):
+        def read_line(self, bgr: np.ndarray) -> tuple[str, float]:
+            return ("THESTORMIS", 0.99)
+
+    final, record, _ = run_second_pass(Reader(), page, read, "en", SecondPassSettings())
+    assert [r.id for r in final] == ["r001", "r002"]
+    lines = record.missing[0]["lines"]
+    assert lines and all(line.get("skipped") for line in lines)
+    assert record.missing[0]["accepted"] is False
+
+
+def test_garbage_reading_does_not_hide_a_balloon_and_is_replaced(tracked: list[str]) -> None:
+    """F4-03: um traço lido como "一" (confiança baixa) sobre o quadro inteiro fazia o
+    balão parecer lido; a busca pulava o balão e o lixo disputava o espaço dele."""
+    page = _balloon_page("text")
+    garbage = _region("r001", 100, 100, 400, 300, "一", conf=0.31)
+    assert not sp.is_credible(garbage, "en")
+    assert find_missing_candidates(page, [], limit=5)
+    answers = {"upscale": ("THE STORM IS", 0.97)}
+
+    class Reader(FakeReader):
+        def read_line(self, bgr: np.ndarray) -> tuple[str, float]:
+            return answers.get(tracked[-1], ("", 0.0)) if tracked else ("", 0.0)
+
+    settings = SecondPassSettings(max_targets=0)  # só a busca de texto ausente
+    final, record, _ = run_second_pass(Reader(), page, [garbage], "en", settings)
+    assert [r.id for r in final] == ["m001", "m002"]
+    assert record.missing[0]["replaced_regions"][0]["id"] == "r001"
+
+
+def test_credible_reading_still_covers_its_area() -> None:
+    page = _balloon_page("text")
+    read = _region("r001", 185, 205, 240, 85, "THE STORM IS COMING SOON", conf=0.4)
+    assert sp.is_credible(read, "en")  # plausível, mesmo com confiança baixa
+    assert find_missing_candidates(page, [read], limit=5) == []
+
+
 def test_unreadable_candidate_is_not_invented(tracked: list[str]) -> None:
     final, record, _ = run_second_pass(FakeReader(default=("x1", 0.4)), _balloon_page("text"),
                                        [], "en", SecondPassSettings())  # fmt: skip

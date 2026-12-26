@@ -205,6 +205,11 @@ def detect_bubbles(
         found = _flood(rgb, unit, text_area, bg, tolerance)
         if found is None:
             result = _no_bubble(unit, text_area, bg, std)
+            if share >= FLAT_ROOM_SHARE:
+                room = flat_room(rgb, unit, text_area, result.usable, bg, tolerance)
+                if room is not None:
+                    result.usable = room
+                    result.alerts.append("flat_room")
         else:
             interior, polygon, page_edge = found
             # Fundo medido DENTRO do balão: texto encostado no contorno punha a linha
@@ -321,6 +326,43 @@ def _bubble(
         alerts=alerts,
         polygon=polygon,
     )
+
+
+#: F4-06: anel com esta fração na cor do fundo libera área lisa em volta do texto.
+FLAT_ROOM_SHARE = 0.95
+#: F4-06: crescimento máximo da área, em alturas de linha, em cada direção.
+FLAT_ROOM_LINES = 1.2
+
+
+def flat_room(
+    rgb: Pixels, unit: UnitGeom, text_area: Mask, usable: Mask, bg: np.ndarray, tolerance: float
+) -> Mask | None:
+    """Área de composição de texto fora de balão sobre fundo liso (F4-06).
+
+    Sem contorno de balão, a área era só o texto original com folga, e a tradução,
+    mais longa, não cabia. A área cresce só sobre pixels **da cor do fundo** ligados
+    ao texto, até ``FLAT_ROOM_LINES`` linhas em cada direção, com margem. Arte e
+    outro texto (que não são da cor do fundo) nunca entram; um texto não lido
+    vira buraco na área, e a composição passa ao redor dele.
+    """
+    height, width = rgb.shape[:2]
+    heights = sorted(r.bbox["height"] for r in unit.regions)
+    line = heights[len(heights) // 2]
+    reach = max(4, int(line * FLAT_ROOM_LINES))
+    x1, y1 = max(unit.bbox["x"] - reach, 0), max(unit.bbox["y"] - reach, 0)
+    x2 = min(unit.bbox["x"] + unit.bbox["width"] + reach, width)
+    y2 = min(unit.bbox["y"] + unit.bbox["height"] + reach, height)
+    own = dilate(text_area[y1:y2, x1:x2], 2)
+    similar = (color_distance(rgb[y1:y2, x1:x2], bg) <= tolerance / 2) | own
+    comp = _component(similar, own)
+    if comp is None:
+        return None
+    margin = max(2, line // 3)
+    room = erode(comp, margin) | usable[y1:y2, x1:x2]
+    room &= dilate(text_area[y1:y2, x1:x2], reach)
+    out = usable.copy()
+    out[y1:y2, x1:x2] |= room
+    return out if int(out.sum()) > int(usable.sum()) else None
 
 
 def _no_bubble(unit: UnitGeom, text_area: Mask, bg: np.ndarray, std: float) -> BubbleResult:
