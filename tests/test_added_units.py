@@ -156,3 +156,17 @@ def test_page_done_mark_is_listed_and_reversible(
     assert editor.set_page_done(out, pid, False)["done"] is None
     assert not next(p for p in editor.list_pages(out) if p["page_id"] == pid)["done"]
     assert snapshot(work) == originals
+
+
+def test_force_flag_is_saved_through_the_editor(
+    work_out: tuple[Path, Path, FakeEngine],  # noqa: F811
+) -> None:
+    """O botão "⚡ Forçar tradução" grava ``force`` e "↺ Não forçar" retira."""
+    _work, out, _engine = work_out
+    _pid, unit = _first(out)
+    done = editor.set_visual(out, unit["id"], {"force": True}, expected_version=0)
+    assert done["version"] == 1
+    view = editor.get_unit(out, unit["id"])
+    assert view["visual"]["fields"]["force"] is True
+    editor.set_visual(out, unit["id"], {"force": None}, expected_version=done["version"])
+    assert "force" not in editor.get_unit(out, unit["id"])["visual"]["fields"]

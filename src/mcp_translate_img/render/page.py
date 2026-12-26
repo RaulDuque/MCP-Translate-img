@@ -756,7 +756,10 @@ def _render_unit(
     if text is None or raw.get("status") == "failed":
         outcome.reasons.append("no_translation")
         return outcome
-    forced = bool(ov is not None and ov.force)
+    # Balão criado à mão já é uma ordem da pessoa: sem limpeza segura, cobre e escreve.
+    forced = bool(ov is not None and ov.force) or (
+        re.fullmatch(r"m\d{1,4}", geom.group_id) is not None
+    )
     if ov is not None:
         outcome.override_version = ov.version
         if overrides is not None and not overrides.image_matches:
