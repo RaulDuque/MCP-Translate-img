@@ -41,7 +41,7 @@
 > is provided "AS IS", without warranty; the authors accept no liability for
 > any use. Third-party models have their own licenses.*
 
-**Estado: Fase 4 (v0.4.0) concluída até o checkpoint 004-D; Fase 6 em andamento (interface em janela e `.exe`: editor completo de balões). OCR, tradução offline e reconstrução visual (imagens traduzidas) funcionam, com preservação verificada da arte original. O servidor MCP e a API REST são da Fase 5; a implantação web multiusuário, da Fase 7 ([ROADMAP](docs/ROADMAP.md)). O projeto não está pronto para exposição pública na internet.**
+**Estado: Fase 4 (v0.4.0) concluída em 2026-12-26 (meta: tradução; o visual automático é ajustado no editor); Fase 6 em andamento (interface em janela e `.exe`: editor completo de balões). OCR, tradução offline e reconstrução visual (imagens traduzidas) funcionam, com preservação verificada da arte original. O servidor MCP e a API REST são da Fase 5; a implantação web multiusuário, da Fase 7 ([ROADMAP](docs/ROADMAP.md)). O projeto não está pronto para exposição pública na internet.**
 
 O programa lê imagens, pastas e ZIPs com segurança, inclusive obras inteiras com capítulos em pastas aninhadas. Ele:
 - reconhece o texto em CPU (RapidOCR + ONNX Runtime), com seleção automática do reconhecedor coreano;

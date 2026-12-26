@@ -103,11 +103,20 @@ repositório (regra 19).
 
 ### F4-03 — Detectar texto que o OCR não encontrou
 
-**Status:** 🟡 parcial (2026-12-26). Uma leitura sem crédito (confiança baixa e
-texto implausível) não esconde mais um balão da busca de texto ausente, e é
-substituída quando o texto real é encontrado. Conjunto D: 100% dos itens
-detectados. Falta o alerta `possible_missed_text` para linhas soltas (ex.: "I..."
-acima da fala, L90) e a medida de falso positivo.
+**Status:** ✅ feita em 2026-12-26.
+- Uma leitura sem crédito (confiança baixa e texto implausível) não esconde mais
+  um balão da busca de texto ausente, e é substituída quando o texto real é
+  encontrado. Conjunto D: 100% dos itens detectados.
+- Alerta `possible_missed_text`: tinta da cor do texto colada na unidade (até
+  10 px), fora dela e fora de qualquer outra unidade. A unidade vai para revisão,
+  e a linha não lida fica no original.
+- Medidas:
+  - Conjunto D: 0 alertas em 167 unidades, onde nenhum texto ficou de fora (0%
+    de falso positivo);
+  - *Pepper&Carrot* ep06: 8 de 77 unidades, entre elas o "I..." acima da fala e
+    as reticências iniciais fora da caixa;
+  - os casos em efeitos sobre a arte (CAW, BAM) já não são desenhados.
+- Fica registrado como motivo de revisão da unidade (`render.json`).
 
 **O que é:** um segundo detector, só de sinalização. Ele procura regiões com
 traço de texto (contraste alto, traços de largura regular, alinhamento em linha)
@@ -253,6 +262,23 @@ japonês/coreano/chinês quando houver fonte local.
 
 ### F4-10 — Desempenho em computador modesto
 
+**Status:** ✅ medido em 2026-12-26 (`scripts/bench_cpu.py`).
+- Configuração: Conjunto D em inglês (24 páginas, 108 itens), só CPU, sem modelo
+  de linguagem. O processo fica preso a 2 ou 4 núcleos (afinidade de CPU), num
+  computador de 24 threads.
+
+| Núcleos | Tempo por página | Tradução (24 pág.) | Renderização (24 pág.) | Memória máxima |
+|---:|---:|---:|---:|---:|
+| 2 | 8,3 s | 175 s | 23 s | 711 MB |
+| 4 | 4,5 s | 86 s | 22 s | 682 MB |
+
+- O resultado é o mesmo nos dois casos: 100% detectado, 97,2% desenhado e 0
+  pixel fora das máscaras. Nenhuma página foi recusada por tamanho.
+- O tempo da tradução inclui carregar o OCR e os pacotes, e é dominado pelo OCR.
+- **Configuração mínima recomendada:** 4 núcleos e 4 GB de RAM livres para
+  páginas comuns. Tiras longas de webtoon precisam de mais (L47).
+- A medida simula só o número de núcleos, não disco ou memória mais lentos.
+
 **O que é:** medir o Conjunto D só na CPU, sem GPU e sem modelo de linguagem:
 tempo por página, memória máxima e páginas recusadas por tamanho (regra 26).
 
@@ -272,13 +298,31 @@ localmente, e o relatório traz só os números.
 
 ### F4-12 — Avaliação humana
 
+**Status:** ✅ 2026-12-26: o proprietário avaliou o pacote e **aprovou** a
+tradução, com observações qualitativas, sem notas numéricas na planilha:
+- **Repetição do original:** o original diz duas vezes a mesma coisa
+  ("I-It's the Public Security Armed Forces...! The Public Security Armed Forces
+  are here!!"). O proprietário deixaria só uma, ajuste que faria à mão. A
+  tradução segue o original; condensar fica com o usuário (L93).
+- **Trecho perdido:** o começo da fala sumiu da tradução. A causa **não** foi o
+  tamanho do balão: o OCR leu "I-IT'S THE PUBLIC" como "I-TE UC" e o tradutor
+  descartou o trecho ilegível. A unidade já saiu marcada para revisão (L92).
+- **Balão pequeno:** reduzir a fonte. O ajuste automático já faz isso até o
+  mínimo legível; abaixo dele, sinaliza `overflow`, e o editor (PR #13) permite
+  mudar tamanho e área.
+- `scripts/human_eval.py make` sorteia as páginas com semente fixa e grava, para
+  cada uma, a original ao lado da traduzida, mais `avaliacao.csv` e `ROTEIRO.md`.
+- `scripts/human_eval.py summarize` mostra só médias e contagens.
+- Tudo fica numa pasta local, fora do Git.
+
 **O que é:** um roteiro curto de avaliação, numa planilha local em Markdown ou
 CSV, para o proprietário avaliar:
 - **Conjunto D:** 10 páginas sorteadas;
 - **Conjunto real livre:** 5 páginas;
 - **Obra privada:** 10 páginas.
 
-Cada página recebe nota de 1 a 5 em legibilidade, fidelidade, aparência da
+Cada página recebe nota de 1 a 5 em fidelidade, português (gramática e
+naturalidade), legibilidade, aparência da
 limpeza e preservação da arte.
 
 **O que precisa:** cerca de 1 hora do proprietário.
@@ -287,6 +331,10 @@ limpeza e preservação da arte.
 os problemas apontados viram tarefas ou limitações.
 
 ### F4-13 — Fechamento da fase
+
+**Status:** ✅ 2026-12-26, com todos os critérios de conclusão atendidos.
+Relatório final em `reports/2026-12-26_fase-4-final.md`. A tag v0.4.x espera a
+decisão D-05.
 
 **O que é:**
 - atualizar o ROADMAP (todos os itens da Fase 4), LIMITATIONS, README e o guia
@@ -304,7 +352,11 @@ os problemas apontados viram tarefas ou limitações.
    - Nas categorias difíceis (texto sobre arte, retícula, explosão), o número é
      relatado como está, com os motivos.
 3. Na obra privada, a cobertura é medida de novo depois de F4-03 a F4-08.
-   - A meta de 90% continua de pé.
+   - Por decisão do proprietário (2026-12-26), a meta de 90% vale para a
+     **tradução** (cobertura linguística) e **desconsidera efeitos sonoros e
+     onomatopeias** (classes `stylized_sfx` e `onomatopoeia`). A parte visual é
+     uma proposta automática que o usuário revisa e ajusta no editor (balão,
+     posição, tamanho, texto); a cobertura visual continua relatada.
    - Se não for atingida, o relatório mostra quantas unidades faltam e por quê.
    - O proprietário decide se aceita.
 4. A avaliação humana (F4-12) está feita pelo proprietário.
@@ -318,8 +370,8 @@ os problemas apontados viram tarefas ou limitações.
 |---|---|
 | 1. Conjunto D sem pixel fora das máscaras | ✅ 0 pixel; originais intactos |
 | 2. ≥ 90% nas categorias padrão | ✅ 100% (98,1% no total; 62,5% para texto direto sobre a arte, relatado) |
-| 3. Obra privada medida de novo | ⏳ pendente: o OCR é refeito (chave nova), umas 2 a 3 h de CPU no PC do proprietário |
-| 4. Avaliação humana | ⏳ pendente: D-10 |
+| 3. Obra privada medida de novo | ✅ 2026-12-26: cobertura linguística sem SFX de **95,9%** (962 de 1 003). Os 41 restantes ficaram iguais à origem por serem interjeições, nomes próprios, palavras inventadas ou lixo do OCR. Visual relatada: 77,4% sem SFX, 72,0% com SFX |
+| 4. Avaliação humana | ✅ aprovada pelo proprietário em 2026-12-26 (qualitativa, sem notas numéricas); observações em F4-12, L92 e L93 |
 | 5. Testes, Ruff, mypy, CI, documentação | ✅ nesta entrega |
 | 6. Sem recurso pago, licenças registradas | ✅ (*Pepper&Carrot* CC-BY 4.0, fora do Git) |
 

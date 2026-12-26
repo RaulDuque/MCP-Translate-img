@@ -77,9 +77,24 @@
 - [x] Validação dos três motores no mesmo conjunto: critério de adoção do híbrido, fallback explícito e perfis de hardware (§14-§16, §31).
 - [x] Eixo comum das linhas (L57) e pico de memória da renderização (§20, §21).
 - [x] Métricas de cobertura honestas, mantendo a histórica (§23, §24).
-- [ ] Meta de 90% de cobertura visual traduzível: veja o relatório da Fase 4, seção 004-C.
+- [x] Meta de 90%: por decisão do proprietário, vale para a tradução sem SFX: 95,9% na obra privada. Visual relatada: 77,4% (o usuário ajusta no editor).
 
-Estado das fases (004-C §26): fases 1 a 3 concluídas, com melhorias evolutivas; a Fase 4 está em desenvolvimento; as fases 5 a 7 estão planejadas e **não** foram implementadas antecipadamente.
+### Finalização (F4-01 a F4-13, plano em [proximos-passos/FASE_4.md](proximos-passos/FASE_4.md))
+- [x] F4-01: Conjunto D, com imagens variadas e sintéticas com gabarito (4 formatos, 6 balões, 6 fundos, 7 estilos, 6 degradações, 6 idiomas). Corrigiu 2 defeitos do OCR.
+- [x] F4-02: quadrinho real de licença livre (*Pepper&Carrot*, CC-BY 4.0), fora do Git, com chrF contra a tradução humana.
+- [x] F4-03: leitura-lixo não esconde balão; alerta `possible_missed_text`.
+- [x] F4-04: texto claro sobre escuro e texto colorido no mesmo nível do texto escuro.
+- [ ] F4-05: balões brancos sem contorno corrigidos; falta arte pintada e balão translúcido.
+- [ ] F4-06: área sobre o fundo liso para texto fora de balão; a hifenização depende de D-04.
+- [ ] F4-07: fila "confirmar leitura" no editor (Fase 6, D-02).
+- [ ] F4-08: interjeições e onomatopeias no glossário de SFX; faltam nomes próprios (L88).
+- [x] F4-09: auditoria de generalidade.
+- [x] F4-10: desempenho em computador modesto (2 núcleos: 8,3 s/página; 4 núcleos: 4,5 s/página; ~0,7 GB).
+- [ ] F4-11: referências visuais (D-03).
+- [x] F4-12: avaliação humana feita pelo proprietário (2026-12-26): tradução aprovada, com observações (L92, L93).
+- [x] F4-13: fechamento (relatório `reports/2026-12-26_fase-4-final.md`). A tag v0.4.x depende de D-05.
+
+Estado das fases (004-C §26): fases 1 a 4 concluídas, com melhorias evolutivas (a Fase 4 fechou em 2026-12-26 com os critérios de conclusão atendidos; F4-05 a F4-08 e F4-11 seguem como melhorias, e a tag depende de D-05); as fases 5 a 7 estão planejadas e **não** foram implementadas antecipadamente.
 
 ## Fase 5 — MCP Server, API REST e integração externa (planejada e autorizada)
 Outros projetos devem poder usar o motor sem a interface gráfica. Os contratos estão em [WEB_INTEGRATION.md](WEB_INTEGRATION.md).
