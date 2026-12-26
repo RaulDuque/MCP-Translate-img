@@ -435,10 +435,10 @@ def approve(project: Path, unit_id: str, *, expected_revision: int) -> dict[str,
 
     def change(cur: dict[str, Any], unit: Mapping[str, Any]) -> None:
         if unit.get("source_suspect") and not cur.get("source_text"):
-            raise InputValidationError(
-                f"{unit_id}: origem suspeita (provável arte lida pelo OCR); corrija o "
-                "texto de origem ou marque a unidade para preservar o original"
-            )
+            # Decisão do proprietário (2026-12-26): quem aprova olhou a imagem. A
+            # aprovação confirma a leitura do OCR como texto de origem (fica no
+            # histórico como origem revisada); não é preciso reescrevê-la.
+            cur["source_text"] = str(unit.get("source_text") or "")
         try:
             approve_current(cur, unit, unit_id)
         except TranslationInputError as exc:

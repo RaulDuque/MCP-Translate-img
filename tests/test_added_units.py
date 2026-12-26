@@ -115,3 +115,28 @@ def test_page_cuts_remove_bands_only_from_the_output(
         editor.set_page_cuts(out, pid, [[0, height + 9]])
     assert editor.set_page_cuts(out, pid, [])["cuts"] == []
     assert snapshot(work) == originals, "originais intactos"
+
+
+def test_approving_a_suspect_reading_confirms_it(
+    work_out: tuple[Path, Path, FakeEngine],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Quem aprova olhou a imagem: a aprovação confirma a leitura suspeita do OCR."""
+    _work, out, _engine = work_out
+    _pid, unit = _first(out)
+    real = editor._translation
+
+    def suspect(project: Path, manifest: object, page_id: str) -> dict[str, object]:
+        data = real(project, manifest, page_id)  # type: ignore[arg-type]
+        for u in data["units"]:
+            if u["id"] == unit["id"]:
+                u["source_suspect"] = True
+        return data
+
+    monkeypatch.setattr(editor, "_translation", suspect)
+    done = editor.approve(out, unit["id"], expected_revision=unit["revision"])
+    assert done["revision"] == unit["revision"] + 1
+    monkeypatch.undo()
+    view = editor.get_unit(out, unit["id"])
+    assert view["layers"]["ocr_corrected"] == view["layers"]["ocr_raw"]
+    assert view["approval_state"] == "valid"
