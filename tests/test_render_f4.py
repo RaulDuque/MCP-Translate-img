@@ -60,6 +60,7 @@ def test_borderless_white_bubble_is_cleaned_and_drawn() -> None:
     raster, result = render(image, units)
     (outcome,) = result.outcomes
     assert outcome.state in ("rendered", "review"), outcome.reasons
+    assert "possible_missed_text" not in outcome.reasons
     assert_preserved_outside(raster, result)
     art = ~dilate(white, 2)
     assert np.array_equal(result.final[art], raster.pixels[art]), "a arte não muda"
@@ -90,6 +91,7 @@ def test_unread_neighbour_line_is_left_intact() -> None:
     assert ink.sum() > 20, "a linha existe"
     after = result.final[y1:y2, x1:x2]
     assert np.array_equal(after[ink], before[ink]), "a tinta da linha não lida fica intacta"
+    assert "possible_missed_text" in outcome.reasons  # F4-03: vai para revisão
     assert_preserved_outside(raster, result)
 
 
@@ -147,3 +149,22 @@ def test_text_on_art_does_not_grow() -> None:
     geometry = validate_units(units, page_id=None, width=SIZE[0], height=SIZE[1])
     (bubble,) = detect_bubbles(rgb, list(geometry.units.values()))
     assert bubble.kind == "no_bubble" and "flat_room" not in bubble.alerts
+
+
+def test_missed_text_alert_ignores_text_of_another_unit() -> None:
+    """F4-03: a linha vizinha que já é outra unidade não é "texto não lido"."""
+    from mcp_translate_img.render.bubbles import detect_bubbles
+    from mcp_translate_img.render.geometry import validate_units
+    from mcp_translate_img.render.masks import build_masks
+    from mcp_translate_img.render.raster import unit_text_area
+
+    image, units, _, stray_box = _borderless_page(stray=True)
+    rgb = np.asarray(image)
+    (geom,) = validate_units(units, page_id=None, width=SIZE[0], height=SIZE[1]).units.values()
+    (bubble,) = detect_bubbles(rgb, [geom])
+    assert "possible_missed_text" in build_masks(rgb, geom, bubble).alerts
+    x1, y1, x2, y2 = stray_box
+    other = np.zeros(rgb.shape[:2], dtype=bool)
+    other[y1:y2, x1:x2] = True  # a linha "I..." como unidade conhecida
+    known = other & ~unit_text_area(geom, SIZE[1], SIZE[0])
+    assert "possible_missed_text" not in build_masks(rgb, geom, bubble, known_text=known).alerts

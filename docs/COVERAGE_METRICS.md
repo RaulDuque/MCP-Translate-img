@@ -69,7 +69,9 @@ resultado da limpeza.
 |---|---|
 | Cobertura total (histórica, Fase 4) | D / N |
 | Cobertura traduzível antiga (004-B) | D / (N − origem suspeita − idêntica). Mantida só para comparação |
-| **Cobertura visual do texto traduzível** (meta ≥ 90%) | D / T |
+| Cobertura visual do texto traduzível | D / T |
+| **Cobertura linguística sem SFX** (meta ≥ 90% da Fase 4, decisão do proprietário de 2026-12-26) | (L − L_sfx) / (T − T_sfx). Mede se o texto recebeu tradução; se ela está **correta** é medido pela avaliação humana (F4-12) |
+| Cobertura visual sem SFX (relatada) | (D − D_sfx) / (T − T_sfx), em que T_sfx e D_sfx são as unidades traduzíveis e desenhadas das classes `onomatopoeia` e `stylized_sfx`. SFX lido como `illegible` **continua** na conta: a classe não é trocada para melhorar a métrica |
 | Cobertura linguística | L / T |
 | Taxa de conclusão | (D + P) / (N − F − não renderizadas) |
 | Taxa de falha | (T − D) / T, detalhada por motivo e por classe |
