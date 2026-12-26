@@ -174,7 +174,8 @@
     <div class="e-units">
       <div class="e-head"><b id="e-ucount"></b>
         <label class="inline"><input type="checkbox" id="e-upending"> só pendentes</label>
-        <label class="inline"><input type="checkbox" id="e-uvisual"> visual pendente</label></div>
+        <label class="inline"><input type="checkbox" id="e-uvisual"> visual pendente</label>
+        <label class="inline"><input type="checkbox" id="e-uexcl"> excluídos</label></div>
       <div id="e-findbox" class="findbox hidden">
         <div class="row"><input id="f-needle" placeholder="buscar na tradução"><input id="f-repl" placeholder="substituir por"></div>
         <div class="row wrap"><label class="inline"><input type="checkbox" id="f-case"> diferenciar maiúsculas</label>
@@ -205,6 +206,8 @@
         <div class="row wrap">
           <button id="d-preserve" title="O balão fica com o texto original: nada é traduzido nem apagado nele">🚫 Não traduzir este balão</button>
           <button id="d-unpreserve" class="hidden">↺ Voltar a traduzir</button>
+          <button id="d-exclude" title="Detecção errada: a caixa some da imagem e da lista; a página fica com o original">🗑 Excluir balão</button>
+          <button id="d-include" class="hidden">↺ Restaurar balão</button>
         </div>
         <details id="d-look" class="look">
           <summary>Aparência (fonte, cor, posição)</summary>

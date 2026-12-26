@@ -581,6 +581,25 @@ class GuiBackend:
         )  # fmt: skip
 
     @_safe
+    def exclude(
+        self, project: str, unit_id: str, excluded: bool, expected_revision: int
+    ) -> dict[str, Any]:
+        """ "Excluir balão": detecção errada; não é texto, fica com o original e some da lista.
+
+        Grava a classe ``ocr_false_positive`` com preservação decidida pelo usuário.
+        ``excluded=False`` restaura (volta à classificação automática). Nada é apagado.
+        """
+        from mcp_translate_img import editor
+
+        return editor.set_classification(
+            Path(project),
+            unit_id,
+            expected_revision=int(expected_revision),
+            text_class="ocr_false_positive" if excluded else None,
+            preserve=True if excluded else None,
+        )
+
+    @_safe
     def approve_visual(self, project: str, unit_id: str, expected_version: int) -> dict[str, Any]:
         """E6: aprovação visual, separada da linguística."""
         from mcp_translate_img import editor

@@ -344,9 +344,10 @@ function drawBoxes() {
   const w = S.natural.w;
   const h = S.natural.h;
   if (!w || !h) { $("b-orig").innerHTML = ""; return; }
+  const showExcl = $("e-uexcl").checked;
   $("b-orig").innerHTML = S.units.map((u, i) => {
     const b = u.bbox;
-    if (!b) return "";
+    if (!b || excluded(u) !== showExcl) return "";
     return `<div class="bx ${unitKind(u)}${S.unit === u.id ? " on" : ""}" data-uid="${esc(u.id)}">
       <span>${i + 1}</span></div>`;
   }).join("");
@@ -402,9 +403,11 @@ function unitText(u) { return u.layers.reviewed || u.layers.effective || ""; }
 function renderUnits() {
   const only = $("e-upending").checked;
   const visualOnly = $("e-uvisual").checked;
-  const list = S.units.filter((u) => (!only || (u.status !== "skipped" && (u.needs_review || !approved(u))))
+  const showExcl = $("e-uexcl").checked;
+  const list = S.units.filter((u) => (showExcl ? excluded(u) : !excluded(u)) && (!only || (u.status !== "skipped" && (u.needs_review || !approved(u))))
     && (!visualOnly || visualPending(u)));
-  $("e-ucount").textContent = `${S.units.length} balões`;
+  const nExcl = S.units.filter(excluded).length;
+  $("e-ucount").textContent = `${S.units.length - nExcl} balões` + (nExcl ? ` (${nExcl} excluídos)` : "");
   $("e-unitlist").innerHTML = list.map((u) => {
     const i = S.units.indexOf(u) + 1;
     const tags = [];
@@ -425,6 +428,9 @@ function renderUnits() {
 }
 $("e-upending").onchange = renderUnits;
 $("e-uvisual").onchange = renderUnits;
+$("e-uexcl").onchange = () => { renderUnits(); drawBoxes(); };
+// "Excluir balão": detecção errada marcada pelo usuário (não é texto; fica o original).
+function excluded(u) { return u.text_class === "ocr_false_positive" && u.preserve === true; }
 // E6: desenhada e ainda sem aprovação visual (a linguística é independente).
 function visualPending(u) {
   const st = u.visual && u.visual.render_state;
@@ -464,7 +470,9 @@ function selectUnit(uid, scroll) {
   $("d-vapprove").disabled = vMarked;
   $("d-vunapprove").disabled = !vMarked;
   $("d-preserve").classList.toggle("hidden", u.preserve === true);
-  $("d-unpreserve").classList.toggle("hidden", u.preserve !== true);
+  $("d-unpreserve").classList.toggle("hidden", u.preserve !== true || excluded(u));
+  $("d-exclude").classList.toggle("hidden", excluded(u));
+  $("d-include").classList.toggle("hidden", !excluded(u));
   $("d-alts").innerHTML = "";
   $("d-histlist").innerHTML = "";
   if (u.layers.machine_styled && u.layers.reviewed && u.layers.reviewed !== u.layers.machine_styled) {
@@ -748,6 +756,13 @@ async function setPreserve(value, msg) {
 }
 $("d-preserve").onclick = () => setPreserve(true, "o balão vai ficar com o original; clique em Aplicar e renderizar");
 $("d-unpreserve").onclick = () => setPreserve(null, "o balão volta a ser traduzido; clique em Aplicar e renderizar");
+async function setExcluded(value, msg) {
+  const u = currentUnit(); if (!u) return;
+  const r = await call("exclude", S.project, u.id, value, u.revision);
+  if (r) { toast(msg, "ok"); await refreshPage(); }
+}
+$("d-exclude").onclick = () => setExcluded(true, "balão excluído (veja em \"excluídos\"); clique em Aplicar e renderizar");
+$("d-include").onclick = () => setExcluded(false, "balão restaurado; clique em Aplicar e renderizar");
 
 /* Menu do botão direito nos balões (imagem e lista): atalhos para as ações do painel.
    Cada item só "clica" no botão correspondente, com as mesmas confirmações. */
@@ -760,6 +775,8 @@ const CTX_ITEMS = [
   ["d-vunapprove", "Retirar aprovação visual"],
   ["d-preserve", "🚫 Não traduzir este balão"],
   ["d-unpreserve", "↺ Voltar a traduzir"],
+  ["d-exclude", "🗑 Excluir balão"],
+  ["d-include", "↺ Restaurar balão"],
   ["d-retr", "↻ Pedir nova tradução"],
   ["d-look", "🎨 Aparência (fonte, cor, posição)", "open"],
   ["d-hist", "🕘 Histórico"],

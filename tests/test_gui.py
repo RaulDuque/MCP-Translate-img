@@ -291,6 +291,16 @@ def test_do_not_translate_button_keeps_the_original_and_is_reversible(
     undone = backend.set_preserve(str(out), unit["id"], None, view["revision"])
     assert undone["ok"], undone
     assert backend.units(str(out), page["page_id"])["data"][0]["preserve"] is None
+
+    view = backend.units(str(out), page["page_id"])["data"][0]
+    gone = backend.exclude(str(out), unit["id"], True, view["revision"])
+    assert gone["ok"], gone
+    view = backend.units(str(out), page["page_id"])["data"][0]
+    assert (view["text_class"], view["preserve"]) == ("ocr_false_positive", True)
+    back = backend.exclude(str(out), unit["id"], False, view["revision"])
+    assert back["ok"], back
+    view = backend.units(str(out), page["page_id"])["data"][0]
+    assert (view["text_class"], view["preserve"]) == (None, None)
     assert snapshot(work) == originals
 
 
