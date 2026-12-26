@@ -316,6 +316,9 @@ renderizações anteriores são refeitas. Mudanças visíveis no `render.json`:
 - o balão `no_bubble` pode trazer o alerta `flat_room` (área de composição
   ampliada sobre o fundo liso).
 
+Depois, `phase4-f2`: a unidade pode ter o motivo `possible_missed_text` (tinta
+de texto colada na unidade e fora de todas as unidades; provável linha não lida).
+
 Na análise, `ocr_second_pass.version` passou para `3`. A busca de texto ausente
 pode registrar `replaced_regions`: uma leitura sem crédito substituída pelo texto
 encontrado. A classificação de texto está na versão `3` (sílaba repetida colada,

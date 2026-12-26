@@ -129,6 +129,7 @@ def build_masks(
     tolerance: float = INK_TOLERANCE,
     add: Sequence[Sequence[Point]] = (),
     subtract: Sequence[Sequence[Point]] = (),
+    known_text: Mask | None = None,
 ) -> UnitMasks:
     """Máscaras da unidade, calculadas num recorte em volta dela (004-C §21).
 
@@ -149,8 +150,9 @@ def build_masks(
         return [[(px - x0, py - y0) for px, py in poly] for poly in polys]
 
     text_area = unit_text_area(unit, height, width, origin=(x0, y0), size=(y1 - y0, x1 - x0))
+    known = None if known_text is None else known_text[y0:y1, x0:x1]
     masks = _build_local(rgb[y0:y1, x0:x1], unit, local, text_area, pad,
-                         tolerance, moved(add), moved(subtract))  # fmt: skip
+                         tolerance, moved(add), moved(subtract), known)  # fmt: skip
     for name in ("authorized", "removal"):
         full = np.zeros((height, width), dtype=bool)
         full[y0:y1, x0:x1] = getattr(masks, name)
@@ -168,6 +170,7 @@ def _build_local(
     tolerance: float,
     add: Sequence[Sequence[Point]],
     subtract: Sequence[Sequence[Point]],
+    known_text: Mask | None = None,
 ) -> UnitMasks:
     height, width = rgb.shape[:2]
     if bubble.flat:
@@ -180,6 +183,7 @@ def _build_local(
         return UnitMasks(unit.id, authorized, np.zeros_like(authorized), bubble.usable,
                          ["no_background_estimate", "empty_mask"])  # fmt: skip
     flat = bubble.flat
+    foreign = 0
     if flat:
         # Balão de fundo liso: tinta = tudo o que se afasta da cor do fundo.
         bg = np.array(bubble.background[:3], dtype=np.float64)
@@ -188,11 +192,17 @@ def _build_local(
         method = "background_distance"
     else:
         # Fundo texturizado/arte: tinta = cores presentes no texto e ausentes no anel.
-        ink, bg_dist, method = _ink_by_palette(rgb, text_area, authorized, tolerance)
+        probe = dilate(text_area, MISSED_TEXT_REACH)
+        ink, bg_dist, method = _ink_by_palette(rgb, text_area, authorized | probe, tolerance)
         # F4-05: só a tinta que toca o texto da unidade. Uma linha vizinha que o OCR
         # não leu (ou a ponta de outro texto) fica como está: apagá-la em parte
         # estragaria o original sem pôr tradução no lugar.
-        ink = own_strokes(ink, text_area)
+        own = own_strokes(ink, text_area)
+        stray = ink & ~own
+        if known_text is not None and known_text.any():
+            stray &= ~dilate(known_text, 3)  # texto de outra unidade já lida
+        foreign = int(stray.sum())
+        ink = own & authorized
     # Antialiasing e contornos finos: amplia por tolerância menor, sem tocar o fundo.
     soft = (bg_dist > tolerance / 3) & dilate(ink, 2) & authorized
     removal = dilate(ink | soft, 1) & authorized & (bg_dist > tolerance / 4)
@@ -235,6 +245,11 @@ def _build_local(
             removal &= bubble.interior
             authorized &= bubble.interior
     alerts: list[str] = [] if flat else ["textured_background"]
+    if foreign >= MISSED_TEXT_MIN_PIXELS:
+        # F4-03: tinta da cor do texto colada na unidade e fora dela (ex.: "I..."
+        # acima da fala). Provável linha que o OCR não leu: fica no original e a
+        # unidade vai para revisão.
+        alerts.append("possible_missed_text")
     count = int(removal.sum())
     # Máscara excessiva: medida na TINTA (não no halo ampliado), ou na remoção manual.
     measured = count if manual else ink_count
@@ -270,6 +285,10 @@ def _kmeans(samples: NDArray[np.float64], k: int) -> NDArray[np.float64]:
 
 #: F4-05: anel com esta fração na cor do fundo = área praticamente lisa.
 NEAR_FLAT_SHARE = 0.95
+#: F4-03: pixels de tinta alheia (perto da unidade, fora dela) que geram alerta.
+MISSED_TEXT_MIN_PIXELS = 15
+#: F4-03: até onde (px) se procura essa tinta em volta do texto (o anel da paleta).
+MISSED_TEXT_REACH = 10
 #: F4-05: fração mínima de um traço de tinta dentro do texto da unidade.
 OWN_STROKE_SHARE = 0.3
 

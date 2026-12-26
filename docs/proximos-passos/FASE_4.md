@@ -103,11 +103,20 @@ repositório (regra 19).
 
 ### F4-03 — Detectar texto que o OCR não encontrou
 
-**Status:** 🟡 parcial (2026-12-26). Uma leitura sem crédito (confiança baixa e
-texto implausível) não esconde mais um balão da busca de texto ausente, e é
-substituída quando o texto real é encontrado. Conjunto D: 100% dos itens
-detectados. Falta o alerta `possible_missed_text` para linhas soltas (ex.: "I..."
-acima da fala, L90) e a medida de falso positivo.
+**Status:** ✅ feita em 2026-12-26.
+- Uma leitura sem crédito (confiança baixa e texto implausível) não esconde mais
+  um balão da busca de texto ausente, e é substituída quando o texto real é
+  encontrado. Conjunto D: 100% dos itens detectados.
+- Alerta `possible_missed_text`: tinta da cor do texto colada na unidade (até
+  10 px), fora dela e fora de qualquer outra unidade. A unidade vai para revisão,
+  e a linha não lida fica no original.
+- Medidas:
+  - Conjunto D: 0 alertas em 167 unidades, onde nenhum texto ficou de fora (0%
+    de falso positivo);
+  - *Pepper&Carrot* ep06: 8 de 77 unidades, entre elas o "I..." acima da fala e
+    as reticências iniciais fora da caixa;
+  - os casos em efeitos sobre a arte (CAW, BAM) já não são desenhados.
+- Fica registrado como motivo de revisão da unidade (`render.json`).
 
 **O que é:** um segundo detector, só de sinalização. Ele procura regiões com
 traço de texto (contraste alto, traços de largura regular, alinhamento em linha)

@@ -827,9 +827,11 @@ def _render_unit(
         cleaned = CleanResult("none", True, "complemento: original mantido", 0.0, 0)
         outcome.clean = cleaned
     else:
+        own_text = unit_text_area(geom, height, width)
         masks = build_masks(
             rgb, geom, bubble,
             add=ov.removal_add if ov else (), subtract=ov.removal_subtract if ov else (),
+            known_text=None if page_text is None else page_text & ~own_text,
         )  # fmt: skip
         outcome.masks = masks
         if not masks.ok:
@@ -927,6 +929,8 @@ def _render_unit(
         outcome.reasons.append("experimental_model")
     if complement:
         outcome.reasons.append("complementary_translation")
+    if "possible_missed_text" in masks.alerts and not approved:
+        outcome.reasons.append("possible_missed_text")
     if outcome.reasons:
         outcome.state = "review"
     return outcome
