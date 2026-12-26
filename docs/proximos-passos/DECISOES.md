@@ -15,7 +15,7 @@ e as demais seguem.
 | D-07 | Onde rodar a versão web | computador próprio / servidor próprio / provedor | F7 | pendente |
 | D-08 | Apagar o Gemma 4 26B, que não é usado, de `local-llm` | sim / não | — | pendente |
 | D-09 | Pacotes de tradução sem licença declarada (ja, ko, en→es do Argos) | manter desligados / remover do catálogo | F4-09 | pendente |
-| D-10 | Fazer a avaliação humana (cerca de 1 hora) | quando houver tempo | F4-12 | pendente |
+| D-10 | Fazer a avaliação humana (cerca de 1 hora) | quando houver tempo | F4-12 | **feita** (2026-12-26): aprovada, com observações |
 | D-11 | Aceitar a Fase 4 se a obra privada ficar abaixo de 90% | aceitar com o relatório / continuar | F4-13 | **decidida** (2026-12-26): a meta é a tradução; o visual é ajustado pelo usuário |
 
 **Já decidido:**

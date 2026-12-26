@@ -298,7 +298,18 @@ localmente, e o relatório traz só os números.
 
 ### F4-12 — Avaliação humana
 
-**Status:** 🟡 ferramenta pronta (2026-12-26), falta a avaliação.
+**Status:** ✅ 2026-12-26: o proprietário avaliou o pacote e **aprovou** a
+tradução, com observações qualitativas, sem notas numéricas na planilha:
+- **Repetição do original:** o original diz duas vezes a mesma coisa
+  ("I-It's the Public Security Armed Forces...! The Public Security Armed Forces
+  are here!!"). O proprietário deixaria só uma, ajuste que faria à mão. A
+  tradução segue o original; condensar fica com o usuário (L93).
+- **Trecho perdido:** o começo da fala sumiu da tradução. A causa **não** foi o
+  tamanho do balão: o OCR leu "I-IT'S THE PUBLIC" como "I-TE UC" e o tradutor
+  descartou o trecho ilegível. A unidade já saiu marcada para revisão (L92).
+- **Balão pequeno:** reduzir a fonte. O ajuste automático já faz isso até o
+  mínimo legível; abaixo dele, sinaliza `overflow`, e o editor (PR #13) permite
+  mudar tamanho e área.
 - `scripts/human_eval.py make` sorteia as páginas com semente fixa e grava, para
   cada uma, a original ao lado da traduzida, mais `avaliacao.csv` e `ROTEIRO.md`.
 - `scripts/human_eval.py summarize` mostra só médias e contagens.
@@ -320,6 +331,10 @@ limpeza e preservação da arte.
 os problemas apontados viram tarefas ou limitações.
 
 ### F4-13 — Fechamento da fase
+
+**Status:** ✅ 2026-12-26, com todos os critérios de conclusão atendidos.
+Relatório final em `reports/2026-12-26_fase-4-final.md`. A tag v0.4.x espera a
+decisão D-05.
 
 **O que é:**
 - atualizar o ROADMAP (todos os itens da Fase 4), LIMITATIONS, README e o guia
@@ -356,7 +371,7 @@ os problemas apontados viram tarefas ou limitações.
 | 1. Conjunto D sem pixel fora das máscaras | ✅ 0 pixel; originais intactos |
 | 2. ≥ 90% nas categorias padrão | ✅ 100% (98,1% no total; 62,5% para texto direto sobre a arte, relatado) |
 | 3. Obra privada medida de novo | ✅ 2026-12-26: cobertura linguística sem SFX de **95,9%** (962 de 1 003). Os 41 restantes ficaram iguais à origem por serem interjeições, nomes próprios, palavras inventadas ou lixo do OCR. Visual relatada: 77,4% sem SFX, 72,0% com SFX |
-| 4. Avaliação humana | ⏳ pendente: D-10 |
+| 4. Avaliação humana | ✅ aprovada pelo proprietário em 2026-12-26 (qualitativa, sem notas numéricas); observações em F4-12, L92 e L93 |
 | 5. Testes, Ruff, mypy, CI, documentação | ✅ nesta entrega |
 | 6. Sem recurso pago, licenças registradas | ✅ (*Pepper&Carrot* CC-BY 4.0, fora do Git) |
 
