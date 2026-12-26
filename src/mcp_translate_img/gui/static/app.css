@@ -166,3 +166,10 @@ label.inline input { width: auto; }
 .modal-box .row { justify-content: flex-end; }
 .box.wide { margin-top: 12px; max-width: 900px; align-items: stretch; }
 .box .fld { display: flex; flex-direction: column; gap: 3px; color: var(--muted); font-size: 12px; }
+.findbox { border: 1px solid var(--line); border-radius: 6px; padding: 6px; margin: 4px 0; }
+.findbox input:not([type]) { flex: 1; min-width: 0; }
+.findbox label.hit { display: flex; flex-direction: row; gap: 6px; align-items: flex-start;
+  cursor: pointer; text-align: left; margin: 3px 0; }
+.findbox label.hit input { margin-top: 2px; flex: none; width: auto; }
+.findbox mark { background: rgba(255, 200, 0, 0.35); color: inherit; border-radius: 2px; }
+.hist .restore { margin-left: 6px; }

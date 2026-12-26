@@ -388,7 +388,9 @@ $("e-apply").onclick = async () => {
 function unitText(u) { return u.layers.reviewed || u.layers.effective || ""; }
 function renderUnits() {
   const only = $("e-upending").checked;
-  const list = S.units.filter((u) => !only || (u.status !== "skipped" && (u.needs_review || !approved(u))));
+  const visualOnly = $("e-uvisual").checked;
+  const list = S.units.filter((u) => (!only || (u.status !== "skipped" && (u.needs_review || !approved(u))))
+    && (!visualOnly || visualPending(u)));
   $("e-ucount").textContent = `${S.units.length} balões`;
   $("e-unitlist").innerHTML = list.map((u) => {
     const i = S.units.indexOf(u) + 1;
@@ -398,6 +400,7 @@ function renderUnits() {
     if (u.status === "skipped") tags.push('<span class="tag">mantida</span>');
     if (u.source_suspect) tags.push('<span class="tag bad">OCR suspeito</span>');
     if (u.pending_refresh) tags.push('<span class="tag">aplicar</span>');
+    if (u.visual && u.visual.mark === "approved") tags.push('<span class="tag ok">visual ✔</span>');
     if (u.visual && u.visual.render_state) tags.push(`<span class="tag">${esc(u.visual.render_state)}</span>`);
     return `<div class="unit${S.unit === u.id ? " on" : ""}" data-uid="${esc(u.id)}">
       <div class="src">${i}. ${esc(u.layers.ocr_corrected || u.layers.ocr_raw)}</div>
@@ -407,6 +410,13 @@ function renderUnits() {
   document.querySelectorAll(".unit").forEach((el) => { el.onclick = () => selectUnit(el.dataset.uid, false); });
 }
 $("e-upending").onchange = renderUnits;
+$("e-uvisual").onchange = renderUnits;
+// E6: desenhada e ainda sem aprovação visual (a linguística é independente).
+function visualPending(u) {
+  const st = u.visual && u.visual.render_state;
+  return (st === "rendered" || st === "review") && !(u.visual && u.visual.mark === "approved");
+}
+function visualVersion(u) { return (u.visual && u.visual.version) || 0; }
 
 function selectUnit(uid, scroll) {
   S.unit = uid;
@@ -435,6 +445,9 @@ function selectUnit(uid, scroll) {
     ? `<b>Motivos:</b> ${esc(reasons.concat(checks).join(" · "))}` : "";
   $("d-approve").disabled = approved(u);
   $("d-unapprove").disabled = !approved(u);
+  const vMarked = !!(u.visual && u.visual.mark === "approved");
+  $("d-vapprove").disabled = vMarked;
+  $("d-vunapprove").disabled = !vMarked;
   $("d-alts").innerHTML = "";
   $("d-histlist").innerHTML = "";
   if (u.layers.machine_styled && u.layers.reviewed && u.layers.reviewed !== u.layers.machine_styled) {
@@ -479,9 +492,63 @@ $("d-retr").onclick = async () => {
 $("d-hist").onclick = async () => {
   const u = currentUnit(); if (!u) return;
   const h = await call("history", S.project, u.id);
-  $("d-histlist").innerHTML = (h || []).map((e) =>
-    `<div>rev. ${esc(e.revision)} · ${esc(e.at || e.time || "")} · ${esc(e.action || e.kind || "")}: ${esc(e.final_translation || e.source_text || "")}</div>`).join("") ||
-    "<div>sem histórico</div>";
+  $("d-histlist").innerHTML = (h || []).map((e) => {
+    const st = e.state || {};
+    const text = st.final_translation || st.source_text || e.final_translation || e.source_text || "";
+    return `<div>rev. ${esc(e.revision)} · ${esc(e.at || e.time || "")} · ${esc(e.action || e.kind || "")}: ${esc(text)}` +
+      `<button class="small restore" data-rev="${esc(e.revision)}">restaurar</button></div>`;
+  }).join("") || "<div>sem histórico</div>";
+  document.querySelectorAll("#d-histlist .restore").forEach((b) => {
+    b.onclick = async () => {
+      const cur = currentUnit(); if (!cur) return;
+      const ok = await confirmBox(`Restaurar a versão ${b.dataset.rev}? A versão atual continua no histórico.`);
+      if (!ok) return;
+      const r = await call("restore", S.project, cur.id, Number(b.dataset.rev), cur.revision);
+      if (r) { toast(`versão ${b.dataset.rev} restaurada; aplique a página`, "ok"); await refreshPage(); $("d-hist").click(); }
+    };
+  });
+};
+$("d-vapprove").onclick = async () => {
+  const u = currentUnit(); if (!u) return;
+  const r = await call("approve_visual", S.project, u.id, visualVersion(u));
+  if (r) { toast("aprovação visual registrada", "ok"); refreshPage(); }
+};
+$("d-vunapprove").onclick = async () => {
+  const u = currentUnit(); if (!u) return;
+  const r = await call("unapprove_visual", S.project, u.id, visualVersion(u));
+  if (r) { toast("aprovação visual retirada"); refreshPage(); }
+};
+
+/* E13: buscar e substituir no projeto inteiro, com prévia e confirmação. */
+$("e-find").onclick = () => { $("e-findbox").classList.toggle("hidden"); $("f-needle").focus(); };
+function markHits(text, needle, cased) {
+  if (!needle) return esc(text);
+  const hay = cased ? text : text.toLowerCase();
+  const key = cased ? needle : needle.toLowerCase();
+  let out = "", i = 0, j;
+  while ((j = hay.indexOf(key, i)) >= 0) { out += esc(text.slice(i, j)) + `<mark>${esc(text.slice(j, j + key.length))}</mark>`; i = j + key.length; }
+  return out + esc(text.slice(i));
+}
+$("f-search").onclick = async () => {
+  const needle = $("f-needle").value, cased = $("f-case").checked;
+  const hits = needle ? await call("search", S.project, needle, cased) : [];
+  if (hits === null || hits === undefined) return;
+  $("f-results").innerHTML = hits.length ? hits.map((h) =>
+    `<label class="hit"><input type="checkbox" checked value="${esc(h.id)}"><span><b>${esc(h.id)}</b>: ${markHits(h.text, needle, cased)}</span></label>`).join("")
+    : "<div>nenhuma ocorrência</div>";
+  $("f-replace").disabled = !hits.length;
+};
+$("f-replace").onclick = async () => {
+  const ids = [...document.querySelectorAll("#f-results input:checked")].map((x) => x.value);
+  if (!ids.length) { toast("nenhuma ocorrência marcada", "bad"); return; }
+  const needle = $("f-needle").value, repl = $("f-repl").value;
+  const ok = await confirmBox(`Substituir "${needle}" por "${repl}" em ${ids.length} unidade(s)? Cada troca fica no histórico e a aprovação delas é retirada.`);
+  if (!ok) return;
+  const r = await call("replace", S.project, needle, repl, ids, $("f-case").checked);
+  if (r) {
+    toast(`trocadas: ${r.done.length}; puladas: ${r.skipped.length}; conflitos: ${r.conflicts.length}`, r.partial ? "" : "ok");
+    $("f-results").innerHTML = ""; $("f-replace").disabled = true; refreshPage();
+  }
 };
 
 document.addEventListener("keydown", (e) => {

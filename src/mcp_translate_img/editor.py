@@ -35,6 +35,7 @@ from __future__ import annotations
 import fnmatch
 import io
 import json
+import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -291,7 +292,11 @@ def history(project: Path, unit_id: str) -> list[dict[str, Any]]:
 def search(
     project: Path, needle: str, *, layer: str = "effective", case_sensitive: bool = False
 ) -> list[dict[str, Any]]:
-    """Busca em uma camada de texto de todas as páginas traduzidas."""
+    """Busca em uma camada de texto de todas as páginas traduzidas.
+
+    ``layer="current"`` é o que o revisor vê: a revisada, se houver, senão a
+    efetiva (a revisada só vira efetiva quando a página é aplicada).
+    """
     out = []
     key = needle if case_sensitive else needle.casefold()
     for page in list_pages(project):
@@ -300,7 +305,11 @@ def search(
         except InputValidationError:
             continue
         for view in units:
-            text = view["layers"].get(layer) or ""
+            layers = view["layers"]
+            if layer == "current":
+                text = layers.get("reviewed") or layers.get("effective") or ""
+            else:
+                text = layers.get(layer) or ""
             if key in (text if case_sensitive else text.casefold()):
                 out.append({"id": view["id"], "revision": view["revision"], "text": text})
     return out
@@ -497,6 +506,34 @@ def _bulk(
             skipped.append({"id": uid, "reason": str(exc)})
     return {"done": done, "skipped": skipped, "conflicts": conflicts,
             "requested": total, "partial": len(done) != total}  # fmt: skip
+
+
+def replace_text(
+    project: Path,
+    needle: str,
+    replacement: str,
+    *,
+    ids: Iterable[str] | None = None,
+    case_sensitive: bool = False,
+) -> dict[str, Any]:
+    """Buscar e substituir (E13) na tradução de todas as páginas.
+
+    Cada troca é uma edição comum (``edit_translation``), com histórico e na
+    revisão em que a unidade foi lida; a aprovação da unidade é retirada, porque
+    o texto mudou. ``ids`` limita às ocorrências que o revisor confirmou.
+    """
+    if not needle:
+        raise InputValidationError("informe o texto a buscar")
+    pattern = re.compile(re.escape(needle), 0 if case_sensitive else re.IGNORECASE)
+    wanted = None if ids is None else set(ids)
+    hits = [h for h in search(project, needle, layer="current", case_sensitive=case_sensitive)
+            if wanted is None or h["id"] in wanted]  # fmt: skip
+    new_text = {h["id"]: pattern.sub(lambda _m: replacement, h["text"]) for h in hits}
+
+    def action(project: Path, uid: str, *, expected_revision: int) -> dict[str, Any]:
+        return edit_translation(project, uid, new_text[uid], expected_revision=expected_revision)
+
+    return _bulk(project, [(h["id"], h["revision"]) for h in hits], action)
 
 
 def approve_page(project: Path, page_id: str) -> dict[str, Any]:

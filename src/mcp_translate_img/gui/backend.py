@@ -497,6 +497,51 @@ class GuiBackend:
         return editor.history(Path(project), unit_id)
 
     @_safe
+    def restore(self, project: str, unit_id: str, revision: int,
+                expected_revision: int) -> dict[str, Any]:  # fmt: skip
+        """E10: volta uma versão do histórico (cria uma versão nova; nada se perde)."""
+        from mcp_translate_img import editor
+
+        return editor.restore(Path(project), unit_id, int(revision),
+                              expected_revision=int(expected_revision))  # fmt: skip
+
+    @_safe
+    def approve_visual(self, project: str, unit_id: str, expected_version: int) -> dict[str, Any]:
+        """E6: aprovação visual, separada da linguística."""
+        from mcp_translate_img import editor
+
+        return editor.approve_visual(Path(project), unit_id,
+                                     expected_version=int(expected_version))  # fmt: skip
+
+    @_safe
+    def unapprove_visual(self, project: str, unit_id: str,
+                         expected_version: int) -> dict[str, Any]:  # fmt: skip
+        from mcp_translate_img import editor
+
+        return editor.unapprove_visual(Path(project), unit_id,
+                                       expected_version=int(expected_version))  # fmt: skip
+
+    @_safe
+    def search(self, project: str, needle: str, case_sensitive: bool = False) -> list[Any]:
+        """E13: ocorrências na tradução de todas as páginas (prévia da troca)."""
+        from mcp_translate_img import editor
+
+        if not needle:
+            return []
+        return editor.search(Path(project), needle, layer="current",
+                             case_sensitive=bool(case_sensitive))  # fmt: skip
+
+    @_safe
+    def replace(self, project: str, needle: str, replacement: str, ids: list[str],
+                case_sensitive: bool = False) -> dict[str, Any]:  # fmt: skip
+        """E13: troca só nas unidades confirmadas; cada troca é uma edição com histórico."""
+        from mcp_translate_img import editor
+
+        return editor.replace_text(Path(project), needle, replacement,
+                                   ids=[str(i) for i in ids],
+                                   case_sensitive=bool(case_sensitive))  # fmt: skip
+
+    @_safe
     def apply_page(self, project: str, page_id: str) -> dict[str, Any]:
         """Aplica as edições da página (retomada só dela) e a renderiza de novo."""
         path = Path(project)

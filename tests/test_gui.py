@@ -227,3 +227,46 @@ def test_edit_and_approve_through_the_editor_contract(
     assert render[:3] == ["project", "render", str(out)]
     assert resume[resume.index("--input") + 1] == str(work.resolve())
     assert snapshot(work) == originals, "originais intactos"
+
+
+def test_restore_visual_approval_and_replace_from_the_window(
+    tmp_path: Path, work_out: tuple[Path, Path, FakeEngine]
+) -> None:
+    """F6-03, F6-04 e F6-05: aprovação visual, buscar e substituir, restaurar versão."""
+    work, out, _ = work_out
+    originals = snapshot(work)
+    backend, _ = _backend(tmp_path)
+    page = backend.pages(str(out))["data"][0]
+    unit = backend.units(str(out), page["page_id"])["data"][0]
+
+    first = backend.edit_translation(str(out), unit["id"], "Olá, Mundo", unit["revision"])["data"]
+    second = backend.edit_translation(str(out), unit["id"], "Oi, Mundo", first["revision"])["data"]
+    restored = backend.restore(str(out), unit["id"], first["revision"], second["revision"])
+    assert restored["ok"], restored
+    view = backend.units(str(out), page["page_id"])["data"][0]
+    assert view["layers"]["reviewed"] == "Olá, Mundo"
+    stale = backend.restore(str(out), unit["id"], first["revision"], second["revision"])
+    assert stale["ok"] is False, "revisão esperada antiga é recusada"
+
+    hits = backend.search(str(out), "mundo")["data"]
+    assert [h["id"] for h in hits] == [unit["id"]]
+    assert backend.search(str(out), "mundo", True)["data"] == []
+    replaced = backend.replace(str(out), "MUNDO", "Planeta", [unit["id"]])["data"]
+    assert len(replaced["done"]) == 1 and not replaced["partial"]
+    view = backend.units(str(out), page["page_id"])["data"][0]
+    assert view["layers"]["reviewed"] == "Olá, Planeta"
+    actions = [h["action"] for h in backend.history(str(out), unit["id"])["data"]]
+    assert actions[-1] == "edit_translation", "a troca entra no histórico"
+    assert backend.replace(str(out), "Planeta", "X", [])["data"]["requested"] == 0
+
+    marked = backend.approve_visual(str(out), unit["id"], view["visual"]["version"] or 0)
+    assert marked["ok"], marked
+    view = backend.units(str(out), page["page_id"])["data"][0]
+    assert view["visual"]["mark"] == "approved"
+    assert view["approval_state"] != "valid", "a visual não aprova o conteúdo"
+    wrong = backend.unapprove_visual(str(out), unit["id"], marked["data"]["version"] + 3)
+    assert wrong["ok"] is False
+    back = backend.unapprove_visual(str(out), unit["id"], marked["data"]["version"])
+    assert back["ok"], back
+    assert backend.units(str(out), page["page_id"])["data"][0]["visual"]["mark"] is None
+    assert snapshot(work) == originals

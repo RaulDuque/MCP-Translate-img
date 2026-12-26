@@ -162,6 +162,7 @@
         <button id="e-zoomout">−</button><button id="e-zoom" title="Ajustar à largura">100%</button><button id="e-zoomin">＋</button>
         <span class="sep"></span>
         <button id="e-approvepage">✔ Aprovar página</button>
+        <button id="e-find" title="Buscar e substituir no projeto inteiro">🔍 Buscar e substituir</button>
         <button id="e-apply" class="primary" title="Reprocessa e renderiza só esta página">⟳ Aplicar e renderizar</button>
       </div>
       <div class="e-stage" id="e-stage">
@@ -172,7 +173,14 @@
     </div>
     <div class="e-units">
       <div class="e-head"><b id="e-ucount"></b>
-        <label class="inline"><input type="checkbox" id="e-upending"> só pendentes</label></div>
+        <label class="inline"><input type="checkbox" id="e-upending"> só pendentes</label>
+        <label class="inline"><input type="checkbox" id="e-uvisual"> visual pendente</label></div>
+      <div id="e-findbox" class="findbox hidden">
+        <div class="row"><input id="f-needle" placeholder="buscar na tradução"><input id="f-repl" placeholder="substituir por"></div>
+        <div class="row wrap"><label class="inline"><input type="checkbox" id="f-case"> diferenciar maiúsculas</label>
+          <button id="f-search" class="small">Buscar</button><button id="f-replace" class="small primary" disabled>Substituir marcadas</button></div>
+        <div id="f-results" class="hist"></div>
+      </div>
       <div id="e-unitlist" class="unitlist"></div>
       <div id="e-detail" class="detail hidden">
         <div class="badges" id="d-badges"></div>
@@ -188,6 +196,10 @@
           <select id="d-engine"><option value="">motor do projeto</option><option value="fast">rápido</option><option value="contextual">modelo local</option></select>
           <button id="d-retr">Pedir nova tradução</button>
           <button id="d-hist">Histórico</button>
+        </div>
+        <div class="row wrap">
+          <button id="d-vapprove" title="Aprovação visual: a aparência da página está certa">✔ Aprovar visual</button>
+          <button id="d-vunapprove">Retirar aprovação visual</button>
         </div>
         <div id="d-alts" class="alts"></div>
         <div id="d-reasons" class="reasons"></div>
