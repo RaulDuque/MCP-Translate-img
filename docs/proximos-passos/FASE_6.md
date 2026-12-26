@@ -4,9 +4,10 @@
 - **Primeira entrega feita** (PR #11, `docs/GUI.md`): janela, `.exe`, novo
   projeto, tarefas com progresso, editor de texto com caixas sobre os balões,
   aprovação, aplicar e renderizar a página, exportação e modelos.
-- **Segunda entrega** (2026-12-26): F6-03 (aprovação visual e filtro), F6-04
-  (buscar e substituir) e F6-05 (restaurar versão).
-- **Requisitos já atendidos:** E1, E2, E3, E5, E6, E7, E10, E11, E12, E13, E14,
+- **Segunda entrega** (2026-12-26): F6-02 (prévia em memória), F6-03
+  (aprovação visual e filtro), F6-04 (buscar e substituir) e F6-05 (restaurar
+  versão).
+- **Requisitos já atendidos:** E1, E2, E3, E4, E5, E6, E7, E10, E11, E12, E13, E14,
   E15, E16 e E17 ([EDITOR_REQUIREMENTS.md](../EDITOR_REQUIREMENTS.md)).
 
 ## Tarefas
@@ -14,7 +15,7 @@
 | ID | Tarefa | O que precisa | Pronto quando |
 |---|---|---|---|
 | F6-01 | **Ajustes visuais na janela (E8/E9):** fonte, tamanho, cor, contorno, posição, rotação e área do balão, arrastando sobre a imagem. Grava no projeto pela API `visual set`, não no navegador (resolve L69 na janela). | Editor do lado a lado como base (JS próprio) | Ajuste gravado com revisão esperada, desfazer e teste |
-| F6-02 | **Prévia em memória (E4):** ver a página com a mudança antes de aplicar, usando `preview_page`. | API existente | Prévia em menos de 2 s numa página comum; páginas virtuais tratadas (L63) |
+| F6-02 | ✅ **Prévia em memória (E4):** ver a página com a mudança antes de aplicar, usando `preview_page`. | API existente | Prévia em menos de 2 s numa página comum; páginas virtuais tratadas (L63) |
 | F6-03 | ✅ **Aprovação visual (E6)** separada da linguística. | API existente | Estados visíveis na lista e filtro "visual pendente" |
 | F6-04 | ✅ **Buscar e substituir (E13)** no projeto inteiro, com prévia da lista de ocorrências. | API do editor | Cada troca é uma edição com histórico |
 | F6-05 | ✅ **Restaurar versão** pelo histórico (E10 completo) | `editor.restore` | Botão "restaurar" com revisão esperada |

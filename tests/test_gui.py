@@ -270,3 +270,27 @@ def test_restore_visual_approval_and_replace_from_the_window(
     assert back["ok"], back
     assert backend.units(str(out), page["page_id"])["data"][0]["visual"]["mark"] is None
     assert snapshot(work) == originals
+
+
+def test_preview_in_memory_uses_pending_edits_and_writes_nothing(
+    tmp_path: Path, work_out: tuple[Path, Path, FakeEngine]
+) -> None:
+    """F6-02 (E4): prévia com a edição salva e ainda não aplicada, mais a da caixa."""
+    work, out, _ = work_out
+    backend, _ = _backend(tmp_path)
+    backend.set_input(str(out), str(work))
+    page = backend.pages(str(out))["data"][0]
+    unit = backend.units(str(out), page["page_id"])["data"][0]
+    backend.edit_translation(str(out), unit["id"], "salva e não aplicada", unit["revision"])
+    before = snapshot(out)
+    result = backend.preview(str(out), page["page_id"], {})
+    assert result["ok"], result
+    data = result["data"]
+    assert data["image"].startswith("data:image/png;base64,")
+    assert data["changed_outside_authorized"] == 0 and data["seconds"] < 2
+    assert set(data["units"]) == {unit["id"]}
+    typed = backend.preview(str(out), page["page_id"], {unit["id"]: "digitada agora"})["data"]
+    assert typed["image"] != data["image"], "o texto da caixa muda a prévia"
+    blank = backend.preview(str(out), page["page_id"], {unit["id"]: "  "})["data"]
+    assert blank["image"] == data["image"], "caixa vazia não apaga a edição salva"
+    assert snapshot(out) == before, "a prévia não grava nada"

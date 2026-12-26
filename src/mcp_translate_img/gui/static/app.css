@@ -173,3 +173,6 @@ label.inline input { width: auto; }
 .findbox label.hit input { margin-top: 2px; flex: none; width: auto; }
 .findbox mark { background: rgba(255, 200, 0, 0.35); color: inherit; border-radius: 2px; }
 .hist .restore { margin-left: 6px; }
+.imgwrap.preview { outline: 3px dashed var(--accent); outline-offset: 2px; }
+.previewtag { position: absolute; top: 6px; left: 6px; background: var(--accent); color: #fff;
+  font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 4px; pointer-events: none; }

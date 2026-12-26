@@ -307,6 +307,7 @@ async function selectPage(pid) {
   $("i-orig").onload = onOrigLoad;
   $("i-orig").src = (imgs && (imgs.original || imgs.rendered)) || "";
   $("i-tr").src = (imgs && imgs.rendered) || "";
+  setPreview(false);
   S.hasOriginal = !!(imgs && imgs.original);
   S.hasRendered = !!(imgs && imgs.rendered);
   $("e-noimg").textContent = imgs && !imgs.original && !imgs.rendered
@@ -469,6 +470,27 @@ $("d-save").onclick = async () => {
   const r = await call("edit_translation", S.project, u.id, text, u.revision);
   if (r) { toast("tradução salva; aplique a página para renderizar", "ok"); refreshPage(); }
 };
+// E4: prévia em memória; nada é gravado. Some ao trocar de página ou aplicar.
+function setPreview(on) {
+  $("w-tr").classList.toggle("preview", on);
+  $("e-previewtag").classList.toggle("hidden", !on);
+}
+$("d-preview").onclick = async () => {
+  const u = currentUnit(); if (!u) return;
+  $("d-preview").disabled = true;
+  try {
+    const r = await call("preview", S.project, S.page, { [u.id]: $("d-tr").value });
+    if (!r) return;
+    $("i-tr").src = r.image;
+    S.hasRendered = true;
+    setPreview(true);
+    if (S.show === "orig") document.querySelector('#e-show button[data-show="both"]').click();
+    else layout();
+    const st = r.units[u.id] || {};
+    const why = (st.reasons || []).length ? ` (${st.reasons.join(", ")})` : "";
+    toast(`prévia em ${r.seconds}s: ${st.state || "?"}${why}`, st.state === "rendered" ? "ok" : "");
+  } finally { $("d-preview").disabled = false; }
+};
 $("d-srcsave").onclick = async () => {
   const u = currentUnit(); if (!u) return;
   const r = await call("edit_source", S.project, u.id, $("d-src").value, u.revision);
@@ -557,6 +579,7 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "PageUp") { e.preventDefault(); stepPage(-1); }
   else if (e.ctrlKey && e.key.toLowerCase() === "s") { e.preventDefault(); $("d-save").click(); }
   else if (e.ctrlKey && e.key === "Enter") { e.preventDefault(); $("d-approve").click(); }
+  else if (e.ctrlKey && e.key.toLowerCase() === "p") { e.preventDefault(); $("d-preview").click(); }
   else if (e.altKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
     e.preventDefault();
     const i = S.units.findIndex((u) => u.id === S.unit);

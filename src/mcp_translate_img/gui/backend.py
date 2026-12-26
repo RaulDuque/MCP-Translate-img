@@ -24,6 +24,7 @@ import json
 import logging
 import os
 import sys
+import time
 import zipfile
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -495,6 +496,34 @@ class GuiBackend:
         from mcp_translate_img import editor
 
         return editor.history(Path(project), unit_id)
+
+    @_safe
+    def preview(self, project: str, page_id: str, edits: Mapping[str, str]) -> dict[str, Any]:
+        """E4: a página renderizada em memória com as edições ainda não aplicadas.
+
+        Vale o que está gravado em ``review.json`` e ainda não foi aplicado,
+        mais ``edits`` (texto da caixa de edição, nem salvo ainda). Nada é
+        gravado; a verificação de pixels fora das máscaras vale também aqui.
+        """
+        from mcp_translate_img import editor
+
+        path = Path(project)
+        units = editor.list_units(path, page_id)
+        texts = {str(u["id"]): str(u["layers"]["reviewed"])
+                 for u in units if u["layers"].get("reviewed")}  # fmt: skip
+        texts.update({str(k): str(v) for k, v in (edits or {}).items() if str(v).strip()})
+        started = time.perf_counter()
+        result = editor.preview_page(path, page_id, source=self._input_of(path),
+                                     translations=texts)  # fmt: skip
+        return {
+            "image": _data_url(".png", result["png"]),
+            "units": {
+                str(o["unit_id"]): {"state": o.get("state"), "reasons": o.get("reasons") or []}
+                for o in result["units"]
+            },
+            "changed_outside_authorized": result["changed_outside_authorized"],
+            "seconds": round(time.perf_counter() - started, 2),
+        }
 
     @_safe
     def restore(self, project: str, unit_id: str, revision: int,
