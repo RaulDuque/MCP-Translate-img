@@ -207,3 +207,7 @@ svg.draw .cut { fill: rgba(255, 60, 60, 0.35); stroke: #ff3c3c; stroke-dasharray
 .unit.multi { background: rgba(91, 141, 239, .16); }
 .bx.multi { border-color: #ff7a59; background: rgba(255, 122, 89, .18); }
 .multibar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding: 6px 10px; border-bottom: 1px solid var(--line); background: var(--panel2); font-size: 13px; }
+.unit .pick { width: auto; display: inline-block; }
+.tag.done { background: var(--ok); color: #0b1a0f; border-color: var(--ok); }
+.pg.done .n { color: var(--ok); }
+#e-done.on { background: var(--ok); color: #0b1a0f; }

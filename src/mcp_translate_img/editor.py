@@ -239,6 +239,7 @@ def list_pages(project: Path) -> list[dict[str, Any]]:
 def _list_pages(project: Path) -> list[dict[str, Any]]:
     manifest = _manifest(project)
     review = load_review(project / REVIEW_FILE)
+    visual_pages = _visual(project).get("pages") or {}
     rows = []
     for pid, entry in sorted(manifest["pages"].items(),
                              key=lambda kv: natural_key(str(kv[1].get("path")))):  # fmt: skip
@@ -248,6 +249,7 @@ def _list_pages(project: Path) -> list[dict[str, Any]]:
             "translation_state": entry.get("state"), "units": entry.get("units"),
             "needs_review": entry.get("needs_review"), "render_state": record.get("state"),
             "pending_refresh": entry.get("review_digest") != review.page_digest(pid),
+            "done": (visual_pages.get(pid) or {}).get("done"),
         })  # fmt: skip
     for vid, ventry in sorted((manifest.get("virtual") or {}).items()):
         if ventry.get("state") not in ("translated", "needs_review"):
@@ -847,6 +849,35 @@ def set_page_structure(
         save_review(project / REVIEW_FILE, review)
         return {"page_id": page_id, "digest": review.page_digest(page_id),
                 "pending_refresh": True}  # fmt: skip
+
+
+# ---------------------------------------------- página concluída pela pessoa (F6)
+
+
+def set_page_done(project: Path, page_id: str, done: bool) -> dict[str, Any]:
+    """Marca (ou desmarca) a página como concluída pela pessoa.
+
+    É só uma marcação de acompanhamento: não aprova balões nem muda a imagem.
+    """
+    import datetime as _dt
+
+    from mcp_translate_img.render import review as vr
+    from mcp_translate_img.render.document import write_file
+
+    with OutputLock(project, timeout=pj.LOCK_WAIT_SECONDS):
+        entry = _entry(_manifest(project), page_id)
+        review = _visual(project)
+        page = review["pages"].setdefault(
+            page_id, {"image_sha256": str(entry["sha256"]), "units": {}}
+        )
+        when = _dt.datetime.now(_dt.UTC).isoformat(timespec="seconds") if done else None
+        if when:
+            page["done"] = when
+        else:
+            page.pop("done", None)
+        payload = (json.dumps(review, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        write_file(project, vr.VISUAL_REVIEW_FILE, payload)
+        return {"page_id": page_id, "done": when}
 
 
 # ------------------------------------------------- cortes da imagem final (F6)

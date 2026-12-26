@@ -140,3 +140,19 @@ def test_approving_a_suspect_reading_confirms_it(
     view = editor.get_unit(out, unit["id"])
     assert view["layers"]["ocr_corrected"] == view["layers"]["ocr_raw"]
     assert view["approval_state"] == "valid"
+
+
+def test_page_done_mark_is_listed_and_reversible(
+    work_out: tuple[Path, Path, FakeEngine],  # noqa: F811
+) -> None:
+    """🏁 Concluir página: só uma marcação; aparece na lista e pode ser retirada."""
+    work, out, _engine = work_out
+    originals = snapshot(work)
+    pid, _unit = _first(out)
+    assert editor.set_page_done(out, pid, True)["done"]
+    row = next(p for p in editor.list_pages(out) if p["page_id"] == pid)
+    assert row["done"]
+    rp.render_project(out, options=V9)  # a marcação não atrapalha a renderização
+    assert editor.set_page_done(out, pid, False)["done"] is None
+    assert not next(p for p in editor.list_pages(out) if p["page_id"] == pid)["done"]
+    assert snapshot(work) == originals

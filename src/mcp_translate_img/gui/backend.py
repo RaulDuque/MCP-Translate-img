@@ -672,6 +672,13 @@ class GuiBackend:
         return {**done, "source": source}
 
     @_safe
+    def set_page_done(self, project: str, page_id: str, done: bool) -> dict[str, Any]:
+        """Marca a página como concluída (só acompanhamento; não aprova nada)."""
+        from mcp_translate_img import editor
+
+        return editor.set_page_done(Path(project), page_id, bool(done))
+
+    @_safe
     def cuts(self, project: str, page_id: str) -> list[list[int]]:
         """Faixas cortadas da imagem traduzida da página."""
         from mcp_translate_img import editor

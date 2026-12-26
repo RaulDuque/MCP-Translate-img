@@ -263,6 +263,7 @@ $("p-input").onclick = async () => {
 
 /* ------------------------------------------------------------ editor */
 function pageDot(p) {
+  if (p.done) return "ok";
   if (p.render_state === "rendered" && !p.needs_review) return "ok";
   if (p.translation_state === "failed") return "bad";
   return p.needs_review ? "warn" : "";
@@ -285,10 +286,11 @@ function visiblePages() {
 }
 function renderPageList() {
   $("e-pagelist").innerHTML = visiblePages().map((p) => `
-    <div class="pg${S.page === p.page_id ? " on" : ""}" data-pid="${esc(p.page_id)}">
+    <div class="pg${S.page === p.page_id ? " on" : ""}${p.done ? " done" : ""}" data-pid="${esc(p.page_id)}">
       <span class="dot ${pageDot(p)}"></span><span class="n">${$("e-chapter").value === "*" && p.chapter
         ? `<span class="ch">${esc(p.chapter)} / </span>` : ""}${esc(String(p.path).split("/").pop())}</span>
-      ${p.needs_review ? `<span class="tag warn">${esc(p.needs_review)}</span>` : ""}
+      ${p.done ? '<span class="tag done" title="concluída por você">✔ concluída</span>'
+        : p.needs_review ? `<span class="tag warn">${esc(p.needs_review)}</span>` : ""}
       ${p.pending_refresh ? '<span class="tag">editada</span>' : ""}</div>`).join("");
   document.querySelectorAll(".pg").forEach((el) => { el.onclick = () => selectPage(el.dataset.pid); });
 }
@@ -300,6 +302,7 @@ async function selectPage(pid) {
   renderPageList();
   const p = S.pages.find((x) => x.page_id === pid);
   $("e-pagename").textContent = p ? p.path : pid;
+  updateDoneButton(p);
   $("e-detail").classList.add("hidden");
   S.shapes = null; S.cuts = []; S.multi.clear(); stopDraw(); drawShapes();
   const [imgs, units, cuts] = await Promise.all([call("page_images", S.project, pid),
@@ -396,6 +399,19 @@ $("e-next").onclick = () => stepPage(1);
 $("e-approvepage").onclick = async () => {
   const r = await call("approve_page", S.project, S.page);
   if (r) { toast(`aprovadas: ${(r.done || []).length}; puladas: ${(r.skipped || []).length}`, "ok"); refreshPage(); }
+};
+function updateDoneButton(p) {
+  const done = !!(p && p.done);
+  $("e-done").classList.toggle("on", done);
+  $("e-done").textContent = done ? "✔ Página concluída" : "🏁 Concluir página";
+  $("e-done").title = done ? "Clique para desmarcar" : "Marca a página como terminada na lista de páginas (não muda a imagem)";
+}
+$("e-done").onclick = async () => {
+  const p = S.pages.find((x) => x.page_id === S.page); if (!p) return;
+  const r = await call("set_page_done", S.project, S.page, !p.done);
+  if (!r) return;
+  p.done = r.done; updateDoneButton(p); renderPageList();
+  toast(r.done ? "página marcada como concluída" : "marcação de concluída retirada", "ok");
 };
 $("e-apply").onclick = async () => {
   const j = await call("apply_page", S.project, S.page);
