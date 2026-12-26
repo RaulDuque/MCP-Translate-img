@@ -57,3 +57,7 @@ então só as páginas corrigidas são refeitas.
 
 Os comandos `visual` adquirem a trava do projeto antes de ler o arquivo e gravam de
 forma atômica.
+
+## Forçar tradução (`force`, Fase 6)
+
+`"force": true` num balão: se a limpeza segura falhar (fundo complexo, máscara vazia ou excessiva), a área do texto (retângulo do texto mais 4 px) é coberta com a mediana das cores ao redor e a tradução é desenhada. O `render.json` marca a unidade com `forced: true`, máscara `forced_cover` e limpeza `cover`. A verificação de pixels continua: nada fora da área coberta e da área de composição pode mudar. `force` não é aparência: continua valendo quando a tradução muda.

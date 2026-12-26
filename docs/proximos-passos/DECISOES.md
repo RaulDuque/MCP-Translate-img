@@ -23,3 +23,4 @@ e as demais seguem.
 - **2026-12-25:** a janela usa pywebview e o `.exe` é gerado pelo PyInstaller.
 - **2026-12-25:** tudo deve ser gratuito.
 - **2026-12-25:** a Fase 4 deve funcionar para imagens variadas e é a prioridade.
+- **2026-12-26:** "⚡ Forçar tradução" no editor. Quando a pessoa manda, balão a balão, o texto entra mesmo sem limpeza segura: a área do texto é coberta com a cor do fundo ao redor. Se ficar ruim, a pessoa desfaz ou exclui o balão. O automático continua preservando o original; a verificação de pixels fora da área continua valendo.

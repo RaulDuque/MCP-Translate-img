@@ -758,3 +758,32 @@ def test_text_effects_change_only_the_text_layer() -> None:
         layer = draw_layout(layout_doc, fonts, (400, 300), effects=effects, **kwargs)  # type: ignore[arg-type]
         assert not np.array_equal(np.asarray(base), np.asarray(layer)), effects
         assert layer.getbbox() is not None
+
+
+def test_forced_unit_covers_the_text_area_and_nothing_else() -> None:
+    """⚡ Forçar tradução: sem limpeza segura, a pessoa manda cobrir e desenhar."""
+    image, units = make_page((800, 600), [NAH])
+    arr = np.array(image.convert("RGB"))
+    noise = np.random.default_rng(5).integers(0, 255, arr.shape, dtype=np.uint8)
+    ink = arr.sum(axis=2) < 200  # mantém as letras; o fundo vira textura
+    arr = np.where(ink[:, :, None], arr, noise).astype(np.uint8)
+    image = Image.fromarray(arr, "RGB")
+    data = png_bytes(image)
+    raster, result = render(image, units)
+    assert result.outcomes[0].state == "preserved", result.outcomes[0].reasons
+    assert np.array_equal(result.final, raster.pixels)
+    text = units[0]["styled_translation"]
+    ov = parse_override(units[0]["id"], {"basis": unit_basis(units[0], text), "force": True}, "t")
+    raster, result = render(
+        image, units, overrides=PageOverrides(sha(data), {units[0]["id"]: ov}, True)
+    )
+    outcome = result.outcomes[0]
+    assert outcome.state in ("rendered", "review") and outcome.forced, outcome.reasons
+    assert result.check.ok and result.check.changed_outside == 0
+    assert_preserved_outside(raster, result)
+    # "forçar" sobrevive a uma tradução nova (a aprovação visual, não).
+    stale = parse_override(units[0]["id"], {"basis": "0" * 16, "force": True}, "t")
+    _r, result = render(
+        image, units, overrides=PageOverrides(sha(data), {units[0]["id"]: stale}, True)
+    )
+    assert result.outcomes[0].forced

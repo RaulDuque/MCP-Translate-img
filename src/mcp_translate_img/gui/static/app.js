@@ -479,6 +479,7 @@ function updateMulti() {
   const showExcl = S.ufilter === "excluded";
   $("m-exclude").classList.toggle("hidden", showExcl);
   $("m-approve").classList.toggle("hidden", showExcl);
+  $("m-force").classList.toggle("hidden", showExcl);
   $("m-preserve").classList.toggle("hidden", showExcl);
   $("m-include").classList.toggle("hidden", !showExcl);
 }
@@ -487,7 +488,7 @@ async function bulk(kind) {
   const units = S.units.filter((u) => S.multi.has(u.id));
   if (!units.length) return;
   const manual = units.filter(isManualUnit).length;
-  const what = { exclude: "Excluir", preserve: "Deixar sem traduzir", include: "Restaurar", approve: "Aprovar a tradução de" }[kind];
+  const what = { exclude: "Excluir", preserve: "Deixar sem traduzir", include: "Restaurar", approve: "Aprovar a tradução de", force: "Forçar a tradução de" }[kind];
   const extra = kind === "exclude" && manual ? `\n${manual} criado(s) à mão será(ão) apagado(s).` : "";
   if (!(await confirmBox(`${what} ${units.length} balão(ões)? A imagem original não muda.${extra}`))) return;
   let ok = 0, fail = 0;
@@ -497,6 +498,7 @@ async function bulk(kind) {
     else if (kind === "exclude") r = await call("exclude", S.project, u.id, true, u.revision);
     else if (kind === "include") r = await call("exclude", S.project, u.id, false, u.revision);
     else if (kind === "approve") r = await call("approve", S.project, u.id, u.revision);
+    else if (kind === "force") r = await call("set_visual", S.project, u.id, { force: true }, visualVersion(u));
     else r = await call("set_preserve", S.project, u.id, true, u.revision);
     if (r) ok++; else fail++;
   }
@@ -507,6 +509,7 @@ async function bulk(kind) {
 $("m-exclude").onclick = () => bulk("exclude");
 $("m-preserve").onclick = () => bulk("preserve");
 $("m-approve").onclick = () => bulk("approve");
+$("m-force").onclick = () => bulk("force");
 $("m-include").onclick = () => bulk("include");
 $("m-clear").onclick = clearMulti;
 /* Filtros da lista de balões (cada um com a contagem da página). */
@@ -578,6 +581,9 @@ function selectUnit(uid, scroll) {
   const vMarked = !!(u.visual && u.visual.mark === "approved");
   $("d-vapprove").disabled = vMarked;
   $("d-vunapprove").disabled = !vMarked;
+  const isForced = !!(u.visual && u.visual.fields && u.visual.fields.force);
+  $("d-force").classList.toggle("hidden", isForced || u.preserve === true);
+  $("d-unforce").classList.toggle("hidden", !isForced);
   $("d-preserve").classList.toggle("hidden", u.preserve === true);
   $("d-unpreserve").classList.toggle("hidden", u.preserve !== true || excluded(u));
   $("d-exclude").classList.toggle("hidden", excluded(u));
@@ -865,6 +871,16 @@ async function setPreserve(value, msg) {
   const r = await call("set_preserve", S.project, u.id, value, u.revision);
   if (r) { toast(msg, "ok"); await refreshPage(); }
 }
+async function setForce(value) {
+  const u = currentUnit(); if (!u) return;
+  const r = await call("set_visual", S.project, u.id, { force: value ? true : null }, visualVersion(u));
+  if (!r) return;
+  toast(value ? "forçado: a área do texto será coberta com a cor do fundo; aplicando a página"
+    : "voltou ao modo seguro; aplicando a página", "ok");
+  $("e-apply").click();
+}
+$("d-force").onclick = () => setForce(true);
+$("d-unforce").onclick = () => setForce(false);
 $("d-preserve").onclick = () => setPreserve(true, "o balão vai ficar com o original; clique em Aplicar e renderizar");
 $("d-unpreserve").onclick = () => setPreserve(null, "o balão volta a ser traduzido; clique em Aplicar e renderizar");
 function isManualUnit(u) { return /\/m\d{1,4}$/.test(u.id); }
@@ -891,6 +907,8 @@ const CTX_ITEMS = [
   ["d-unapprove", "Retirar aprovação"],
   ["d-vapprove", "✔ Aprovar visual"],
   ["d-vunapprove", "Retirar aprovação visual"],
+  ["d-force", "⚡ Forçar tradução"],
+  ["d-unforce", "↺ Não forçar"],
   ["d-preserve", "🚫 Não traduzir este balão"],
   ["d-unpreserve", "↺ Voltar a traduzir"],
   ["d-exclude", "🗑 Excluir balão"],
@@ -935,6 +953,7 @@ document.addEventListener("contextmenu", (ev) => {
   ev.preventDefault();
   if (S.multi.size > 1 && S.multi.has(el.dataset.uid)) {
     openCtx(ev.clientX, ev.clientY, [["m-approve", `✔ Aprovar ${S.multi.size} marcados`],
+      ["m-force", `⚡ Forçar ${S.multi.size} marcados`],
       ["m-exclude", `🗑 Excluir ${S.multi.size} marcados`],
       ["m-preserve", `🚫 Não traduzir ${S.multi.size} marcados`],
       ["m-include", `↺ Restaurar ${S.multi.size} marcados`], ["m-clear", "Limpar seleção"]]);

@@ -182,6 +182,7 @@
       <div id="e-multi" class="multibar hidden"><b id="m-count"></b>
         <button id="m-exclude" title="Tira os balões marcados da lista (ficam com o original)">🗑 Excluir</button>
         <button id="m-approve" title="Aprova a tradução dos balões marcados como está">✔ Aprovar</button>
+        <button id="m-force" title="Cobre a área do texto com a cor do fundo e escreve a tradução nos marcados">⚡ Forçar</button>
         <button id="m-preserve" title="Os balões marcados ficam com o texto original">🚫 Não traduzir</button>
         <button id="m-include" class="hidden">↺ Restaurar</button>
         <button id="m-clear">Limpar seleção</button></div>
@@ -213,6 +214,8 @@
           <button id="d-vunapprove">Retirar aprovação visual</button>
         </div>
         <div class="row wrap">
+          <button id="d-force" title="Quando o programa não consegue apagar o texto com segurança: cobre a área do texto com a cor do fundo e escreve a tradução. Se ficar ruim, desfaça ou exclua o balão.">⚡ Forçar tradução</button>
+          <button id="d-unforce" class="hidden" title="Volta ao comportamento seguro (fica o original quando não dá para limpar)">↺ Não forçar</button>
           <button id="d-preserve" title="O balão fica com o texto original: nada é traduzido nem apagado nele">🚫 Não traduzir este balão</button>
           <button id="d-unpreserve" class="hidden">↺ Voltar a traduzir</button>
           <button id="d-exclude" title="Detecção errada: a caixa some da imagem e da lista; a página fica com o original">🗑 Excluir balão</button>
