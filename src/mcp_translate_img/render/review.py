@@ -95,6 +95,9 @@ class UnitVisualOverride:
     #: ``blur`` (desfoca a área) ou ``none`` (sem fundo: a tradução vai por cima, com
     #: contorno). Escolhido pela pessoa, vale mesmo quando haveria limpeza segura.
     cover: str | None = None
+    #: Impressão digital só da geometria (sem o texto). Permite saber que só o texto
+    #: mudou: aí os ajustes de posição e aparência continuam valendo.
+    geometry: str | None = None
 
     def only_approval(self) -> bool:
         """Só a marca de aprovação visual (ou nada), sem nenhum ajuste de aparência."""
@@ -102,7 +105,7 @@ class UnitVisualOverride:
         return self.mark in (None, "approved") and all(
             getattr(self, f.name) == getattr(defaults, f.name)
             for f in fields(self)
-            if f.name not in ("unit_id", "basis", "version", "mark", "force", "cover")
+            if f.name not in ("unit_id", "basis", "version", "mark", "force", "cover", "geometry")
         )
 
     def effects(self) -> Any:
@@ -119,6 +122,23 @@ class UnitVisualOverride:
 def unit_basis(unit: Mapping[str, Any], text: str) -> str:
     """Identidade da unidade para a revisão visual: geometria (com polígonos) + texto."""
     return geometry_fingerprint(unit, text=text)
+
+
+def geometry_basis(unit: Mapping[str, Any]) -> str:
+    """Identidade só da geometria da unidade (regiões e polígonos), sem o texto."""
+    return geometry_fingerprint(unit, text="")
+
+
+def text_only_changed(ov: UnitVisualOverride, unit: Mapping[str, Any]) -> bool:
+    """A correção visual ficou velha só porque o texto mudou (o balão é o mesmo)?
+
+    Correções gravadas antes do campo ``geometry``: vale se a ``basis`` antiga bate
+    com a geometria atual e algum texto que a unidade já teve (máquina ou origem).
+    """
+    if ov.geometry is not None:
+        return ov.geometry == geometry_basis(unit)
+    candidates = {unit.get(k) for k in ("styled_translation", "raw_translation", "source_text")}
+    return any(isinstance(c, str) and unit_basis(unit, c) == ov.basis for c in candidates)
 
 
 def _polygon(value: Any, where: str) -> list[Point]:
@@ -141,8 +161,13 @@ def parse_override(uid: str, raw: Mapping[str, Any], where: str) -> UnitVisualOv
         raise VisualReviewError(f"{where}: 'basis' ausente ou inválida")
     version = finite_int(raw.get("version", 1))
     ov = UnitVisualOverride(uid, basis, version if version and version > 0 else 1)
+    geometry = raw.get("geometry")
+    if isinstance(geometry, str) and len(geometry) == 16:
+        ov.geometry = geometry
     for key, value in raw.items():
-        if key in ("basis", "version", "updated_at", "history", "note") or value is None:
+        if key in ("basis", "geometry", "version", "updated_at", "history", "note"):
+            continue
+        if value is None:
             continue
         if key not in _EDITABLE:
             raise VisualReviewError(f"{where}: campo desconhecido {key!r}")
@@ -342,6 +367,8 @@ def set_override(
     unit_id: str,
     basis: str,
     changes: Mapping[str, Any],
+    *,
+    geometry: str | None = None,
 ) -> dict[str, Any]:
     """Grava (versionando) uma correção; ``None`` num campo remove o campo."""
     for key in changes:
@@ -365,6 +392,8 @@ def set_override(
             current.pop(key, None)
         else:
             current[key] = value
+    if geometry is not None:
+        current["geometry"] = geometry
     current.update(
         basis=basis,
         version=previous_version + 1,

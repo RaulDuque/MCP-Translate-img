@@ -128,3 +128,22 @@ def test_auto_colors_follow_background(tmp_path: Path) -> None:
     assert block.colors[1] == ("#ffffff", "#111111"), "fundo branco: balão branco, letra preta"
     assert block.colors[2] == ("#0a0a0a", "#ffffff"), "fundo preto: balão preto, letra branca"
     assert path.read_bytes() == before, "original só é lido"
+
+
+def test_side_by_side_reads_the_original_from_a_zip(tmp_path: Path) -> None:
+    import zipfile
+
+    work, out = tmp_path / "Obra", tmp_path / "Obra-PTBR"
+    engine = make_work(work, 2, 2)
+    run_translation(work, out, engine)
+    archive = tmp_path / "Obra.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        for image in sorted(work.rglob("*.png")):
+            zf.write(image, image.relative_to(work).as_posix())
+    report = build_side_by_side(out, source=archive)
+    assert (report.chapters, report.images, report.units) == (2, 4, 4)
+    assert not report.missing
+    dest = out / "exports" / "lado-a-lado"
+    for original in work.rglob("*.png"):
+        copy = dest / "imagens" / original.relative_to(work)
+        assert _sha(copy) == _sha(original), "cópia idêntica, vinda do ZIP"

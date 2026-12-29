@@ -608,6 +608,12 @@ class GuiBackend:
         return tv.suggest_local(settings, target, page, source_language=language).to_dict()
 
     @_safe
+    def reattach(self, project: str, unit_id: str, expected_revision: int) -> dict[str, Any]:
+        from mcp_translate_img import editor
+
+        return editor.reattach(Path(project), unit_id, expected_revision=int(expected_revision))
+
+    @_safe
     def history(self, project: str, unit_id: str) -> list[dict[str, Any]]:
         from mcp_translate_img import editor
 

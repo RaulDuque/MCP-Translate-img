@@ -289,6 +289,9 @@ def save_review(path: Path, review: ReviewFile) -> None:
     def write(out: Any) -> None:
         out.write(payload)
 
+    from mcp_translate_img.safe_output import keep_backup
+
+    keep_backup(path)
     atomic_replace_file(path, write)
 
 

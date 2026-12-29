@@ -270,7 +270,15 @@ def run_visual(args: argparse.Namespace, config: AppConfig) -> int:
                     "revisão linguística)"
                 )
             basis = vr.unit_basis(unit, text)
-            result = vr.set_override(review, pid, str(entry["sha256"]), args.unit, basis, changes)
+            result = vr.set_override(
+                review,
+                pid,
+                str(entry["sha256"]),
+                args.unit,
+                basis,
+                changes,
+                geometry=vr.geometry_basis(unit),
+            )
             message = f"{args.unit}: correção visual v{result['version']} gravada"
         payload = (json.dumps(review, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
         write_file(project, vr.VISUAL_REVIEW_FILE, payload)

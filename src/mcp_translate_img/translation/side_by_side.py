@@ -123,7 +123,11 @@ def _pending(unit: Mapping[str, Any]) -> bool:
 
 
 def build_side_by_side(
-    project: Path, *, source: Path | None = None, destination: Path | None = None
+    project: Path,
+    *,
+    source: Path | None = None,
+    destination: Path | None = None,
+    files: Mapping[str, Path] | None = None,
 ) -> SideBySideReport:
     """Gera as páginas lado a lado de um projeto traduzido."""
     from mcp_translate_img.ingestion.ingest import natural_key
@@ -136,10 +140,19 @@ def build_side_by_side(
     if manifest is None:
         raise InputValidationError(f"{project} não contém um projeto (project.json)")
     src = source or pj.input_hint(project)
-    if src is None or path_kind(src) != "dir":
-        raise InputValidationError("informe --input: pasta da obra original")
+    if files is None and src is not None and path_kind(src) == "file":
+        # Obra em ZIP/CBZ: extraída com as mesmas proteções da ingestão (pasta
+        # temporária); as imagens são copiadas para o destino antes da limpeza.
+        from mcp_translate_img.ingestion.ingest import ingest
+
+        with ingest(src) as batch:
+            found = {item.name: item.path for item in batch.images}
+            return build_side_by_side(project, source=src, destination=destination,
+                                      files=found)  # fmt: skip
+    if files is None and (src is None or path_kind(src) != "dir"):
+        raise InputValidationError("informe --input: pasta ou arquivo da obra original")
     dest = destination or project / "exports" / SIDE_DIR
-    if _inside(dest, src):
+    if files is None and src is not None and _inside(dest, src):
         raise InputValidationError("o destino não pode ficar dentro da pasta da obra original")
     report = SideBySideReport(dest)
     pages: dict[str, Any] = manifest.get("pages") or {}
@@ -149,7 +162,16 @@ def build_side_by_side(
         rel = pj.safe_page_path(entry.get("path"))
         if rel is None or entry.get("state") == "missing":
             continue
-        original = src.joinpath(*PurePosixPath(rel).parts)
+        if files is not None:
+            found_path = files.get(rel)
+            if found_path is None:
+                report.missing.append(rel)
+                continue
+            original = found_path
+        else:
+            if src is None:  # pragma: no cover - checado acima
+                raise InputValidationError("informe --input")
+            original = src.joinpath(*PurePosixPath(rel).parts)
         if path_kind(original) != "file" or _sha256(original) != entry.get("sha256"):
             report.missing.append(rel)
             continue

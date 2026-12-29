@@ -30,6 +30,15 @@ e as demais seguem.
 - **2026-12-25:** a janela usa pywebview e o `.exe` é gerado pelo PyInstaller.
 - **2026-12-25:** tudo deve ser gratuito.
 - **2026-12-25:** a Fase 4 deve funcionar para imagens variadas e é a prioridade.
+- **2026-12-29:** perda de trabalho na janela. Texto digitado e não salvo era
+  descartado ao trocar de balão, e "Aprovar" aprovava o texto antigo, enquanto a
+  prévia mostrava o novo. Agora o texto é salvo antes, `review.json` e
+  `visual-review.json` ganham cópia em `.backup/` antes de cada gravação, e uma
+  correção que o OCR deixou órfã aparece marcada, com "Religar correção".
+- **2026-12-29:** trocar o texto de um balão que tinha ajuste visual (posição, área,
+  fonte) não devolve mais o balão ao original: o ajuste continua valendo no texto
+  novo e o balão fica para conferir o visual. Mudança de imagem ou de geometria
+  continua preservando o original.
 - **2026-12-29:** a pedido do proprietário, o Gemini (API do Google) entra como
   opção do botão "✨ Duas versões" do editor. Só com a chave da própria pessoa
   (guardada no computador dela, fora do projeto e do Git), com confirmação a cada

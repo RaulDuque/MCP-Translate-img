@@ -44,11 +44,20 @@ Cada correção fica vinculada:
 
 - **à página**, pelo SHA-256 da imagem;
 - **à unidade**, pela impressão digital da geometria (regiões, retângulos, polígonos) e
-  do texto traduzido usado (`basis`).
+  do texto traduzido usado (`basis`); e também só pela geometria (`geometry`).
 
-Se a imagem, a geometria ou a tradução mudarem, a correção **não é apagada nem
-aplicada**. A unidade fica `preserved` com `stale_visual_review`, e a correção continua
-no arquivo para a pessoa decidir.
+Se **só a tradução** mudou (o balão é o mesmo), a correção continua valendo:
+posição, área, fonte e efeitos ajustados pela pessoa são aplicados ao texto novo. As
+quebras de linha manuais (`lines`), que guardam as palavras antigas, são ignoradas, e
+a unidade fica em `review` com `visual_approval_outdated` (a aprovação visual, se
+havia, deixa de valer). Decisão do proprietário, 2026-12-29: antes, trocar o texto de
+um balão ajustado o deixava com o original. Correções gravadas antes do campo
+`geometry` são reconhecidas se a `basis` antiga bate com a geometria atual e um texto
+que a unidade já teve (tradução da máquina ou origem).
+
+Se a imagem ou a geometria mudarem, a correção **não é apagada nem aplicada**. A
+unidade fica `preserved` com `stale_visual_review`, e a correção continua no arquivo
+para a pessoa decidir.
 
 Cada `set` cria uma nova versão (`version`), e as anteriores ficam em `history` (até
 50). O `render.json` registra a versão aplicada em cada unidade

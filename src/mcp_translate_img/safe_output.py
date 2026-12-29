@@ -742,3 +742,42 @@ def atomic_replace_file(target: Path, write: Callable[[BinaryIO], None]) -> None
     finally:
         if path_kind(tmp) == "file":
             tmp.unlink()
+
+
+#: Arquivos de decisões da pessoa que ganham cópia antes de cada gravação.
+BACKUP_NAMES = ("review.json", "visual-review.json")
+BACKUP_DIR = ".backup"
+BACKUP_KEEP = 200
+
+
+def keep_backup(target: Path, keep: int = BACKUP_KEEP) -> Path | None:
+    """Copia ``target`` (se existir) para ``.backup/`` antes de ser substituído.
+
+    Guarda as ``keep`` cópias mais recentes de cada arquivo. Falha ao copiar não
+    impede a gravação (é só uma rede de segurança), mas fica no log.
+    """
+    if path_kind(target) != "file":
+        return None
+    folder = target.parent / BACKUP_DIR
+    try:
+        if path_kind(folder) == "missing":
+            folder.mkdir()
+        if path_kind(folder) != "dir":
+            return None
+        import datetime as _dt
+        import shutil
+
+        stamp = _dt.datetime.now(_dt.UTC).strftime("%Y%m%dT%H%M%S%fZ")
+        copy = folder / f"{target.stem}-{stamp}{target.suffix}"
+        n = 1
+        while path_kind(copy) != "missing":  # duas gravações no mesmo instante
+            copy = folder / f"{target.stem}-{stamp}-{n:03d}{target.suffix}"
+            n += 1
+        shutil.copyfile(target, copy)
+        old = sorted(folder.glob(f"{target.stem}-*{target.suffix}"))
+        for extra in old[: max(0, len(old) - keep)]:
+            extra.unlink()
+        return copy
+    except OSError as exc:
+        logging.getLogger(__name__).warning("cópia de segurança de %s falhou: %s", target, exc)
+        return None
