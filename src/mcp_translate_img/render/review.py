@@ -278,6 +278,7 @@ def load_visual_review(path: Path) -> dict[str, Any]:
         if not isinstance(page, dict) or not isinstance(page.get("units", {}), dict):
             raise VisualReviewError(f"{path.name}: página {pid!r} inválida")
         parse_cuts(page.get("cuts", []), f"{path.name}: página {pid!r}")
+        parse_redraw(page.get("redraw", []), f"{path.name}: página {pid!r}")
         for uid, raw in page.get("units", {}).items():
             if not isinstance(raw, dict):
                 raise VisualReviewError(f"{path.name}: unidade {uid!r} inválida")
@@ -314,6 +315,72 @@ def parse_cuts(raw: Any, where: str, height: int | None = None) -> list[tuple[in
     return merged
 
 
+MAX_REDRAW = 256
+MAX_REDRAW_POINTS = 4096
+REDRAW_RADIUS = (2, 300)
+
+
+@dataclass(frozen=True)
+class RedrawStroke:
+    """Traço de pincel do "Redesenhar": a área é apagada e o fundo reconstruído."""
+
+    radius: int
+    points: tuple[Point, ...]
+
+
+def parse_redraw(raw: Any, where: str) -> list[RedrawStroke]:
+    """Traços ``{"radius": r, "points": [[x, y], ...]}`` em pixels da imagem original."""
+    if not isinstance(raw, list) or len(raw) > MAX_REDRAW:
+        raise VisualReviewError(f"{where}: redesenho deve ser uma lista (até {MAX_REDRAW})")
+    strokes: list[RedrawStroke] = []
+    for item in raw:
+        if not isinstance(item, dict) or set(item) - {"radius", "points"}:
+            raise VisualReviewError(f"{where}: traço deve ser {{radius, points}}")
+        radius = finite_int(item.get("radius"))
+        if radius is None or not REDRAW_RADIUS[0] <= radius <= REDRAW_RADIUS[1]:
+            raise VisualReviewError(f"{where}: raio do pincel inválido")
+        points = item.get("points")
+        if not isinstance(points, list) or not 1 <= len(points) <= MAX_REDRAW_POINTS:
+            raise VisualReviewError(f"{where}: traço com 1-{MAX_REDRAW_POINTS} pontos")
+        pts: list[Point] = []
+        for pt in points:
+            if not isinstance(pt, list) or len(pt) != 2:
+                raise VisualReviewError(f"{where}: ponto inválido")
+            x, y = finite_int(pt[0]), finite_int(pt[1])
+            if x is None or y is None or not (0 <= x <= 1_000_000 and 0 <= y <= 1_000_000):
+                raise VisualReviewError(f"{where}: coordenada inválida {pt}")
+            pts.append((x, y))
+        strokes.append(RedrawStroke(radius, tuple(pts)))
+    return strokes
+
+
+def page_redraw(review: Mapping[str, Any], page_id: str, image_sha256: str) -> list[RedrawStroke]:
+    """Traços de redesenho da página, só se foram feitos sobre esta mesma imagem."""
+    page = (review.get("pages") or {}).get(page_id) or {}
+    if page.get("image_sha256") not in (None, image_sha256):
+        return []
+    return parse_redraw(page.get("redraw", []), f"{VISUAL_REVIEW_FILE}:{page_id}")
+
+
+def set_redraw(
+    review: dict[str, Any], page_id: str, image_sha256: str, strokes: Any
+) -> list[RedrawStroke]:
+    """Grava os traços de redesenho da página (lista vazia remove)."""
+    parsed = parse_redraw(strokes, f"página {page_id}")
+    page = review["pages"].setdefault(page_id, {"image_sha256": image_sha256, "units": {}})
+    if page.get("image_sha256") not in (None, image_sha256):
+        raise VisualReviewError(
+            "a imagem mudou desde as correções visuais desta página; revise antes de editar"
+        )
+    page["image_sha256"] = image_sha256
+    if parsed:
+        page["redraw"] = [{"radius": s.radius, "points": [list(p) for p in s.points]}
+                          for s in parsed]  # fmt: skip
+    else:
+        page.pop("redraw", None)
+    return parsed
+
+
 def page_cuts(review: Mapping[str, Any], page_id: str, image_sha256: str) -> list[tuple[int, int]]:
     """Cortes da página, só se foram feitos sobre esta mesma imagem."""
     page = (review.get("pages") or {}).get(page_id) or {}
@@ -348,6 +415,8 @@ class PageOverrides:
     image_sha256: str | None
     units: dict[str, UnitVisualOverride]
     image_matches: bool
+    #: Traços do "Redesenhar" (só quando a imagem confere).
+    redraw: tuple[RedrawStroke, ...] = ()
 
 
 def page_overrides(review: Mapping[str, Any], page_id: str, image_sha256: str) -> PageOverrides:
@@ -357,7 +426,9 @@ def page_overrides(review: Mapping[str, Any], page_id: str, image_sha256: str) -
         for uid, raw in (page.get("units") or {}).items()
     }
     recorded = page.get("image_sha256")
-    return PageOverrides(recorded, units, recorded in (None, image_sha256))
+    matches = recorded in (None, image_sha256)
+    redraw = tuple(parse_redraw(page.get("redraw", []), f"{VISUAL_REVIEW_FILE}:{page_id}"))
+    return PageOverrides(recorded, units, matches, redraw if matches else ())
 
 
 def set_override(

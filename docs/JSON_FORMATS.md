@@ -97,6 +97,8 @@ Arquivos em `virtual/<a>+<b>.virtual.{analysis,translation,render}.json`, mais a
 
 **Cortes da imagem final (Fase 6):** `visual-review.json → pages[...].cuts` é uma lista de faixas `[y0, y1]` (largura inteira, até 64, unidas e ordenadas) removidas só da imagem traduzida. A verificação de pixels (`check`) é feita na página inteira, antes do corte; `render.json → output.cuts` e `output.height` registram o corte. Cortar a página inteira é recusado.
 
+**Redesenhar (Fase 6):** `visual-review.json → pages[...].redraw` é uma lista (até 256) de traços de pincel `{"radius": r, "points": [[x, y], ...]}` em pixels da imagem original (raio 2–300, até 4096 pontos por traço). A área pintada é reconstruída na renderização, antes do texto novo, com o provedor de inpainting configurado (`--inpainting migan`) ou, sem ele, com o Telea do OpenCV. Ela entra na máscara autorizada, e a verificação de pixels continua valendo. Traços feitos sobre outra versão da imagem são ignorados.
+
 ## `project.json`
 
 | Campo | Conteúdo |

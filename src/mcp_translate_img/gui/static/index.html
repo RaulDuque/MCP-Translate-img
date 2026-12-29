@@ -167,7 +167,20 @@
         <button id="e-create" title="Marque uma área na imagem original para criar um balão">＋ Criar balão</button>
         <button id="e-cut" title="Arraste na imagem original a faixa (altura) que sai da imagem traduzida">✂ Cortar faixa</button>
         <button id="e-uncut" class="hidden" title="Desfaz os cortes desta página">↺ Desfazer cortes</button>
+        <button id="e-redraw" title="Pinte o que deve sumir (onomatopeia sobre personagem, marca d'água, balão sobre o cenário); o fundo é reconstruído">🖌 Redesenhar</button>
         <button id="e-apply" class="primary" title="Reprocessa e renderiza só esta página">⟳ Aplicar e renderizar</button>
+        <span class="sep"></span>
+        <select id="e-fmt" title="Formato da exportação"><option value="cbz">CBZ</option><option value="zip">ZIP</option><option value="images">Pasta de imagens</option></select>
+        <button id="e-export" title="Renderiza o que mudou e exporta o capítulo traduzido">📦 Exportar capítulo</button>
+      </div>
+      <div class="e-tools hidden" id="e-paintbar">
+        <b>🖌 Redesenhar:</b> pinte por cima do que deve sumir; o fundo é reconstruído só ali.
+        <label class="inline">pincel <input type="range" id="e-brush" min="4" max="150" value="24"> <span id="e-brushv">24</span> px</label>
+        <label class="inline" title="Reconstrução por IA local (MI-GAN, licença MIT), sem internet. Vale para o projeto todo, inclusive na limpeza dos balões. Desligada: reconstrução comum (borra em áreas grandes)."><input type="checkbox" id="e-ai"> IA local (MI-GAN)</label>
+        <button id="e-paint-undo">↶ Desfazer traço</button>
+        <button id="e-paint-clear">Limpar tudo</button>
+        <button id="e-paint-save" class="primary">✔ Aplicar redesenho</button>
+        <button id="e-paint-cancel">Cancelar</button>
       </div>
       <div class="e-stage" id="e-stage">
         <div class="imgwrap" id="w-orig"><img id="i-orig" alt=""><div class="boxes" id="b-orig"></div><svg id="g-draw" class="draw" preserveAspectRatio="none"></svg></div>

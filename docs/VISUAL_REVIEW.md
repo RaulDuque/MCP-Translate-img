@@ -72,3 +72,22 @@ forma atômica.
 `"force": true` num balão: se a limpeza segura falhar (fundo complexo, máscara vazia ou excessiva), a área do texto (retângulo do texto mais 4 px) é coberta com a mediana das cores ao redor e a tradução é desenhada. O `render.json` marca a unidade com `forced: true`, máscara `forced_cover` e limpeza `cover`. A verificação de pixels continua: nada fora da área coberta e da área de composição pode mudar. `force` não é aparência: continua valendo quando a tradução muda.
 
 `"cover"` (com `force`): `color` (padrão, mediana das cores ao redor), `blur` (desfoque gaussiano forte só dentro do retângulo; máscara `forced_blur`) ou `none` (nada é removido, a tradução vai por cima com contorno; máscara `forced_none`). Com `cover` escolhido, a cobertura vale mesmo quando haveria limpeza segura.
+
+## Redesenhar (`redraw`, Fase 6)
+
+No editor, "🖌 Redesenhar" abre o pincel. A pessoa pinta o que deve sumir
+(onomatopeia sobre personagem, marca d'água, balão sobre o cenário), e o fundo
+é reconstruído só ali, na próxima renderização da página.
+
+- A área pintada é uma decisão explícita da pessoa. Entra na máscara autorizada
+  da página e continua sujeita à verificação de pixels (regra 17). Nada fora
+  dela muda.
+- Preenchimento: "IA local (MI-GAN)", licença MIT, desligada por padrão e
+  ligada por projeto; sem ela, a reconstrução comum do OpenCV (Telea). Nada é
+  baixado e nenhum serviço externo é usado. Uma falha da IA cai para o Telea,
+  com alerta `redraw_ai_failed`.
+- O resultado é um rascunho. Áreas pequenas sobre fundo simples (marca d'água,
+  onomatopeia sobre o céu) saem bem; áreas grandes sobre desenho detalhado
+  ficam borradas (Telea) ou com marcas (MI-GAN). Revise e ajuste.
+- "Limpar tudo" seguido de "Aplicar redesenho" desfaz. O original nunca muda.
+

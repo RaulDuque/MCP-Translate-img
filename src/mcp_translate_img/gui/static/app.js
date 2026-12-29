@@ -305,11 +305,13 @@ async function selectPage(pid) {
   $("e-pagename").textContent = p ? p.path : pid;
   updateDoneButton(p);
   $("e-detail").classList.add("hidden");
-  S.shapes = null; S.cuts = []; S.multi.clear(); stopDraw(); drawShapes();
-  const [imgs, units, cuts] = await Promise.all([call("page_images", S.project, pid),
-    call("units", S.project, pid, false), call("cuts", S.project, pid)]);
+  S.shapes = null; S.cuts = []; S.redraw = []; S.multi.clear(); stopPaint(); stopDraw(); drawShapes();
+  const [imgs, units, cuts, redraw] = await Promise.all([call("page_images", S.project, pid),
+    call("units", S.project, pid, false), call("cuts", S.project, pid), call("redraw", S.project, pid)]);
   S.units = units || [];
   S.cuts = cuts || [];
+  S.redraw = redraw || [];
+  updateRedrawButton();
   $("e-uncut").classList.toggle("hidden", !S.cuts.length);
   S.natural = { w: 0, h: 0 };
   $("i-orig").onload = onOrigLoad;
@@ -812,6 +814,11 @@ function drawShapes() {
   // Faixas cortadas da imagem traduzida (só para ver; o original não muda).
   html += (S.cuts || []).map(([y0, y1]) => `<rect class="cut" x="0" y="${y0}" width="${w}" height="${y1 - y0}"/>`).join("");
   if (S.draw && S.draw.pts.length) html += `<polyline class="drawing" points="${pts(S.draw.pts)}"/>`;
+  // Redesenhar: pinceladas (as gravadas ou as do modo pintura em andamento).
+  const strokes = S.paint ? [...S.paint.strokes, ...(S.paint.cur ? [S.paint.cur] : [])] : (S.redraw || []);
+  html += strokes.map((s) => s.points.length === 1
+    ? `<circle class="paint" cx="${s.points[0][0]}" cy="${s.points[0][1]}" r="${s.radius}"/>`
+    : `<polyline class="paint" style="stroke-width:${2 * s.radius}px" points="${pts(s.points)}"/>`).join("");
   svg.innerHTML = html;
   $("v-shapes").innerHTML = shapeList().map(([k, p, i]) =>
     `<div>${esc(SHAPE_NAMES[k])}: ${p.length} pontos <button class="small" data-del="${k}:${i}">remover</button></div>`).join("");
@@ -1086,6 +1093,102 @@ document.addEventListener("contextmenu", (ev) => {
 document.addEventListener("click", (ev) => { if (!ev.target.closest(".ctxmenu")) closeCtx(); });
 document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closeCtx(); });
 window.addEventListener("blur", closeCtx);
+
+/* 🖌 Redesenhar: pinceladas em pixels da imagem original; o fundo é reconstruído
+   ali na próxima renderização (IA local configurada ou reconstrução comum). */
+function updateRedrawButton() {
+  const n = (S.redraw || []).length;
+  $("e-redraw").textContent = n ? `🖌 Redesenhar (${n})` : "🖌 Redesenhar";
+}
+function stopPaint() {
+  S.paint = null;
+  $("e-paintbar").classList.add("hidden");
+  $("e-redraw").classList.remove("on");
+  $("g-draw").classList.remove("painting");
+  if (!S.draw && !S.create) $("g-draw").classList.remove("active");
+}
+$("e-redraw").onclick = () => {
+  if (!S.page) return;
+  if (S.paint) { stopPaint(); drawShapes(); return; }
+  stopDraw(); if (S.create) stopCreate();
+  if (S.show === "tr") document.querySelector('#e-show button[data-show="orig"]').click();
+  S.paint = { strokes: JSON.parse(JSON.stringify(S.redraw || [])), cur: null };
+  $("e-paintbar").classList.remove("hidden");
+  $("e-redraw").classList.add("on");
+  $("g-draw").classList.add("active", "painting");
+  drawShapes();
+  call("inpainting", S.project).then((r) => {
+    if (!r) return;
+    $("e-ai").checked = r.provider === "migan";
+    $("e-ai").disabled = !r.migan_installed && r.provider !== "migan";
+    $("e-ai").parentElement.title = r.migan_installed ? $("e-ai").parentElement.title : "MI-GAN não está preparado neste computador";
+  });
+};
+$("e-ai").onchange = async () => {
+  const r = await call("set_inpainting", S.project, $("e-ai").checked ? "migan" : "none");
+  if (!r) { $("e-ai").checked = !$("e-ai").checked; return; }
+  toast(r.provider === "migan" ? "IA local ligada para este projeto (vale a partir da próxima renderização)" : "IA local desligada para este projeto", "ok");
+};
+$("e-brush").oninput = () => { $("e-brushv").textContent = $("e-brush").value; };
+$("e-paint-undo").onclick = () => { if (S.paint) { S.paint.strokes.pop(); drawShapes(); } };
+$("e-paint-clear").onclick = () => { if (S.paint) { S.paint.strokes = []; drawShapes(); } };
+$("e-paint-cancel").onclick = () => { stopPaint(); drawShapes(); };
+$("e-paint-save").onclick = async () => {
+  if (!S.paint) return;
+  const strokes = S.paint.strokes;
+  const r = await call("set_redraw", S.project, S.page, strokes);
+  if (!r) return;
+  S.redraw = r.redraw; stopPaint(); updateRedrawButton(); drawShapes();
+  toast(strokes.length ? "redesenho gravado; aplicando a página" : "redesenho removido; aplicando a página", "ok");
+  $("e-apply").click();
+};
+function endStroke() {
+  if (!S.paint || !S.paint.cur) return;
+  if (S.paint.strokes.length >= 256) toast("limite de 256 traços por página", "bad");
+  else S.paint.strokes.push(S.paint.cur);
+  S.paint.cur = null; drawShapes();
+}
+$("g-draw").addEventListener("mousedown", (e) => {
+  if (!S.paint || e.button !== 0) return;
+  e.preventDefault();
+  S.paint.cur = { radius: Number($("e-brush").value), points: [imgPoint(e)] };
+  drawShapes();
+});
+$("g-draw").addEventListener("mousemove", (e) => {
+  const c = S.paint && S.paint.cur;
+  if (!c) return;
+  const p = imgPoint(e), last = c.points[c.points.length - 1];
+  if (Math.hypot(p[0] - last[0], p[1] - last[1]) < Math.max(2, c.radius / 3) || c.points.length >= 4000) return;
+  c.points.push(p); drawShapes();
+});
+$("g-draw").addEventListener("mouseup", endStroke);
+$("g-draw").addEventListener("mouseleave", endStroke);
+document.addEventListener("keydown", (e) => {
+  if (!S.paint) return;
+  if (e.key === "Escape") { e.preventDefault(); stopPaint(); drawShapes(); }
+  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); $("e-paint-undo").click(); }
+});
+
+/* 📦 Exportar capítulo: renderiza o que mudou e exporta. */
+$("e-export").onclick = async () => {
+  if (!S.project) return;
+  await savePending(pendingEdit());
+  const fmt = $("e-fmt").value;
+  const name = (S.overview && S.overview.name) || "capitulo";
+  const dest = fmt === "images" ? await call("pick_folder") : await call("pick_save", `${name}.${fmt}`);
+  if (!dest) return;
+  const what = fmt === "images" ? "numa pasta de imagens (a pasta precisa estar vazia)" : `como ${fmt.toUpperCase()}`;
+  if (!(await confirmBox(`Exportar o capítulo traduzido ${what}?\n${dest}\n\nAntes, as páginas que mudaram são renderizadas de novo. Balões ainda não revisados vão do jeito que aparecem na imagem traduzida.`))) return;
+  const j = await call("start_render", S.project, false);
+  if (!j) return;
+  watchJob(j, async () => {
+    const k = await call("start_export", S.project, fmt, dest, true, fmt !== "images");
+    if (k) watchJob(k, () => {
+      toast("capítulo exportado", "ok");
+      call("open_path", fmt === "images" ? dest : dest.replace(/[\\/][^\\/]*$/, ""));
+    });
+  });
+};
 
 /* Criar balão: arrastar um retângulo na imagem original; ler pelo OCR ou escrever. */
 $("e-create").onclick = () => {

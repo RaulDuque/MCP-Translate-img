@@ -504,10 +504,23 @@ def render_page(
                 _revert(work, raster.pixels, o)
                 o.state, o.reasons, o.layer = "preserved", ["covers_preserved_text"], None
 
+    # Redesenhar: áreas pintadas pela pessoa são reconstruídas (antes do texto novo).
+    redraw_area = empty_mask(height, width)
+    if overrides is not None and overrides.redraw:
+        from mcp_translate_img.render.redraw import apply_redraw, stroke_mask
+
+        redraw_area = stroke_mask(overrides.redraw, height, width)
+        if redraw_area.any():
+            provider = options.inpainting
+            if provider is not None and getattr(provider, "name", "none") == "none":
+                provider = None
+            _method, warnings = apply_redraw(work, redraw_area, provider)
+            page_alerts.extend(warnings)
+
     clean = work.copy()
     text_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-    removal = empty_mask(height, width)
-    authorized = empty_mask(height, width)
+    removal = redraw_area.copy()
+    authorized = redraw_area.copy()
     for o in outcomes:
         if o.locked_region is not None:
             authorized |= o.locked_region
