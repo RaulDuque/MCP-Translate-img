@@ -135,6 +135,14 @@ def _visual(project: Path) -> dict[str, Any]:
     return load_visual_review(project / VISUAL_REVIEW_FILE)
 
 
+def _is_orphan(raw: Mapping[str, Any], unit: Mapping[str, Any]) -> bool:
+    """Correção feita para outra leitura do OCR (não vale até ser religada)."""
+    expected = raw.get("expected_source")
+    return (
+        expected is not None and str(expected).strip() != str(unit.get("source_text") or "").strip()
+    )
+
+
 def _unit_view(
     unit: Mapping[str, Any],
     review: ReviewFile,
@@ -163,6 +171,8 @@ def _unit_view(
             "rendered": drawn.get("text") if drawn.get("state") in ("rendered", "review") else None,
         },
         "status": unit.get("status"),
+        # Correção feita para outra leitura do OCR: não vale até ser religada.
+        "orphan": _is_orphan(raw, unit),
         "source_language": unit.get("source_language"),
         "origin": unit.get("origin"),
         "needs_review": bool(unit.get("needs_review")),
@@ -428,6 +438,20 @@ def clear_translation(project: Path, unit_id: str, *, expected_revision: int) ->
             cur.pop(key, None)
 
     return _edit(project, unit_id, expected_revision, "clear_translation", change)
+
+
+def reattach(project: Path, unit_id: str, *, expected_revision: int) -> dict[str, Any]:
+    """Religa uma correção órfã à leitura atual do OCR (decisão da pessoa).
+
+    Uma releitura do OCR muda o texto bruto e a correção (origem e tradução da
+    pessoa) deixa de valer. Religar diz: "a minha correção continua certa para
+    esta região". A aprovação linguística é mantida como estava.
+    """
+
+    def change(cur: dict[str, Any], unit: Mapping[str, Any]) -> None:
+        cur["expected_source"] = unit.get("source_text")
+
+    return _edit(project, unit_id, expected_revision, "reattach", change)
 
 
 def approve(project: Path, unit_id: str, *, expected_revision: int) -> dict[str, Any]:

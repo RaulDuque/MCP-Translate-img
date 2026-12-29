@@ -59,7 +59,14 @@ saida/
   layers/Cap-01/001.png.*.png       camadas opcionais: comparação, máscaras, limpa (Fase 4)
   .mcp-translate-img.lock           trava contra execução concorrente
   .mcp-translate-img-local.json     dica local do caminho da entrada (não exportada)
+  .backup/review-<data>.json        cópia de review.json antes de cada gravação (as 200 mais recentes)
+  .backup/visual-review-<data>.json cópia de visual-review.json antes de cada gravação
 ```
+
+As cópias em `.backup/` são a rede de segurança das decisões da pessoa (traduções,
+aprovações, cortes, balões criados, ajustes visuais). Para voltar a um ponto
+anterior, feche a janela e copie a cópia desejada por cima do arquivo do projeto.
+Elas nunca entram em exportações.
 
 A hierarquia da entrada é preservada. Nomes repetidos em capítulos diferentes (`Cap-01/1.png`, `Cap-02/1.png`) não colidem. Nomes Unicode são aceitos depois da validação de segurança da ingestão (Fase 2).
 

@@ -298,6 +298,7 @@ $("e-chapter").onchange = renderPageList;
 $("e-pending").onchange = renderPageList;
 
 async function selectPage(pid) {
+  await savePending(pendingEdit());
   S.page = pid; S.unit = null;
   renderPageList();
   const p = S.pages.find((x) => x.page_id === pid);
@@ -437,6 +438,7 @@ function stepPage(d) {
 $("e-prev").onclick = () => stepPage(-1);
 $("e-next").onclick = () => stepPage(1);
 $("e-approvepage").onclick = async () => {
+  await savePending(pendingEdit());
   const r = await call("approve_page", S.project, S.page);
   if (r) { toast(`aprovadas: ${(r.done || []).length}; puladas: ${(r.skipped || []).length}`, "ok"); refreshPage(); }
 };
@@ -447,6 +449,7 @@ function updateDoneButton(p) {
   $("e-done").title = done ? "Clique para desmarcar" : "Marca a página como terminada na lista de páginas (não muda a imagem)";
 }
 $("e-done").onclick = async () => {
+  await savePending(pendingEdit());
   const p = S.pages.find((x) => x.page_id === S.page); if (!p) return;
   const r = await call("set_page_done", S.project, S.page, !p.done);
   if (!r) return;
@@ -487,6 +490,7 @@ function renderUnits() {
     else if (u.needs_review) tags.push('<span class="tag warn">revisar</span>');
     if (u.status === "skipped") tags.push('<span class="tag">mantida</span>');
     if (u.preserve === true) tags.push('<span class="tag">não traduzir</span>');
+    if (u.orphan) tags.push('<span class="tag bad" title="a sua correção foi feita para outra leitura do OCR e não está valendo; abra o balão e clique em Religar correção">correção órfã</span>');
     if (u.source_suspect && !approved(u) && u.status !== "reviewed") tags.push('<span class="tag bad" title="leitura do OCR duvidosa: confira e aprove; ao aprovar a marca sai">OCR suspeito</span>');
     if (u.pending_refresh) tags.push('<span class="tag">aplicar</span>');
     if (u.visual && u.visual.mark === "approved") tags.push('<span class="tag ok">visual ✔</span>');
@@ -541,6 +545,7 @@ function updateMulti() {
 }
 function clearMulti() { S.multi.clear(); S.lastPick = null; renderUnits(); drawBoxes(); }
 async function bulk(kind) {
+  await savePending(pendingEdit());
   const units = S.units.filter((u) => S.multi.has(u.id));
   if (!units.length) return;
   const manual = units.filter(isManualUnit).length;
@@ -573,6 +578,7 @@ const notExcl = (u) => !excluded(u);
 const UFILTERS = {
   all: ["Todos", notExcl, ""],
   review: ["Revisar", (u) => notExcl(u) && u.status !== "skipped" && !approved(u), "f-warn"],
+  orphan: ["Correção órfã", (u) => notExcl(u) && u.orphan, "f-bad"],
   suspect: ["OCR suspeito", (u) => notExcl(u) && u.source_suspect && !approved(u) && u.status !== "reviewed", "f-bad"],
   approved: ["Aprovados", (u) => notExcl(u) && approved(u), "f-ok"],
   visual: ["Visual pendente", (u) => notExcl(u) && visualPending(u), ""],
@@ -606,7 +612,28 @@ function visualPending(u) {
 }
 function visualVersion(u) { return (u.visual && u.visual.version) || 0; }
 
+// Texto digitado e não salvo no balão aberto. Ao trocar de balão ou de página ele
+// é salvo sozinho (antes, era descartado em silêncio, e a prévia fazia parecer que
+// tinha ficado).
+function pendingEdit() {
+  const u = currentUnit();
+  if (!u || $("e-detail").classList.contains("hidden")) return null;
+  const text = $("d-tr").value.trim();
+  if (!text || text === unitText(u).trim()) return null;
+  return { u, text, page: S.page };
+}
+async function savePending(p) {
+  if (!p) return;
+  const r = await call("edit_translation", S.project, p.u.id, p.text, p.u.revision);
+  if (!r) return;
+  toast(`tradução do balão ${p.u.id.split("/").pop()} salva automaticamente`, "ok");
+  if (S.page !== p.page) return;
+  const units = await call("units", S.project, S.page, false);
+  if (units && S.page === p.page) { S.units = units; renderUnits(); drawBoxes(); }
+  return true;
+}
 function selectUnit(uid, scroll) {
+  if (uid !== S.unit) savePending(pendingEdit());
   S.unit = uid;
   const u = S.units.find((x) => x.id === uid);
   renderUnits(); drawBoxes();
@@ -628,7 +655,12 @@ function selectUnit(uid, scroll) {
   b.push(`<span class="tag ${approved(u) ? "ok" : ""}">aprovação: ${esc(u.approval_state)}</span>`);
   if (u.origin) b.push(`<span class="tag">origem: ${esc(u.origin)}</span>`);
   if (u.engine_requested) b.push(`<span class="tag">motor pedido: ${esc(u.engine_requested)}</span>`);
+  if (u.orphan) b.push(`<span class="tag bad" title="O OCR leu esta região de outro jeito depois da sua correção; ela não está valendo">⚠ correção órfã</span> <button id="d-reattach" title="A minha correção continua certa para esta região">Religar correção</button>`);
   $("d-badges").innerHTML = b.join("");
+  if (u.orphan) $("d-reattach").onclick = async () => {
+    const r = await call("reattach", S.project, u.id, u.revision);
+    if (r) { toast("correção religada; aplicando a página", "ok"); $("e-apply").click(); }
+  };
   const reasons = (u.review_reasons || []).concat((u.visual && u.visual.render_reasons) || []);
   const checks = (u.linguistic_checks || []).map((c) => (typeof c === "string" ? c : c.code || c.id)).filter(Boolean);
   $("d-reasons").innerHTML = reasons.length || checks.length
@@ -898,6 +930,9 @@ $("d-srcsave").onclick = async () => {
   if (r) { toast("OCR corrigido; aplique a página para traduzir de novo", "ok"); refreshPage(); }
 };
 $("d-approve").onclick = async () => {
+  // Aprova o que está na caixa: texto digitado e não salvo é gravado antes
+  // (antes, "Aprovar" aprovava o texto antigo e o digitado se perdia).
+  await savePending(pendingEdit());
   const u = currentUnit(); if (!u) return;
   const r = await call("approve", S.project, u.id, u.revision);
   if (r) { toast("aprovada", "ok"); refreshPage(); }
@@ -932,6 +967,7 @@ $("d-hist").onclick = async () => {
   });
 };
 $("d-vapprove").onclick = async () => {
+  await savePending(pendingEdit());
   const u = currentUnit(); if (!u) return;
   const r = await call("approve_visual", S.project, u.id, visualVersion(u));
   if (r) { toast("aprovação visual registrada", "ok"); refreshPage(); }

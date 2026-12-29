@@ -527,3 +527,22 @@ def test_rollback_keeps_old_file_identical_to_new(tmp_path: Path) -> None:
         )
     assert (out / "analysis.json").read_text() == "antigo"
     assert (out / "diagnostics" / "img-0001.png").read_bytes() == b"identico"
+
+
+def test_review_files_get_a_backup_before_each_write(tmp_path: Path) -> None:
+    from mcp_translate_img.render.document import write_file
+    from mcp_translate_img.safe_output import BACKUP_DIR, keep_backup
+
+    write_file(tmp_path, "visual-review.json", b"v1")
+    assert not (tmp_path / BACKUP_DIR).exists(), "primeira gravação: nada a guardar"
+    write_file(tmp_path, "visual-review.json", b"v2")
+    write_file(tmp_path, "outro.json", b"x")
+    write_file(tmp_path, "outro.json", b"y")
+    copies = sorted((tmp_path / BACKUP_DIR).iterdir())
+    assert [c.read_bytes() for c in copies] == [b"v1"], "só os arquivos de decisões"
+    for i in range(5):
+        (tmp_path / "review.json").write_bytes(str(i).encode())
+        keep_backup(tmp_path / "review.json", keep=3)
+    kept = sorted((tmp_path / BACKUP_DIR).glob("review-*.json"))
+    assert len(kept) == 3 and {k.read_bytes() for k in kept} <= {b"1", b"2", b"3", b"4"}
+    assert b"4" in {k.read_bytes() for k in kept}, "a cópia mais nova fica"

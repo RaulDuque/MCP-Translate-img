@@ -410,3 +410,31 @@ def test_drawn_masks_and_area_are_saved_and_validated(
     assert two_points["ok"] is False, "polígono com menos de 3 pontos é recusado"
     negative = backend.set_visual(str(out), unit["id"], {"bubble": [[-1, 0], [5, 0], [5, 5]]}, 1)
     assert negative["ok"] is False
+
+
+def test_orphan_correction_is_shown_and_can_be_reattached(
+    tmp_path: Path, work_out: tuple[Path, Path, FakeEngine]
+) -> None:
+    from mcp_translate_img.translation.review import load_review, save_review
+
+    work, out, _ = work_out
+    backend, _cli = _backend(tmp_path)
+    backend.set_input(str(out), str(work))
+    page = backend.pages(str(out))["data"][0]
+    unit = backend.units(str(out), page["page_id"])["data"][0]
+    assert unit["orphan"] is False
+    saved = backend.edit_translation(str(out), unit["id"], "minha tradução", unit["revision"])
+    assert saved["ok"]
+    # Simula uma releitura do OCR: a correção fica presa ao texto antigo.
+    review = load_review(out / "review.json")
+    review.units[unit["id"]]["expected_source"] = "LEITURA ANTIGA"
+    save_review(out / "review.json", review)
+    unit = next(u for u in backend.units(str(out), page["page_id"])["data"]
+                if u["id"] == unit["id"])  # fmt: skip
+    assert unit["orphan"] is True
+    done = backend.reattach(str(out), unit["id"], unit["revision"])
+    assert done["ok"], done
+    unit = next(u for u in backend.units(str(out), page["page_id"])["data"]
+                if u["id"] == unit["id"])  # fmt: skip
+    assert unit["orphan"] is False and unit["layers"]["reviewed"] == "minha tradução"
+    assert list((out / ".backup").glob("review-*.json")), "cópia de segurança guardada"

@@ -41,11 +41,18 @@ from mcp_translate_img.render.page import (
 )
 from mcp_translate_img.render.raster import Raster, encode_png
 from mcp_translate_img.render.validate import check_png_roundtrip
-from mcp_translate_img.safe_output import atomic_replace_file, path_kind, sha256_of
+from mcp_translate_img.safe_output import (
+    BACKUP_NAMES,
+    atomic_replace_file,
+    keep_backup,
+    path_kind,
+    sha256_of,
+)
 
 RENDER_SCHEMA = "mcp-translate-img/render"
 RENDER_VERSION = "1.0"
-RENDER_ENGINE_VERSION = "phase6-texto-editado"  # muda quando a lógica visual muda (invalida o cache)
+# Muda quando a lógica visual muda (invalida o cache).
+RENDER_ENGINE_VERSION = "phase6-texto-editado"
 
 
 @dataclass(frozen=True)
@@ -224,6 +231,8 @@ def write_file(root: Path, rel: str, data: bytes) -> str:
     def write(out: BinaryIO) -> None:
         out.write(data)
 
+    if len(parts) == 1 and parts[0] in BACKUP_NAMES:
+        keep_backup(target)
     atomic_replace_file(target, write)
     return hashlib.sha256(data).hexdigest()
 
