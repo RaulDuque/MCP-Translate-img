@@ -59,6 +59,8 @@ saida/
   layers/Cap-01/001.png.*.png       camadas opcionais: comparação, máscaras, limpa (Fase 4)
   .mcp-translate-img.lock           trava contra execução concorrente
   .mcp-translate-img-local.json     dica local do caminho da entrada (não exportada)
+  clean/Cap-01/001.png               versão limpa, sem texto (project clean; Fase 6)
+  clean/limpeza.md                  o que foi apagado e o que ficou, com o motivo
   .backup/review-<data>.json        cópia de review.json antes de cada gravação (as 200 mais recentes)
   .backup/visual-review-<data>.json cópia de visual-review.json antes de cada gravação
 ```

@@ -944,6 +944,57 @@ def set_page_cuts(project: Path, page_id: str, cuts: Sequence[Sequence[int]]) ->
         return {"page_id": page_id, "cuts": [[a, b] for a, b in bands], "height": height}
 
 
+_PROVIDERS: dict[str, Any] = {}
+
+
+def _provider(name: str) -> Any:
+    """Provedor local de inpainting (carregado uma vez; nada é baixado)."""
+    if name in ("", "none"):
+        return None
+    if name not in _PROVIDERS:
+        from mcp_translate_img.render.inpaint_models import load_provider
+
+        _PROVIDERS[name] = load_provider(name, None)
+    return _PROVIDERS[name]
+
+
+def _strokes_view(strokes: Sequence[Any]) -> list[dict[str, Any]]:
+    return [{"radius": s.radius, "points": [list(p) for p in s.points]} for s in strokes]
+
+
+def page_redraw(project: Path, page_id: str) -> list[dict[str, Any]]:
+    """Traços do "Redesenhar" desta página (pixels da imagem original)."""
+    from mcp_translate_img.render import review as vr
+
+    entry = _entry(_manifest(project), page_id)
+    return _strokes_view(vr.page_redraw(_visual(project), page_id, str(entry["sha256"])))
+
+
+def set_page_redraw(project: Path, page_id: str, strokes: Sequence[Any]) -> dict[str, Any]:
+    """Grava os traços do "Redesenhar" (lista vazia desfaz). O original nunca muda;
+    vale na próxima renderização da página, que reconstrói o fundo só ali."""
+    from mcp_translate_img.render import review as vr
+    from mcp_translate_img.render.document import write_file
+
+    with OutputLock(project, timeout=pj.LOCK_WAIT_SECONDS):
+        manifest = _manifest(project)
+        entry = _entry(manifest, page_id)
+        size = _translation(project, manifest, page_id).get("page") or {}
+        width, height = int(size.get("width") or 0), int(size.get("height") or 0)
+        review = _visual(project)
+        try:
+            parsed = vr.set_redraw(review, page_id, str(entry["sha256"]), list(strokes))
+        except vr.VisualReviewError as exc:
+            raise InputValidationError(str(exc)) from exc
+        if width > 0 and height > 0:
+            for stroke in parsed:
+                if any(x > width or y > height for x, y in stroke.points):
+                    raise InputValidationError("traço fora da imagem")
+        payload = (json.dumps(review, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        write_file(project, vr.VISUAL_REVIEW_FILE, payload)
+        return {"page_id": page_id, "redraw": _strokes_view(parsed)}
+
+
 # ----------------------------------------------------- balões criados à mão (F6)
 
 
@@ -1036,6 +1087,7 @@ def preview_page(
     translations: Mapping[str, str] | None = None,
     visual_changes: Mapping[str, Mapping[str, Any]] | None = None,
     profile: str | None = None,
+    inpainting: str = "none",
 ) -> dict[str, Any]:
     """Renderiza a página em memória com edições ainda não gravadas. Nada é gravado.
 
@@ -1087,7 +1139,8 @@ def preview_page(
     style = (manifest.get("settings") or {}).get("style_id")
     options = make_options(profile=profile or profile_for(None, style if isinstance(style, str)
                                                           else None),
-                           include_unreviewed=True)  # fmt: skip
+                           include_unreviewed=True,
+                           inpainting=_provider(inpainting))  # fmt: skip
     spec = translation_pages(data)[0]
     overrides = vr.page_overrides(review, page_id, str(entry["sha256"]))
     result = render_page(raster, spec.units, page_id=page_id, options=options,

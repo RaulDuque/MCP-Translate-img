@@ -30,6 +30,12 @@ e as demais seguem.
 - **2026-12-25:** a janela usa pywebview e o `.exe` é gerado pelo PyInstaller.
 - **2026-12-25:** tudo deve ser gratuito.
 - **2026-12-25:** a Fase 4 deve funcionar para imagens variadas e é a prioridade.
+- **2026-12-29:** Redesenhar. Pincel por página, gravado em
+  `visual-review.json`. O preenchimento usa o MI-GAN (MIT, já no catálogo com
+  SHA-256 fixado) só quando a pessoa liga a IA no projeto; sem ela, o Telea. O
+  LaMa continua experimental (licença dos pesos não comprovada) e fora da
+  janela. A área pintada entra na máscara autorizada, porque é escolha
+  explícita da pessoa, e a verificação de pixels continua igual.
 - **2026-12-29:** perda de trabalho na janela. Texto digitado e não salvo era
   descartado ao trocar de balão, e "Aprovar" aprovava o texto antigo, enquanto a
   prévia mostrava o novo. Agora o texto é salvo antes, `review.json` e

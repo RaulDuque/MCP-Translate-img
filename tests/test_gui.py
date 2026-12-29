@@ -438,3 +438,58 @@ def test_orphan_correction_is_shown_and_can_be_reattached(
                 if u["id"] == unit["id"])  # fmt: skip
     assert unit["orphan"] is False and unit["layers"]["reviewed"] == "minha tradução"
     assert list((out / ".backup").glob("review-*.json")), "cópia de segurança guardada"
+
+
+def test_redraw_strokes_are_saved_rendered_and_undone(
+    tmp_path: Path, work_out: tuple[Path, Path, FakeEngine]
+) -> None:
+    work, out, _ = work_out
+    backend, _cli = _backend(tmp_path)
+    backend.set_input(str(out), str(work))
+    pid = backend.pages(str(out))["data"][0]["page_id"]
+    assert backend.redraw(str(out), pid) == {"ok": True, "data": []}
+    stroke = {"radius": 12, "points": [[20, 20], [60, 30]]}
+    saved = backend.set_redraw(str(out), pid, [stroke])
+    assert saved["ok"], saved
+    assert backend.redraw(str(out), pid)["data"] == [stroke]
+    bad = backend.set_redraw(str(out), pid, [{"radius": 12, "points": [[10**6, 5]]}])
+    assert not bad["ok"], "traço fora da imagem é recusado"
+    assert backend.redraw(str(out), pid)["data"] == [stroke], "nada muda na recusa"
+    assert backend.set_redraw(str(out), pid, [])["ok"]
+    assert backend.redraw(str(out), pid)["data"] == []
+
+
+def test_inpainting_is_off_by_default_and_needs_the_model(
+    tmp_path: Path, work_out: tuple[Path, Path, FakeEngine], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mcp_translate_img.render import inpaint_models
+
+    _work, out, _ = work_out
+    backend, _cli = _backend(tmp_path)
+    assert backend.inpainting(str(out))["data"]["provider"] == "none"
+    assert backend._render_args(out) == []
+    monkeypatch.setattr(inpaint_models, "inpaint_status",
+                        lambda *_a, **_k: [{"key": "migan", "installed": False}])  # fmt: skip
+    assert not backend.set_inpainting(str(out), "migan")["ok"], "sem modelo, recusa"
+    assert not backend.set_inpainting(str(out), "lama-experimental")["ok"]
+    monkeypatch.setattr(inpaint_models, "inpaint_status",
+                        lambda *_a, **_k: [{"key": "migan", "installed": True}])  # fmt: skip
+    assert backend.set_inpainting(str(out), "migan")["ok"]
+    assert backend._render_args(out) == ["--inpainting", "migan"]
+    assert backend.set_inpainting(str(out), "none")["ok"]
+    assert backend._render_args(out) == []
+
+
+def test_clean_job_uses_the_level_input_and_ai_choice(
+    tmp_path: Path, work_out: tuple[Path, Path, FakeEngine]
+) -> None:
+    work, out, _ = work_out
+    backend, cli = _backend(tmp_path)
+    backend.set_input(str(out), str(work))
+    assert not backend.start_clean(str(out), "tudo")["ok"]
+    assert backend.start_clean(str(out), "onomatopeias")["ok"]
+    _wait(backend)
+    argv = cli.calls[-1]
+    assert argv[:5] == ["project", "clean", str(out), "--level", "onomatopeias"]
+    assert argv[argv.index("--input") + 1] == str(work.resolve())
+    assert "--inpainting" not in argv, "IA desligada por padrão"

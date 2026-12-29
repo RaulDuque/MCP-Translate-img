@@ -122,6 +122,12 @@ class GuiBackend:
         key = str(project.resolve())
         return next((r for r in self._load_state()["recent"] if r.get("project") == key), {})
 
+    def _render_args(self, project: Path) -> list[str]:
+        """IA local de reconstrução, só se a pessoa ligou para o projeto (regra 18)."""
+        if self._entry_of(project).get("inpainting") == "migan":
+            return ["--inpainting", "migan"]
+        return []
+
     def _engine_args(self, project: Path) -> list[str]:
         """Motor local do projeto (caminhos ficam só nesta máquina, fora do manifesto)."""
         engine = self._entry_of(project).get("engine") or {}
@@ -234,7 +240,8 @@ class GuiBackend:
         self._remember(output, source, engine if profile and profile != "economico" else None)
         then = []
         if params.get("render_after"):
-            then.append(["project", "render", str(output), "--input", str(source)])
+            then.append(["project", "render", str(output), "--input", str(source),
+                         *self._render_args(output)])  # fmt: skip
         return self._start(f"Processar {source.name}", argv, then=then)
 
     @_safe
@@ -256,14 +263,55 @@ class GuiBackend:
         return dict(self._entry_of(Path(project)).get("engine") or {})
 
     @_safe
+    def inpainting(self, project: str) -> dict[str, Any]:
+        """IA local de reconstrução (MI-GAN, MIT) do projeto: ligada e instalada?"""
+        from mcp_translate_img.render.inpaint_models import inpaint_status
+
+        installed = any(r["key"] == "migan" and r["installed"] for r in inpaint_status(None))
+        chosen = self._entry_of(Path(project)).get("inpainting") or "none"
+        return {"provider": chosen, "migan_installed": installed}
+
+    @_safe
+    def set_inpainting(self, project: str, provider: str) -> dict[str, Any]:
+        """Liga/desliga a IA local de reconstrução no projeto (nada é baixado aqui)."""
+        from mcp_translate_img.render.inpaint_models import inpaint_status
+
+        if provider not in ("none", "migan"):
+            raise ValueError(f"provedor desconhecido: {provider}")
+        if provider == "migan" and not any(
+            r["key"] == "migan" and r["installed"] for r in inpaint_status(None)
+        ):
+            raise ValueError("MI-GAN não está preparado neste computador")
+        path = Path(project)
+        self._remember(path, None)
+        data = self._load_state()
+        key = str(path.resolve())
+        for entry in data["recent"]:
+            if entry.get("project") == key:
+                entry["inpainting"] = provider
+        self._save_state(data)
+        return {"provider": provider}
+
+    @_safe
     def start_render(self, project: str, include_unreviewed: bool = False) -> dict[str, Any]:
         path = Path(project)
-        argv = ["project", "render", str(path)]
+        argv = ["project", "render", str(path), *self._render_args(path)]
         if (src := self._input_of(path)) is not None:
             argv += ["--input", str(src)]
         if include_unreviewed:
             argv.append("--include-unreviewed")
         return self._start(f"Renderizar {path.name}", argv)
+
+    @_safe
+    def start_clean(self, project: str, level: str) -> dict[str, Any]:
+        """🧽 Clean: versão limpa do capítulo em ``<projeto>/clean`` (original intacto)."""
+        if level not in ("baloes", "onomatopeias"):
+            raise ValueError(f"nível desconhecido: {level}")
+        path = Path(project)
+        argv = ["project", "clean", str(path), "--level", level, *self._render_args(path)]
+        if (src := self._input_of(path)) is not None:
+            argv += ["--input", str(src)]
+        return self._start(f"Clean {path.name} ({level})", argv)
 
     @_safe
     def start_side_by_side(self, project: str) -> dict[str, Any]:
@@ -645,7 +693,9 @@ class GuiBackend:
         result = editor.preview_page(path, page_id, source=self._input_of(path),
                                      translations=texts,
                                      visual_changes={str(k): dict(v) for k, v
-                                                     in (visual or {}).items()})  # fmt: skip
+                                                     in (visual or {}).items()},
+                                     inpainting=self._entry_of(path).get("inpainting")
+                                     or "none")  # fmt: skip
         return {
             "image": _data_url(".png", result["png"]),
             "units": {
@@ -778,6 +828,20 @@ class GuiBackend:
         return editor.set_page_cuts(Path(project), page_id, cuts)
 
     @_safe
+    def redraw(self, project: str, page_id: str) -> list[dict[str, Any]]:
+        """Traços do "Redesenhar" da página."""
+        from mcp_translate_img import editor
+
+        return editor.page_redraw(Path(project), page_id)
+
+    @_safe
+    def set_redraw(self, project: str, page_id: str, strokes: list[Any]) -> dict[str, Any]:
+        """🖌 Redesenhar: grava os traços (lista vazia desfaz). Original intacto."""
+        from mcp_translate_img import editor
+
+        return editor.set_page_redraw(Path(project), page_id, strokes)
+
+    @_safe
     def remove_unit(self, project: str, unit_id: str) -> dict[str, Any]:
         """Apaga um balão criado à mão (os do OCR usam "excluir")."""
         from mcp_translate_img import editor
@@ -833,7 +897,7 @@ class GuiBackend:
         rel = str(entry["path"])
         src = self._input_of(path)
         resume = ["project", "resume", str(path), "--pages", rel, *self._engine_args(path)]
-        render = ["project", "render", str(path), "--pages", rel]
+        render = ["project", "render", str(path), "--pages", rel, *self._render_args(path)]
         if src is not None:
             resume += ["--input", str(src)]
             render += ["--input", str(src)]
