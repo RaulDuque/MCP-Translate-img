@@ -330,7 +330,8 @@ def _smooth_fill(work: np.ndarray, context: Mask, removal: Mask) -> np.ndarray |
         total = cv2.GaussianBlur(values[:, :, c] * known, (0, 0), sigma)
         channels.append(total / np.maximum(weight, 1e-6))
     filled = np.stack(channels, axis=2)[region]
-    return np.clip(np.rint(filled), 0, 255).astype(np.uint8)
+    result: np.ndarray = np.clip(np.rint(filled), 0, 255).astype(np.uint8)
+    return result
 
 
 def _cv_inpaint(work: np.ndarray, removal: Mask, method: str) -> None:

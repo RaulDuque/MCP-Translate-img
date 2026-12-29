@@ -242,7 +242,7 @@ def split_words(gray: np.ndarray, *, dark_text: bool) -> list[tuple[int, int]]:
     if cols.size == 0:
         return []
     rows = np.flatnonzero(ink.sum(axis=1) > 0)
-    ink_height = int(rows[-1] - rows[0] + 1)
+    ink_height = int(rows[-1]) - int(rows[0]) + 1
     gaps = np.diff(cols) - 1
     inner = gaps[gaps > 0]
     typical = float(np.median(inner)) if inner.size else 0.0
