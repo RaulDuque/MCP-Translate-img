@@ -41,7 +41,12 @@ from mcp_translate_img.render.raster import (
     raster_from_bytes,
     unit_text_area,
 )
-from mcp_translate_img.render.review import PageOverrides, parse_override, unit_basis
+from mcp_translate_img.render.review import (
+    PageOverrides,
+    geometry_basis,
+    parse_override,
+    unit_basis,
+)
 from mcp_translate_img.render.typeset import LayoutRequest, layout_text, text_width
 from mcp_translate_img.render.validate import check_page
 from tests.render_synthetic import (
@@ -508,6 +513,35 @@ def test_long_webtoon_strip() -> None:
     raster, result = render(image, units)
     assert sum(o.state == "rendered" for o in result.outcomes) == 7
     assert_preserved_outside(raster, result)
+
+
+def test_visual_override_survives_text_edit() -> None:
+    """Ajuste de aparência feito antes de a pessoa trocar o texto continua valendo."""
+    image, units = make_page((800, 600), [NAH])
+    data = png_bytes(image)
+    old_text = units[0]["styled_translation"]
+    fields = {"font_size": 18, "mark": "approved", "lines": old_text}
+    # Correção nova (com "geometry") e antiga (só a basis do texto da máquina).
+    new_style = {"basis": unit_basis(units[0], "outro texto"),
+                 "geometry": geometry_basis(units[0]), **fields}  # fmt: skip
+    legacy = {"basis": unit_basis(units[0], old_text), **fields}
+    edited = [dict(units[0], final_translation="texto revisado pela pessoa")]
+    for raw in (new_style, legacy):
+        ov = parse_override(units[0]["id"], raw, "t")
+        overrides = PageOverrides(sha(data), {units[0]["id"]: ov}, True)
+        raster, result = render(image, edited, overrides=overrides)
+        outcome = result.outcomes[0]
+        assert outcome.state == "review", outcome.reasons  # desenhado, visual pendente
+        assert outcome.layout is not None and outcome.layout.size == 18
+        assert outcome.stale_approval, "a aprovação visual deixa de valer"
+        assert_preserved_outside(raster, result)
+    # Geometria diferente: continua preservado (a área pode não servir mais).
+    moved = parse_override(units[0]["id"], {"basis": "0" * 16, "geometry": "1" * 16,
+                                            "font_size": 18}, "t")  # fmt: skip
+    _raster, result = render(
+        image, edited, overrides=PageOverrides(sha(data), {units[0]["id"]: moved}, True)
+    )
+    assert result.outcomes[0].state == "preserved"
 
 
 def test_visual_override_and_stale_basis() -> None:

@@ -53,7 +53,12 @@ from mcp_translate_img.render.raster import (
     polygon_mask,
     unit_text_area,
 )
-from mcp_translate_img.render.review import PageOverrides, UnitVisualOverride, unit_basis
+from mcp_translate_img.render.review import (
+    PageOverrides,
+    UnitVisualOverride,
+    text_only_changed,
+    unit_basis,
+)
 from mcp_translate_img.render.typeset import LayoutRequest, TextLayout, draw_layout, layout_text
 from mcp_translate_img.render.validate import PageCheck, check_page
 
@@ -816,6 +821,13 @@ def _render_unit(
             # valer e o balão é desenhado no automático, pendente de nova aprovação.
             outcome.stale_approval = ov.mark == "approved"
             ov = None  # "forçar" continua valendo (decisão sobre o balão, não sobre o texto)
+        elif ov.basis != unit_basis(raw, text) and text_only_changed(ov, raw):
+            # Só o texto mudou e o balão é o mesmo: posição, área e aparência ajustadas
+            # pela pessoa continuam valendo; a aprovação visual deixa de valer e as
+            # quebras de linha manuais (que guardam as palavras antigas) são ignoradas.
+            # Os ajustes foram feitos para outro texto: o balão fica para conferir.
+            outcome.stale_approval = True
+            ov = replace(ov, mark=None if ov.mark == "approved" else ov.mark, lines=None)
         elif ov.basis != unit_basis(raw, text):
             outcome.reasons.append("stale_visual_review: geometria ou tradução mudou")
             return outcome

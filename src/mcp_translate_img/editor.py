@@ -613,7 +613,8 @@ def _visual_edit(
             )
         entry = _entry(manifest, page_id)
         result = vr.set_override(review, page_id, str(entry["sha256"]), unit_id,
-                                 vr.unit_basis(unit, text), dict(changes))  # fmt: skip
+                                 vr.unit_basis(unit, text), dict(changes),
+                                 geometry=vr.geometry_basis(unit))  # fmt: skip
         payload = (json.dumps(review, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
         write_file(project, vr.VISUAL_REVIEW_FILE, payload)
         return {"id": unit_id, "version": result["version"], "pending_render": True}
@@ -1043,7 +1044,7 @@ def preview_page(
             raise InputValidationError(f"unidade {uid!r} não encontrada")
         text = unit_text(unit) or ""
         vr.set_override(review, page_id, str(entry["sha256"]), uid, vr.unit_basis(unit, text),
-                        dict(changes))  # fmt: skip
+                        dict(changes), geometry=vr.geometry_basis(unit))  # fmt: skip
     base = source or pj.input_hint(project)
     if base is None:
         raise InputValidationError("informe source: local da obra original")

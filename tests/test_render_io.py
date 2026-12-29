@@ -297,14 +297,16 @@ def test_new_translation_keeps_visual_review_but_flags_it(
     pid = next(k for k, e in manifest["pages"].items() if e["path"] == "Capítulo 001/001.png")
     unit = f"{pid}/g001"
     assert run_cli("visual", "set", str(out), unit, "--font-size", "15").returncode == 0
-    # Nova tradução (outro provedor) → a correção visual fica obsoleta, mas não é apagada.
+    # Nova tradução (outro provedor), mesmo balão → a correção visual continua valendo
+    # (decisão do proprietário, 2026-12-29) e o balão fica para conferir o visual.
     opts = pj.ProjectOptions(target_language="pt-BR", source_language="en", style_id="pt-BR-v9")
     pj.run_project(work, out, opts, engine=engine, detector=FakeDetector(),
                    provider=DictProvider({"PAGE 1 OK": "página um ok"}))  # fmt: skip
     rp.render_project(out, options=V9)
     doc = json.loads((out / "pages/Capítulo 001/001.png.render.json").read_text("utf-8"))
-    assert doc["units"][0]["state"] == "preserved"
-    assert "stale_visual_review" in doc["units"][0]["reasons"][0]
+    assert doc["units"][0]["state"] == "review"
+    assert doc["units"][0]["reasons"] == ["visual_approval_outdated"]
+    assert doc["units"][0]["text"] == "página um ok"
     review = json.loads((out / "visual-review.json").read_text(encoding="utf-8"))
     assert review["pages"][pid]["units"][unit]["font_size"] == 15
 
