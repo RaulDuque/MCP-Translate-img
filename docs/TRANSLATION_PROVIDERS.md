@@ -2,6 +2,8 @@
 
 Tudo roda **localmente, em CPU, sem rede**. Nenhum texto ou imagem é enviado a serviços externos. Provedores remotos não existem nesta versão. O motor recusa qualquer provedor com `is_remote = True`. Não há fallback remoto automático.
 
+**Exceção única, pedida pelo proprietário (2026-12-29):** o botão "✨ Duas versões" do editor pode usar o Gemini (API do Google). Isso não é um provedor do motor: nunca roda em lote, nem no `project run`/`resume`, e nunca substitui outro motor sozinho. Só funciona com a chave da própria pessoa e pede confirmação a cada envio. Vai só o texto dos balões da página, nunca imagens. A sugestão não é gravada até a pessoa escolher e salvar. Código: `translation/versions.py`.
+
 ## Provedores disponíveis
 
 | Nome (`--provider`) | Classe | Uso |

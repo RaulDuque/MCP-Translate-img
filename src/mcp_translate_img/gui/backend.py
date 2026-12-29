@@ -528,6 +528,85 @@ class GuiBackend:
             kwargs["engine"] = engine
         return editor.request_retranslation(Path(project), unit_id, **kwargs)
 
+    # ------------------------------------------------------- versões (informal/formal)
+
+    def _gemini(self) -> tuple[str, str, str]:
+        """(chave, modelo, origem). A chave fica só no estado local desta interface
+        (ou na variável GEMINI_API_KEY); nunca no projeto nem no Git."""
+        from mcp_translate_img.translation.versions import GEMINI_DEFAULT_MODEL
+
+        saved = self._load_state().get("gemini") or {}
+        model = str(saved.get("model") or GEMINI_DEFAULT_MODEL)
+        if saved.get("api_key"):
+            return str(saved["api_key"]), model, "saved"
+        env = os.environ.get("GEMINI_API_KEY", "")
+        return env, model, "env" if env else ""
+
+    @_safe
+    def gemini_status(self) -> dict[str, Any]:
+        key, model, origin = self._gemini()
+        return {"configured": bool(key), "model": model, "origin": origin,
+                "hint": (key[:4] + "…" + key[-3:]) if len(key) > 10 else ""}  # fmt: skip
+
+    @_safe
+    def set_gemini(self, api_key: str, model: str = "") -> dict[str, Any]:
+        """Grava (ou apaga, com chave vazia) a chave do Gemini no estado local."""
+        data = self._load_state()
+        key = (api_key or "").strip()
+        if key:
+            data["gemini"] = {"api_key": key, "model": (model or "").strip() or None}
+        else:
+            data.pop("gemini", None)
+        self._save_state(data)
+        return self.gemini_status()
+
+    @_safe
+    def suggest_versions(self, project: str, unit_id: str, engine: str) -> dict[str, Any]:
+        """Duas versões (informal e formal) de UM balão, lendo as falas da página.
+
+        ``engine="local"``: modelo local do projeto (nada sai da máquina).
+        ``engine="gemini"``: ENVIA o texto dos balões da página ao Google (só se a
+        pessoa escolher). Nada é gravado: a pessoa escolhe e salva.
+        """
+        from mcp_translate_img import editor
+        from mcp_translate_img.translation import versions as tv
+
+        path = Path(project)
+        page_id = unit_id.split("/")[0]
+        units = editor.list_units(path, page_id)
+        unit = next((u for u in units if u["id"] == unit_id), None)
+        if unit is None:
+            raise ValueError(f"balão {unit_id!r} não encontrado")
+
+        def src(u: Mapping[str, Any]) -> str:
+            layers = u.get("layers") or {}
+            return str(layers.get("ocr_corrected") or layers.get("ocr_raw") or "").strip()
+
+        target = src(unit)
+        if not target:
+            raise ValueError("o balão não tem texto original; corrija o OCR antes")
+        page = [src(u) for u in units
+                if src(u) and not (u.get("text_class") == "ocr_false_positive"
+                                   and u.get("preserve") is True)]  # fmt: skip
+        language = str(unit.get("source_language") or "en")
+        if engine == "gemini":
+            key, model, _origin = self._gemini()
+            return tv.suggest_gemini(key, target, page, model=model,
+                                     source_language=language).to_dict()  # fmt: skip
+        from mcp_translate_img.translation.llm import LlmSettings
+
+        eng = self._entry_of(path).get("engine") or {}
+        if not eng.get("llm_server") or not eng.get("llm_model"):
+            raise ValueError(
+                "modelo local não configurado: em Projeto → Motor, informe o "
+                "llama-server e o modelo (.gguf)"
+            )
+        settings = LlmSettings(
+            server_binary=Path(str(eng["llm_server"])), model_path=Path(str(eng["llm_model"])),
+            gpu_layers=99 if eng.get("gpu") else 0,
+        )  # fmt: skip
+        return tv.suggest_local(settings, target, page, source_language=language).to_dict()
+
     @_safe
     def history(self, project: str, unit_id: str) -> list[dict[str, Any]]:
         from mcp_translate_img import editor
