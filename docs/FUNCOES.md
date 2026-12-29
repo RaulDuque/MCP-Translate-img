@@ -64,6 +64,7 @@ Detalhes em [GUI.md](GUI.md).
 | 👁 Prévia | Renderiza a página em memória, sem gravar; também roda sozinha 0,6 s depois de parar de digitar |
 | ✔ Aprovar / Retirar aprovação | Aprovação linguística. Num balão com "OCR suspeito", aprovar confirma a leitura do OCR |
 | Pedir nova tradução | Escolhe o motor: o do projeto, o rápido ou o modelo local |
+| ✨ Duas versões | Lê todas as falas da página e sugere uma versão **informal** (português falado, de quadrinho) e uma **formal** (dramática) do balão; clicar numa delas a põe na caixa de tradução, para ajustar e salvar. Nada é gravado sozinho. Quem sugere: o modelo local (nada sai do computador) ou o Gemini (online, opcional: envia o texto dos balões da página ao Google, com a chave da pessoa, e pede confirmação a cada vez) |
 | Histórico | Versões anteriores, com "restaurar" (a atual continua no histórico) |
 | ✔ Aprovar visual | Aprovação do desenho, separada da linguística. Deixa de valer se o texto mudar, e o balão volta a ser desenhado no automático |
 | ⚡ Forçar tradução / ↺ Não forçar | Quando o programa deixaria o original por não conseguir apagar com segurança: cobre a área do texto e escreve. "Cobrir com": cor do fundo, desfocar o texto original ou sem fundo (tradução por cima, com contorno) |

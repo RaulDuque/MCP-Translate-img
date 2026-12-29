@@ -30,4 +30,10 @@ e as demais seguem.
 - **2026-12-25:** a janela usa pywebview e o `.exe` é gerado pelo PyInstaller.
 - **2026-12-25:** tudo deve ser gratuito.
 - **2026-12-25:** a Fase 4 deve funcionar para imagens variadas e é a prioridade.
+- **2026-12-29:** a pedido do proprietário, o Gemini (API do Google) entra como
+  opção do botão "✨ Duas versões" do editor. Só com a chave da própria pessoa
+  (guardada no computador dela, fora do projeto e do Git), com confirmação a cada
+  envio; vai só o texto dos balões da página, nunca as imagens. Desligado por
+  padrão; não substitui o motor do projeto nem é usado em lote. No plano grátis
+  o Google pode usar o que é enviado para melhorar os produtos dele.
 - **2026-12-26:** "⚡ Forçar tradução" no editor. Quando a pessoa manda, balão a balão, o texto entra mesmo sem limpeza segura: a área do texto é coberta com a cor do fundo ao redor. Se ficar ruim, a pessoa desfaz ou exclui o balão. O automático continua preservando o original; a verificação de pixels fora da área continua valendo.

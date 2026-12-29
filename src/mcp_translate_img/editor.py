@@ -163,6 +163,7 @@ def _unit_view(
             "rendered": drawn.get("text") if drawn.get("state") in ("rendered", "review") else None,
         },
         "status": unit.get("status"),
+        "source_language": unit.get("source_language"),
         "origin": unit.get("origin"),
         "needs_review": bool(unit.get("needs_review")),
         "review_reasons": list(unit.get("review_reasons") or []),

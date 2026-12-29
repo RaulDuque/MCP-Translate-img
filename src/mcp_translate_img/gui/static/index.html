@@ -211,6 +211,11 @@
           <button id="d-hist">Histórico</button>
         </div>
         <div class="row wrap">
+          <select id="d-vengine" title="Quem sugere as versões"><option value="local">modelo local (nada sai do PC)</option><option value="gemini">Gemini (online, envia o texto da página)</option></select>
+          <button id="d-versions" title="Lê todas as falas da página e sugere uma versão informal e uma formal deste balão. Nada é gravado até você escolher e salvar.">✨ Duas versões</button>
+        </div>
+        <div id="d-vout" class="versions hidden"></div>
+        <div class="row wrap">
           <button id="d-vapprove" title="Aprovação visual: a aparência da página está certa">✔ Aprovar visual</button>
           <button id="d-vunapprove">Retirar aprovação visual</button>
         </div>
@@ -271,6 +276,12 @@
     <div id="m-ocr" class="list"></div>
     <h2>Pacotes de tradução</h2>
     <table class="tbl" id="m-tr"><thead><tr><th>Pacote</th><th>Idiomas</th><th>Tamanho</th><th>Licença</th><th>Qualidade</th><th></th></tr></thead><tbody></tbody></table>
+    <h2>Gemini (opcional, online)</h2>
+    <p class="hint">Usado só no botão "✨ Duas versões" quando você escolhe Gemini. <b>O texto dos balões da página vai para o Google</b> (nunca as imagens). A chave fica só neste computador, fora do projeto. Crie a chave em aistudio.google.com; no plano grátis há limites de uso e o Google pode usar o que for enviado para melhorar os produtos dele.</p>
+    <div class="row wrap"><input id="g-key" type="password" placeholder="chave da API do Gemini" autocomplete="off">
+      <input id="g-model" placeholder="modelo (padrão: gemini-2.5-flash)">
+      <button id="g-save">Salvar</button><button id="g-clear">Apagar chave</button></div>
+    <p class="hint" id="g-status"></p>
   </section>
 
   <!-- Ajuda -->

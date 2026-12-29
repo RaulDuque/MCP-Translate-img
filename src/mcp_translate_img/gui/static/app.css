@@ -227,3 +227,6 @@ svg.draw .cut { fill: rgba(255, 60, 60, 0.35); stroke: #ff3c3c; stroke-dasharray
 .spell button { font-size: 12px; padding: 1px 8px; }
 #b-tr .bx:not(.on):not(.multi) { opacity: .35; }
 #b-tr .bx:not(.on):not(.multi):hover { opacity: .8; }
+.versions { display: flex; flex-direction: column; gap: 6px; margin: 6px 0; }
+.versions button { text-align: left; white-space: normal; line-height: 1.35; }
+.versions .who { font-size: 11px; color: var(--muted); }

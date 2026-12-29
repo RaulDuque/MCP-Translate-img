@@ -46,7 +46,7 @@ function go(view) {
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("on", v.id === `v-${view}`));
   document.querySelectorAll("nav button").forEach((b) => b.classList.toggle("on", b.dataset.view === view));
   if (view === "home") loadHome();
-  if (view === "models") loadModels();
+  if (view === "models") { loadModels(); loadGemini(); }
   if (view === "project" && S.project) loadProject();
   if (view === "editor" && S.project && !S.pages.length) loadPages();
 }
@@ -619,6 +619,7 @@ function selectUnit(uid, scroll) {
     if (bx) bx.scrollIntoView({ block: "center", inline: "nearest" });
   }
   $("e-detail").classList.remove("hidden");
+  $("d-vout").classList.add("hidden"); $("d-vout").innerHTML = "";
   $("d-src").value = u.layers.ocr_corrected || u.layers.ocr_raw || "";
   $("d-tr").value = unitText(u);
   if (S.spellTr) S.spellTr();
@@ -1310,3 +1311,46 @@ function attachSpell(areaId, boxId) {
 }
 S.spellTr = attachSpell("d-tr", "d-spell");
 S.spellNew = attachSpell("c-text", "c-spell");
+
+/* ✨ Duas versões (informal e formal) de um balão, lendo as falas da página. */
+$("d-versions").onclick = async () => {
+  const u = currentUnit(); if (!u) return;
+  const engine = $("d-vengine").value;
+  if (engine === "gemini" && !(await confirmBox("Enviar o texto dos balões desta página para o Google (Gemini) para sugerir as versões?"))) return;
+  const out = $("d-vout");
+  out.classList.remove("hidden");
+  out.innerHTML = `<span class="who">${engine === "gemini" ? "Gemini" : "modelo local"} lendo a página… (o modelo local pode levar até 1 minuto)</span>`;
+  $("d-versions").disabled = true;
+  const r = await call("suggest_versions", S.project, u.id, engine);
+  $("d-versions").disabled = false;
+  if (!r || S.unit !== u.id) { out.classList.add("hidden"); return; }
+  out.innerHTML = `<span class="who">clique numa versão para usar (depois ajuste e salve) — ${esc(r.engine)}</span>
+    <button data-v="informal"><b>Informal:</b> ${esc(r.informal)}</button>
+    <button data-v="formal"><b>Formal:</b> ${esc(r.formal)}</button>`;
+  out.querySelectorAll("button").forEach((b) => {
+    b.onclick = () => {
+      $("d-tr").value = r[b.dataset.v];
+      $("d-tr").dispatchEvent(new Event("input", { bubbles: true }));
+      $("d-tr").focus();
+      toast("versão colocada na caixa; clique em Salvar tradução (ou Aplicar e renderizar)", "ok");
+    };
+  });
+};
+async function loadGemini() {
+  const s = await call("gemini_status");
+  if (!s) return;
+  $("g-model").value = s.origin === "saved" && s.model !== "gemini-2.5-flash" ? s.model : "";
+  $("g-status").textContent = s.configured
+    ? `chave configurada (${s.origin === "env" ? "variável GEMINI_API_KEY" : "salva neste computador"}: ${s.hint}); modelo ${s.model}`
+    : "sem chave: o Gemini fica desligado.";
+}
+$("g-save").onclick = async () => {
+  const key = $("g-key").value.trim();
+  if (!key) { toast("cole a chave da API", "bad"); return; }
+  const s = await call("set_gemini", key, $("g-model").value.trim());
+  if (s) { $("g-key").value = ""; toast("chave do Gemini salva neste computador", "ok"); loadGemini(); }
+};
+$("g-clear").onclick = async () => {
+  const s = await call("set_gemini", "", "");
+  if (s) { toast("chave apagada", "ok"); loadGemini(); }
+};
