@@ -66,7 +66,7 @@ Detalhes em [GUI.md](GUI.md).
 | Pedir nova tradução | Escolhe o motor: o do projeto, o rápido ou o modelo local |
 | Histórico | Versões anteriores, com "restaurar" (a atual continua no histórico) |
 | ✔ Aprovar visual | Aprovação do desenho, separada da linguística. Deixa de valer se o texto mudar, e o balão volta a ser desenhado no automático |
-| ⚡ Forçar tradução / ↺ Não forçar | Quando o programa deixaria o original por não conseguir apagar com segurança: cobre a área do texto com a cor do fundo e escreve |
+| ⚡ Forçar tradução / ↺ Não forçar | Quando o programa deixaria o original por não conseguir apagar com segurança: cobre a área do texto e escreve. "Cobrir com": cor do fundo, desfocar o texto original ou sem fundo (tradução por cima, com contorno) |
 | 🚫 Não traduzir / ↺ Voltar a traduzir | O balão fica com o original (conta como concluído, nunca como traduzido) |
 | 🗑 Excluir balão / ↺ Restaurar | Detecção errada: some da lista e da imagem, e fica o original. Um balão criado à mão é apagado |
 | Aparência | Fonte (só as embutidas, de licença verificada), tamanho, cor, contorno, sombra, rotação, curvatura, perspectiva, deslocamento, entrelinha, espaço entre letras e quebras de linha |

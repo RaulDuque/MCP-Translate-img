@@ -695,16 +695,30 @@ def _bubble_from_override(
     )  # fmt: skip
 
 
-def _force_cover(
-    work: Pixels, rgb: Pixels, geom: UnitGeom, area: Mask, height: int, width: int
-) -> tuple[UnitMasks, CleanResult, tuple[int, int, int]]:
-    """ "Forçar tradução": cobre o retângulo do texto com a cor do fundo ao redor.
+def _shift_slices(d: int, n: int) -> tuple[slice, slice]:
+    """Origem e destino para deslocar um eixo de tamanho ``n`` em ``d`` pixels."""
+    return (slice(0, n - d), slice(d, n)) if d >= 0 else (slice(-d, n), slice(0, n + d))
 
-    Só por ordem da pessoa. A área coberta e a de composição são as autorizadas; a
-    verificação de pixels continua barrando qualquer mudança fora delas.
+
+def _force_cover(
+    work: Pixels,
+    rgb: Pixels,
+    geom: UnitGeom,
+    area: Mask,
+    height: int,
+    width: int,
+    mode: str = "color",
+) -> tuple[UnitMasks, CleanResult, tuple[int, int, int]]:
+    """ "Forçar tradução": cobre o retângulo do texto original.
+
+    ``color``: cor do fundo ao redor; ``blur``: desfoca a área; ``none``: não mexe
+    (a tradução vai por cima, com contorno). Só por ordem da pessoa. A área coberta
+    e a de composição são as autorizadas; a verificação de pixels continua barrando
+    qualquer mudança fora delas.
     """
     own = unit_text_area(geom, height, width)
-    box = mask_bbox(own | area) or mask_bbox(area)
+    # Só o texto original é coberto (a área de composição pode passar do contorno).
+    box = mask_bbox(own) or mask_bbox(area)
     rect = np.zeros((height, width), dtype=bool)
     if box is not None:
         pad = 4
@@ -724,6 +738,37 @@ def _force_cover(
         )
     )
     cover = (color[0], color[1], color[2])
+    if mode == "none":
+        inside = rgb[rect] if rect.any() else rgb.reshape(-1, 3)
+        tone = tuple(int(c) for c in np.median(inside.reshape(-1, 3), axis=0))
+        masks = UnitMasks(geom.id, authorized=area, removal=np.zeros_like(area),
+                          composition=area, method="forced_none")  # fmt: skip
+        cleaned = CleanResult("none", True, "forçado pela pessoa: sem fundo, original mantido",
+                              0.0, 0)  # fmt: skip
+        return masks, cleaned, (tone[0], tone[1], tone[2])
+    if mode == "blur" and box is not None:
+        # Desfoque forte só dentro do retângulo; o recorte maior evita borda escura.
+        margin = max(8, box["height"] // 2)
+        cy0, cx0 = max(0, y0 - margin), max(0, x0 - margin)
+        cy1, cx1 = min(height, y1 + margin), min(width, x1 + margin)
+        crop = np.ascontiguousarray(work[cy0:cy1, cx0:cx1])
+        sigma = max(4.0, min(box["height"], box["width"]) / 4)
+        blurred = cv2.GaussianBlur(crop, (0, 0), sigmaX=sigma, sigmaY=sigma)
+        if blurred.ndim == 2 and crop.ndim == 3:
+            blurred = blurred[:, :, None]
+        local = rect[cy0:cy1, cx0:cx1]
+        crop[local] = blurred[local]
+        work[cy0:cy1, cx0:cx1] = crop
+        tone = (
+            tuple(int(c) for c in np.median(crop[local][:, :3].reshape(-1, 3), axis=0))
+            if crop.ndim == 3 and crop.shape[2] >= 3
+            else cover
+        )
+        masks = UnitMasks(geom.id, authorized=rect | area, removal=rect, composition=area,
+                          method="forced_blur")  # fmt: skip
+        cleaned = CleanResult("blur", True, "forçado pela pessoa: texto original desfocado",
+                              0.0, int(rect.sum()))  # fmt: skip
+        return masks, cleaned, (tone[0], tone[1], tone[2])
     channels = work.shape[2]
     value = np.array([*cover, 255][:channels] if channels != 1 else [int(np.mean(cover))],
                      dtype=work.dtype)  # fmt: skip
@@ -760,6 +805,7 @@ def _render_unit(
     forced = bool(ov is not None and ov.force) or (
         re.fullmatch(r"m\d{1,4}", geom.group_id) is not None
     )
+    cover_mode = ov.cover if ov is not None and ov.force else None
     if ov is not None:
         outcome.override_version = ov.version
         if overrides is not None and not overrides.image_matches:
@@ -917,16 +963,18 @@ def _render_unit(
             exclude = inner_far if exclude is None else exclude | inner_far
         if blank_manual:
             cleaned = CleanResult("none", True, "balão criado à mão: nada a apagar", 0.0, 0)
-        elif not masks.ok:  # forçado: cobre direto
-            cleaned = CleanResult("none", False, "máscara insegura", 0.0, 0)
+        elif not masks.ok or (forced and cover_mode):  # forçado: cobre direto
+            cleaned = CleanResult("none", False, "cobertura escolhida pela pessoa", 0.0, 0)
         else:
             cleaned = clean_unit(
                 work, masks.authorized, masks.removal, method=method,
                 provider=options.inpainting, exclude=exclude,
             )  # fmt: skip
         outcome.clean = cleaned
-        if not cleaned.applied and forced:
-            masks, cleaned, cover_color = _force_cover(work, rgb, geom, area, height, width)
+        if (not cleaned.applied or cover_mode) and forced:
+            masks, cleaned, cover_color = _force_cover(
+                work, rgb, geom, area, height, width, cover_mode or "color"
+            )
             outcome.masks = masks
             outcome.clean = cleaned
             outcome.forced = True
@@ -955,6 +1003,7 @@ def _render_unit(
             or bubble.kind == "no_bubble"
             or complement
             or (not complement and masks.method == "manual_blank" and not bubble.flat)
+            or masks.method in ("forced_blur", "forced_none")
         )
     )
     outcome.colors = {
@@ -972,6 +1021,15 @@ def _render_unit(
         for line in layout.lines:
             line.x += dx
             line.y += dy
+        # A pessoa moveu o texto: o lugar para onde ele foi também é área autorizada.
+        moved = np.zeros_like(area)
+        h0, w0 = area.shape
+        ys, yd = _shift_slices(dy, h0)
+        xs, xd = _shift_slices(dx, w0)
+        if abs(dy) < h0 and abs(dx) < w0:
+            moved[yd, xd] = area[ys, xs]
+        area = area | moved
+        outcome.composition = area
     layer = draw_layout(
         layout, fonts, (width, height), fill=fill,
         stroke_fill=opposite if use_stroke else None,
