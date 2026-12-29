@@ -276,6 +276,20 @@ def build_project_parser() -> argparse.ArgumentParser:
     side.add_argument("--to", type=Path, metavar="DIR",
                       help="destino (padrão: <projeto>/exports/lado-a-lado)")  # fmt: skip
     _common(side, models=False)
+    clean = actions.add_parser(
+        "clean",
+        help="versão limpa do capítulo, sem texto (balões; ou balões e onomatopeias)",
+    )
+    clean.add_argument("project", type=Path)
+    clean.add_argument("--level", choices=("baloes", "onomatopeias"), default="baloes",
+                       help="o que apagar (padrão: baloes)")  # fmt: skip
+    clean.add_argument("--input", type=Path, help="pasta ou arquivo da obra original (se mudou)")
+    clean.add_argument("--to", type=Path, metavar="DIR", help="destino (padrão: <projeto>/clean)")
+    clean.add_argument("--pages", nargs="*", default=[], metavar="CAMINHO",
+                       help="só estas páginas (caminho relativo, ex.: Cap-01/001.png)")  # fmt: skip
+    clean.add_argument("--inpainting", choices=("none", "migan"), default="none",
+                       help="IA local de reconstrução (padrão: none)")  # fmt: skip
+    _common(clean, models=False)
     verify = actions.add_parser(
         "verify-ocr",
         help="reler as unidades suspeitas com motores independentes (docs/MULTI_ENGINE_OCR.md)",
@@ -591,6 +605,21 @@ def run_project_cmd(args: argparse.Namespace, config: AppConfig) -> int:
         emit(side.to_dict(), args.json,
              f"{side.images} imagens, {side.units} textos ({side.pending} pendentes de "
              f"revisão) em {side.destination / 'index.html'}")  # fmt: skip
+        return 0
+    if args.action == "clean":
+        from mcp_translate_img.render.clean_project import clean_project
+
+        provider = None
+        if args.inpainting != "none":
+            from mcp_translate_img.render.inpaint_models import load_provider
+
+            provider = load_provider(args.inpainting, config.models_dir)
+        done = clean_project(args.project, level=args.level, source=args.input,
+                             destination=args.to, pages=args.pages, provider=provider,
+                             progress=_progress(args.json))  # fmt: skip
+        emit(done.to_dict(), args.json,
+             f"{done.pages} páginas limpas ({done.cleaned} textos apagados, {done.kept} "
+             f"mantidos) em {done.destination}")  # fmt: skip
         return 0
     if args.action == "verify-ocr":
         return _run_verify_ocr(args, config)

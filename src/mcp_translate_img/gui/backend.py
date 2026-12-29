@@ -303,6 +303,17 @@ class GuiBackend:
         return self._start(f"Renderizar {path.name}", argv)
 
     @_safe
+    def start_clean(self, project: str, level: str) -> dict[str, Any]:
+        """🧽 Clean: versão limpa do capítulo em ``<projeto>/clean`` (original intacto)."""
+        if level not in ("baloes", "onomatopeias"):
+            raise ValueError(f"nível desconhecido: {level}")
+        path = Path(project)
+        argv = ["project", "clean", str(path), "--level", level, *self._render_args(path)]
+        if (src := self._input_of(path)) is not None:
+            argv += ["--input", str(src)]
+        return self._start(f"Clean {path.name} ({level})", argv)
+
+    @_safe
     def start_side_by_side(self, project: str) -> dict[str, Any]:
         path = Path(project)
         argv = ["project", "side-by-side", str(path)]

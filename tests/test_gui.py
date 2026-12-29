@@ -478,3 +478,18 @@ def test_inpainting_is_off_by_default_and_needs_the_model(
     assert backend._render_args(out) == ["--inpainting", "migan"]
     assert backend.set_inpainting(str(out), "none")["ok"]
     assert backend._render_args(out) == []
+
+
+def test_clean_job_uses_the_level_input_and_ai_choice(
+    tmp_path: Path, work_out: tuple[Path, Path, FakeEngine]
+) -> None:
+    work, out, _ = work_out
+    backend, cli = _backend(tmp_path)
+    backend.set_input(str(out), str(work))
+    assert not backend.start_clean(str(out), "tudo")["ok"]
+    assert backend.start_clean(str(out), "onomatopeias")["ok"]
+    _wait(backend)
+    argv = cli.calls[-1]
+    assert argv[:5] == ["project", "clean", str(out), "--level", "onomatopeias"]
+    assert argv[argv.index("--input") + 1] == str(work.resolve())
+    assert "--inpainting" not in argv, "IA desligada por padrão"

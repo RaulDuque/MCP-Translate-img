@@ -1169,6 +1169,16 @@ document.addEventListener("keydown", (e) => {
   else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); $("e-paint-undo").click(); }
 });
 
+/* 🧽 Clean: versão limpa do capítulo (sem texto), em <projeto>/clean. */
+$("e-clean").onclick = async () => {
+  if (!S.project) return;
+  const level = $("e-clevel").value;
+  const what = level === "baloes" ? "o texto dos balões" : "o texto dos balões e as onomatopeias";
+  if (!(await confirmBox(`Gerar a versão limpa do capítulo, apagando ${what}?\nSai na pasta "clean" do projeto; o original não muda. Onde o fundo não dá para limpar com segurança, o texto fica (lista em clean/limpeza.md). Os traços do Redesenhar também valem.`))) return;
+  const j = await call("start_clean", S.project, level);
+  if (j) watchJob(j, () => call("open_path", `${S.project}/clean`));
+};
+
 /* 📦 Exportar capítulo: renderiza o que mudou e exporta. */
 $("e-export").onclick = async () => {
   if (!S.project) return;
