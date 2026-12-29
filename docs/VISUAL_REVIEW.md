@@ -61,3 +61,5 @@ forma atômica.
 ## Forçar tradução (`force`, Fase 6)
 
 `"force": true` num balão: se a limpeza segura falhar (fundo complexo, máscara vazia ou excessiva), a área do texto (retângulo do texto mais 4 px) é coberta com a mediana das cores ao redor e a tradução é desenhada. O `render.json` marca a unidade com `forced: true`, máscara `forced_cover` e limpeza `cover`. A verificação de pixels continua: nada fora da área coberta e da área de composição pode mudar. `force` não é aparência: continua valendo quando a tradução muda.
+
+`"cover"` (com `force`): `color` (padrão, mediana das cores ao redor), `blur` (desfoque gaussiano forte só dentro do retângulo; máscara `forced_blur`) ou `none` (nada é removido, a tradução vai por cima com contorno; máscara `forced_none`). Com `cover` escolhido, a cobertura vale mesmo quando haveria limpeza segura.

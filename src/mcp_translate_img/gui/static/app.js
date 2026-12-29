@@ -463,7 +463,15 @@ $("e-apply").onclick = async () => {
     toast("tradução digitada salva antes de aplicar", "ok");
   }
   const j = await call("apply_page", S.project, S.page);
-  if (j) watchJob(j, async () => { await loadPages(); selectPage(S.page); });
+  if (j) watchJob(j, async () => {
+    await loadPages(); await selectPage(S.page);
+    const pc = S.pendingCover; S.pendingCover = null;
+    const pu = pc && S.units.find((x) => x.id === pc.id);
+    if (pu) {
+      const ok = await call("set_visual", S.project, pu.id, { force: true, cover: pc.cover }, visualVersion(pu));
+      if (ok) { S.unit = pu.id; $("e-apply").click(); }
+    }
+  });
 };
 
 function unitText(u) { return u.layers.reviewed || u.layers.effective || ""; }
@@ -631,6 +639,7 @@ function selectUnit(uid, scroll) {
   $("d-vapprove").disabled = vMarked;
   $("d-vunapprove").disabled = !vMarked;
   const isForced = !!(u.visual && u.visual.fields && u.visual.fields.force);
+  $("d-cover").value = (u.visual && u.visual.fields && u.visual.fields.cover) || "";
   $("d-force").classList.toggle("hidden", isForced || u.preserve === true);
   $("d-unforce").classList.toggle("hidden", !isForced);
   $("d-preserve").classList.toggle("hidden", u.preserve === true);
@@ -940,13 +949,21 @@ async function setPreserve(value, msg) {
 }
 async function setForce(value) {
   const u = currentUnit(); if (!u) return;
-  const r = await call("set_visual", S.project, u.id, { force: value ? true : null }, visualVersion(u));
+  const cover = $("d-cover").value || null;
+  const r = await call("set_visual", S.project, u.id,
+    value ? { force: true, cover } : { force: null, cover: null }, visualVersion(u));
   if (!r) return;
-  toast(value ? "forçado: a área do texto será coberta com a cor do fundo; aplicando a página"
-    : "voltou ao modo seguro; aplicando a página", "ok");
+  const how = { blur: "o texto original será desfocado", none: "a tradução vai por cima, sem fundo" }[cover]
+    || "a área do texto será coberta com a cor do fundo";
+  toast(value ? `forçado: ${how}; aplicando a página` : "voltou ao modo seguro; aplicando a página", "ok");
   $("e-apply").click();
 }
 $("d-force").onclick = () => setForce(true);
+// Trocar a cobertura de um balão já forçado aplica na hora.
+$("d-cover").onchange = () => {
+  const u = currentUnit();
+  if (u && u.visual && u.visual.fields && u.visual.fields.force) setForce(true);
+};
 $("d-unforce").onclick = () => setForce(false);
 $("d-preserve").onclick = () => setPreserve(true, "o balão vai ficar com o original; clique em Aplicar e renderizar");
 $("d-unpreserve").onclick = () => setPreserve(null, "o balão volta a ser traduzido; clique em Aplicar e renderizar");
@@ -1125,6 +1142,9 @@ async function createUnit(mode) {
   if (!r) return;
   toast(mode === "ocr" ? `lido: "${r.source}"; aplicando a página` : "balão criado; aplicando a página", "ok");
   S.unit = r.unit_id;
+  // A cobertura só pode ser gravada depois que o balão existir (após aplicar).
+  const cover = $("c-cover").value;
+  if (cover) S.pendingCover = { id: r.unit_id, cover };
   $("e-apply").click();
 }
 $("c-ocr").onclick = () => createUnit("ocr");

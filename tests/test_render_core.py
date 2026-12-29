@@ -787,3 +787,30 @@ def test_forced_unit_covers_the_text_area_and_nothing_else() -> None:
         image, units, overrides=PageOverrides(sha(data), {units[0]["id"]: stale}, True)
     )
     assert result.outcomes[0].forced
+
+
+@pytest.mark.parametrize("mode", ["blur", "none", "color"])
+def test_forced_cover_modes(mode: str) -> None:
+    """Forçar com cobertura escolhida: desfocar, sem fundo ou cor; nada muda fora da área."""
+    image, units = make_page((800, 600), [NAH])
+    data = png_bytes(image)
+    text = units[0]["styled_translation"]
+    ov = parse_override(
+        units[0]["id"],
+        {"basis": unit_basis(units[0], text), "force": True, "cover": mode},
+        "t",
+    )
+    raster, result = render(
+        image, units, overrides=PageOverrides(sha(data), {units[0]["id"]: ov}, True)
+    )
+    outcome = result.outcomes[0]
+    assert outcome.forced and outcome.state in ("rendered", "review"), outcome.reasons
+    assert outcome.masks is not None
+    expected = {"blur": "forced_blur", "none": "forced_none", "color": "forced_cover"}[mode]
+    assert outcome.masks.method == expected
+    assert result.check.ok and result.check.changed_outside == 0
+    assert_preserved_outside(raster, result)
+    if mode != "none":
+        assert outcome.colors["stroke"] or mode == "color"
+    with pytest.raises(Exception, match="cover"):
+        parse_override(units[0]["id"], {"basis": "0" * 16, "cover": "sparkles"}, "t")

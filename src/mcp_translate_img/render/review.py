@@ -49,10 +49,13 @@ MAX_REVIEW_BYTES = 32 * 1024 * 1024
 _EDITABLE = (
     "mark", "font", "font_size", "color", "stroke", "rotation", "offset", "lines",
     "letter_spacing", "line_spacing", "clean_method", "removal_add", "removal_subtract",
-    "area", "bubble", "outline", "shadow", "curve", "perspective", "force",
+    "area", "bubble", "outline", "shadow", "curve", "perspective", "force", "cover",
 )  # fmt: skip
 #: Campos de aparência que o editor pode ler e gravar (público para a janela).
 EDITABLE_FIELDS: tuple[str, ...] = tuple(_EDITABLE)
+
+
+COVER_MODES = ("color", "blur", "none")
 
 
 class VisualReviewError(InputValidationError):
@@ -88,6 +91,10 @@ class UnitVisualOverride:
     #: é possível, a área do texto é coberta com a cor do fundo e a tradução entra.
     #: Só por ordem da pessoa, balão a balão; pixels fora da área continuam intactos.
     force: bool = False
+    #: Como cobrir o texto original ao forçar: ``color`` (cor do fundo ao redor),
+    #: ``blur`` (desfoca a área) ou ``none`` (sem fundo: a tradução vai por cima, com
+    #: contorno). Escolhido pela pessoa, vale mesmo quando haveria limpeza segura.
+    cover: str | None = None
 
     def only_approval(self) -> bool:
         """Só a marca de aprovação visual (ou nada), sem nenhum ajuste de aparência."""
@@ -95,7 +102,7 @@ class UnitVisualOverride:
         return self.mark in (None, "approved") and all(
             getattr(self, f.name) == getattr(defaults, f.name)
             for f in fields(self)
-            if f.name not in ("unit_id", "basis", "version", "mark", "force")
+            if f.name not in ("unit_id", "basis", "version", "mark", "force", "cover")
         )
 
     def effects(self) -> Any:
@@ -184,6 +191,10 @@ def _apply_field(ov: UnitVisualOverride, key: str, value: Any, where: str) -> No
         ov.lines = value
     elif key in ("letter_spacing", "line_spacing"):
         setattr(ov, key, _number(value, -10 if key == "letter_spacing" else 0.5, 10, here))
+    elif key == "cover":
+        if value not in COVER_MODES:
+            raise VisualReviewError(f"{here}: 'cover' deve ser um de {COVER_MODES}")
+        ov.cover = value
     elif key == "force":
         if not isinstance(value, bool):
             raise VisualReviewError(f"{here}: 'force' deve ser true/false")
